@@ -158,8 +158,8 @@ public sealed partial class MainWindow : Window
     }
 
     private static readonly Regex AssistantSummaryRegex = new(
-        @"💡\s*\*{0,2}\s*Einfach gesagt:?\*{0,2}\s*(?<text>[^\r\n]+)",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        @"^[ \t]*💡[ \t]*\*{0,2}[ \t]*Einfach gesagt:?[ \t]*\*{0,2}[ \t]*(?<text>[^\r\n]+)",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.Multiline);
 
     private static List<UserPromptItem> ParseUserPromptsFromTranscript(string filePath)
     {
@@ -240,8 +240,8 @@ public sealed partial class MainWindow : Window
                     }
                     else if (currentItem != null)
                     {
-                        bool isModelResponse = string.Equals(source, "MODEL", StringComparison.OrdinalIgnoreCase) ||
-                                              string.Equals(type, "PLANNER_RESPONSE", StringComparison.OrdinalIgnoreCase);
+                        bool isModelResponse = string.Equals(type, "PLANNER_RESPONSE", StringComparison.OrdinalIgnoreCase) ||
+                                              (string.IsNullOrEmpty(type) && string.Equals(source, "MODEL", StringComparison.OrdinalIgnoreCase));
 
                         if (isModelResponse && root.TryGetProperty("content", out var cProp) && cProp.ValueKind == JsonValueKind.String)
                         {
@@ -272,12 +272,21 @@ public sealed partial class MainWindow : Window
     {
         if (string.IsNullOrWhiteSpace(content)) return string.Empty;
 
-        var match = AssistantSummaryRegex.Match(content);
-        if (match.Success)
+        var matches = AssistantSummaryRegex.Matches(content);
+        for (int i = matches.Count - 1; i >= 0; i--)
         {
-            string text = match.Groups["text"].Value.Trim();
+            string text = matches[i].Groups["text"].Value.Trim();
             text = Regex.Replace(text, @"\s*\(\s*\d{2}\.\d{2}\.\d{4}[\s\S]*?\)\s*$", "");
-            text = text.Trim('*', ' ', '\r', '\n');
+            text = Regex.Replace(text, @"\s*<Time>[\s\S]*$", "", RegexOptions.IgnoreCase);
+            text = text.Trim('*', ' ', '`', '"', '\'', '\r', '\n');
+
+            if (string.IsNullOrWhiteSpace(text) ||
+                text.StartsWith("<Text>", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(text, "...", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
             return text;
         }
 

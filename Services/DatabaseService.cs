@@ -1372,4 +1372,680 @@ public class DatabaseService : IDatabaseService
         }
         return false;
     }
+
+    public sealed class NativeTurnMetricsResult
+    {
+        public bool Evaluated { get; set; }
+        public bool IsWorking { get; set; }
+        public double LatencySeconds { get; set; }
+        public double? FirstTokenSeconds { get; set; }
+        public double? RawFirstTokenSeconds { get; set; }
+        public double TotalModelSeconds { get; set; }
+        public double TotalThinkingSeconds { get; set; }
+        public double TotalToolSeconds { get; set; }
+        public int ModelStepCount { get; set; }
+        public int ThinkingTokenCount { get; set; }
+        public int OutputTokenCount { get; set; }
+        public string ActivePhase { get; set; } = "FERTIG";
+        public DateTime UtcTimestamp { get; set; }
+        public bool HasError { get; set; }
+        public string? ErrorMessage { get; set; }
+        public Exception? SchemaError { get; set; }
+    }
+
+    private sealed class CachedTurnStepSnapshot
+    {
+        public long DbWriteTicks { get; set; }
+        public long WalWriteTicks { get; set; }
+        public double UserStartUnixSec { get; set; }
+        public double MaxTimestampUnixSec { get; set; }
+        public double? FirstNetTtft { get; set; }
+        public double? FirstRawTtft { get; set; }
+        public double CompletedModelSec { get; set; }
+        public double TotalThinkingSec { get; set; }
+        public int ModelStepCount { get; set; }
+        public int ThinkingTokenCount { get; set; }
+        public int OutputTokenCount { get; set; }
+        public List<(double Start, double End, bool IsRunningTool)> ToolIntervals { get; set; } = new();
+        public double? RunningModelStepStartUnixSec { get; set; }
+        public bool HasRunningToolStep { get; set; }
+        public bool HasError { get; set; }
+        public string? ErrorMessage { get; set; }
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, CachedTurnStepSnapshot> _turnStepSnapshotCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Liest die nanosekundengenauen Turn- und Latenz-Metriken (CortexStepMetadata &amp; CortexStepGeneratorMetadata)
+    /// direkt über die binäre Protobuf/SQLite-Schnittstelle aus conversations/&lt;id&gt;.db.
+    /// </summary>
+    public static NativeTurnMetricsResult TryGetNativeTurnMetrics(string? conversationId)
+    {
+        if (string.IsNullOrWhiteSpace(conversationId))
+            return new NativeTurnMetricsResult { Evaluated = false };
+
+        string sessionDbPath = Path.Combine(ConversationsPath, $"{conversationId}.db");
+        if (!File.Exists(sessionDbPath))
+            return new NativeTurnMetricsResult { Evaluated = false };
+
+        var nativeState = GetNativeConversationWorkingState(conversationId);
+        if (nativeState.SchemaError != null)
+        {
+            return new NativeTurnMetricsResult
+            {
+                Evaluated = false,
+                SchemaError = nativeState.SchemaError
+            };
+        }
+
+        bool isWorking = nativeState.Evaluated && nativeState.IsWorking;
+
+        long dbTicks = 0;
+        long walTicks = 0;
+        try
+        {
+            dbTicks = File.GetLastWriteTimeUtc(sessionDbPath).Ticks;
+            string walPath = sessionDbPath + "-wal";
+            if (File.Exists(walPath))
+            {
+                walTicks = File.GetLastWriteTimeUtc(walPath).Ticks;
+            }
+        }
+        catch { }
+
+        if (!_turnStepSnapshotCache.TryGetValue(conversationId, out var snap) ||
+            snap.DbWriteTicks != dbTicks ||
+            snap.WalWriteTicks != walTicks)
+        {
+            snap = LoadTurnStepSnapshotFromDb(sessionDbPath, dbTicks, walTicks, out var schemaErr);
+            if (schemaErr != null)
+            {
+                return new NativeTurnMetricsResult
+                {
+                    Evaluated = false,
+                    SchemaError = schemaErr
+                };
+            }
+            if (snap == null)
+            {
+                return new NativeTurnMetricsResult { Evaluated = false };
+            }
+            _turnStepSnapshotCache[conversationId] = snap;
+        }
+
+        double nowUnixSec = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
+        double totalModelSec = snap.CompletedModelSec;
+        string activePhase = "FERTIG";
+
+        var mergedIntervals = new List<(double Start, double End)>(snap.ToolIntervals.Count);
+        foreach (var ti in snap.ToolIntervals)
+        {
+            double end = (isWorking && ti.IsRunningTool) ? Math.Max(ti.Start, nowUnixSec) : ti.End;
+            if (end >= ti.Start)
+            {
+                mergedIntervals.Add((ti.Start, end));
+            }
+        }
+
+        double totalToolSec = 0;
+        if (mergedIntervals.Count > 0)
+        {
+            mergedIntervals.Sort((a, b) => a.Start.CompareTo(b.Start));
+            double curStart = mergedIntervals[0].Start;
+            double curEnd = mergedIntervals[0].End;
+            for (int i = 1; i < mergedIntervals.Count; i++)
+            {
+                var next = mergedIntervals[i];
+                if (next.Start <= curEnd)
+                {
+                    if (next.End > curEnd) curEnd = next.End;
+                }
+                else
+                {
+                    totalToolSec += (curEnd - curStart);
+                    curStart = next.Start;
+                    curEnd = next.End;
+                }
+            }
+            totalToolSec += (curEnd - curStart);
+        }
+
+        if (isWorking)
+        {
+            if (snap.HasRunningToolStep)
+            {
+                activePhase = "TOOL";
+            }
+            else
+            {
+                activePhase = "KI";
+                if (snap.RunningModelStepStartUnixSec.HasValue)
+                {
+                    totalModelSec += Math.Max(0, nowUnixSec - snap.RunningModelStepStartUnixSec.Value);
+                }
+                else if (snap.MaxTimestampUnixSec > 0 && nowUnixSec > snap.MaxTimestampUnixSec)
+                {
+                    totalModelSec += (nowUnixSec - snap.MaxTimestampUnixSec);
+                }
+            }
+
+            double activeElapsedSec = Math.Max(0.5, nowUnixSec - snap.UserStartUnixSec);
+            DateTime startUtc = DateTimeOffset.FromUnixTimeMilliseconds((long)(snap.UserStartUnixSec * 1000)).UtcDateTime;
+
+            return new NativeTurnMetricsResult
+            {
+                Evaluated = true,
+                IsWorking = true,
+                LatencySeconds = activeElapsedSec,
+                FirstTokenSeconds = snap.FirstNetTtft,
+                RawFirstTokenSeconds = snap.FirstRawTtft,
+                TotalModelSeconds = Math.Max(0, totalModelSec),
+                TotalThinkingSeconds = Math.Max(0, snap.TotalThinkingSec),
+                TotalToolSeconds = Math.Max(0, totalToolSec),
+                ModelStepCount = snap.ModelStepCount,
+                ThinkingTokenCount = snap.ThinkingTokenCount,
+                OutputTokenCount = snap.OutputTokenCount,
+                ActivePhase = activePhase,
+                UtcTimestamp = startUtc,
+                HasError = snap.HasError,
+                ErrorMessage = snap.ErrorMessage
+            };
+        }
+        else
+        {
+            double endUnix = snap.MaxTimestampUnixSec >= snap.UserStartUnixSec ? snap.MaxTimestampUnixSec : snap.UserStartUnixSec;
+            double totalDurationSec = Math.Max(0.1, endUnix - snap.UserStartUnixSec);
+            DateTime endUtc = DateTimeOffset.FromUnixTimeMilliseconds((long)(endUnix * 1000)).UtcDateTime;
+
+            return new NativeTurnMetricsResult
+            {
+                Evaluated = true,
+                IsWorking = false,
+                LatencySeconds = totalDurationSec,
+                FirstTokenSeconds = snap.FirstNetTtft,
+                RawFirstTokenSeconds = snap.FirstRawTtft,
+                TotalModelSeconds = Math.Max(0, totalModelSec),
+                TotalThinkingSeconds = Math.Max(0, snap.TotalThinkingSec),
+                TotalToolSeconds = Math.Max(0, totalToolSec),
+                ModelStepCount = snap.ModelStepCount,
+                ThinkingTokenCount = snap.ThinkingTokenCount,
+                OutputTokenCount = snap.OutputTokenCount,
+                ActivePhase = "FERTIG",
+                UtcTimestamp = endUtc,
+                HasError = snap.HasError,
+                ErrorMessage = snap.ErrorMessage
+            };
+        }
+    }
+
+    private static CachedTurnStepSnapshot? LoadTurnStepSnapshotFromDb(string sessionDbPath, long dbTicks, long walTicks, out Exception? schemaError)
+    {
+        schemaError = null;
+        try
+        {
+            using var conn = new SqliteConnection($"Data Source={sessionDbPath};Mode=ReadOnly;Default Timeout=2;");
+            conn.Open();
+
+            var snap = new CachedTurnStepSnapshot
+            {
+                DbWriteTicks = dbTicks,
+                WalWriteTicks = walTicks
+            };
+
+            bool hasAnyRow = false;
+
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = @"
+                    SELECT idx, step_type, status, metadata, error_details
+                    FROM steps
+                    WHERE idx >= COALESCE((SELECT idx FROM steps WHERE step_type = 14 ORDER BY idx DESC LIMIT 1), 0)
+                    ORDER BY idx ASC;";
+
+                using var reader = cmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    int stepType = reader.IsDBNull(1) ? 0 : reader.GetInt32(1);
+                    int status = reader.IsDBNull(2) ? 0 : reader.GetInt32(2);
+                    byte[]? metaBytes = !reader.IsDBNull(3) ? (byte[])reader.GetValue(3) : null;
+                    byte[]? errBytes = !reader.IsDBNull(4) ? (byte[])reader.GetValue(4) : null;
+
+                    ParseCortexStepMetadata(
+                        metaBytes,
+                        out double createdAt,
+                        out double viewableAt,
+                        out double finishedGenAt,
+                        out double completedAt,
+                        out double startedAt,
+                        out int outTokens,
+                        out int thinkTokens);
+
+                    if (!hasAnyRow)
+                    {
+                        if (createdAt <= 0) continue;
+                        hasAnyRow = true;
+                        snap.UserStartUnixSec = createdAt;
+                        snap.MaxTimestampUnixSec = createdAt;
+                    }
+
+                    if (createdAt > snap.MaxTimestampUnixSec) snap.MaxTimestampUnixSec = createdAt;
+                    if (viewableAt > snap.MaxTimestampUnixSec) snap.MaxTimestampUnixSec = viewableAt;
+                    if (finishedGenAt > snap.MaxTimestampUnixSec) snap.MaxTimestampUnixSec = finishedGenAt;
+                    if (completedAt > snap.MaxTimestampUnixSec) snap.MaxTimestampUnixSec = completedAt;
+                    if (startedAt > snap.MaxTimestampUnixSec) snap.MaxTimestampUnixSec = startedAt;
+
+                    snap.RunningModelStepStartUnixSec = null;
+                    if (stepType == 15 || stepType == 14 || stepType == 101)
+                    {
+                        snap.HasRunningToolStep = false;
+                    }
+
+                    if (stepType == 15) // CORTEX_STEP_TYPE_PLANNER_RESPONSE
+                    {
+                        snap.ModelStepCount++;
+                        snap.OutputTokenCount += outTokens;
+                        snap.ThinkingTokenCount += thinkTokens;
+
+                        if (createdAt > 0 && viewableAt >= createdAt)
+                        {
+                            double stepRawTtft = viewableAt - createdAt;
+                            double stepThinkSec = thinkTokens > 0 ? Math.Min(stepRawTtft * 0.85, thinkTokens / 85.0) : 0.0;
+                            double stepNetTtft = Math.Max(0.1, stepRawTtft - stepThinkSec);
+                            snap.TotalThinkingSec += stepThinkSec;
+
+                            if (!snap.FirstNetTtft.HasValue)
+                            {
+                                snap.FirstNetTtft = stepNetTtft;
+                                snap.FirstRawTtft = stepRawTtft;
+                            }
+                        }
+
+                        double endM = finishedGenAt >= createdAt ? finishedGenAt : (completedAt >= createdAt ? completedAt : 0);
+                        if (createdAt > 0 && endM >= createdAt)
+                        {
+                            snap.CompletedModelSec += (endM - createdAt);
+                        }
+                        else if (createdAt > 0)
+                        {
+                            snap.RunningModelStepStartUnixSec = createdAt;
+                        }
+                    }
+                    else if (stepType == 132) // CORTEX_STEP_TYPE_GENERIC (Tool Call)
+                    {
+                        double tStart = startedAt > 0 ? startedAt : createdAt;
+                        bool isRunningTool = (status == 2);
+                        if (isRunningTool)
+                        {
+                            snap.HasRunningToolStep = true;
+                        }
+                        double tEnd = completedAt >= tStart ? completedAt : tStart;
+                        if (tStart > 0)
+                        {
+                            snap.ToolIntervals.Add((tStart, tEnd, isRunningTool));
+                        }
+                    }
+
+                    if (status == 7 || stepType == 17) // CORTEX_STEP_STATUS_ERROR or ERROR_MESSAGE
+                    {
+                        snap.HasError = true;
+                        string? msg = TryParseErrorDetailsMessage(errBytes);
+                        if (!string.IsNullOrWhiteSpace(msg))
+                        {
+                            snap.ErrorMessage = msg;
+                        }
+                    }
+                    else if (status == 3 && (stepType == 15 || stepType == 132))
+                    {
+                        // Nachfolgender erfolgreicher Modell- oder Tool-Schritt heilt transiente Zwischenfehler im ReAct-Loop
+                        snap.HasError = false;
+                        snap.ErrorMessage = null;
+                    }
+                }
+            }
+
+            if (!hasAnyRow || snap.UserStartUnixSec <= 0)
+                return null;
+
+            // Fallback auf gen_metadata (CortexStepGeneratorMetadata.time_to_first_token), falls viewable_at nicht gesetzt war
+            if (!snap.FirstNetTtft.HasValue && snap.ModelStepCount > 0)
+            {
+                try
+                {
+                    using var genCmd = conn.CreateCommand();
+                    genCmd.CommandText = "SELECT data FROM gen_metadata ORDER BY idx DESC LIMIT 1;";
+                    if (genCmd.ExecuteScalar() is byte[] genBytes && genBytes.Length > 0)
+                    {
+                        if (TryParseGenMetadataTtft(genBytes, out double rawGenTtft, out int genThinkTokens) && rawGenTtft > 0)
+                        {
+                            double thinkSec = genThinkTokens > 0 ? Math.Min(rawGenTtft * 0.85, genThinkTokens / 85.0) : 0.0;
+                            snap.FirstRawTtft = rawGenTtft;
+                            snap.FirstNetTtft = Math.Max(0.1, rawGenTtft - thinkSec);
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            return snap;
+        }
+        catch (SqliteException ex)
+        {
+            if (ex.SqliteErrorCode == 1 && (ex.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("no such column", StringComparison.OrdinalIgnoreCase)))
+            {
+                schemaError = ex;
+                TelemetryLogger.Log($"[NativeTurnMetrics SchemaWarning] {sessionDbPath}: {ex.Message}");
+            }
+            return null;
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[NativeTurnMetrics Error] {sessionDbPath}: {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Liest historische Netto-TTFT-Werte direkt aus den binären CortexStepMetadata-Blobs
+    /// der neuesten Konversations-Datenbanken (conversations/*.db) für den Inferenz-Trend.
+    /// </summary>
+    public static List<(DateTime TimestampUtc, double LatencySeconds)> GetRecentNativeInferenceSamples(int maxConversations = 5, int maxStepsPerConv = 20)
+    {
+        var samples = new List<(DateTime TimestampUtc, double LatencySeconds)>();
+        if (!Directory.Exists(ConversationsPath)) return samples;
+
+        try
+        {
+            var recentDbs = new DirectoryInfo(ConversationsPath)
+                .GetFiles("*.db")
+                .OrderByDescending(f => f.LastWriteTimeUtc)
+                .Take(maxConversations)
+                .ToList();
+
+            foreach (var dbFile in recentDbs)
+            {
+                try
+                {
+                    using var conn = new SqliteConnection($"Data Source={dbFile.FullName};Mode=ReadOnly;Default Timeout=2;");
+                    conn.Open();
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = $"SELECT metadata FROM steps WHERE step_type = 15 ORDER BY idx DESC LIMIT {maxStepsPerConv};";
+                    using var reader = cmd.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        if (reader.IsDBNull(0)) continue;
+                        byte[] metaBytes = (byte[])reader.GetValue(0);
+                        ParseCortexStepMetadata(
+                            metaBytes,
+                            out double createdAt,
+                            out double viewableAt,
+                            out _,
+                            out _,
+                            out _,
+                            out _,
+                            out int thinkTokens);
+
+                        if (createdAt > 0 && viewableAt > createdAt)
+                        {
+                            double rawTtft = viewableAt - createdAt;
+                            if (rawTtft > 0.05 && rawTtft < 120)
+                            {
+                                double thinkSec = thinkTokens > 0 ? Math.Min(rawTtft * 0.85, thinkTokens / 85.0) : 0.0;
+                                double netTtft = Math.Max(0.1, rawTtft - thinkSec);
+                                DateTime dtUtc = DateTimeOffset.FromUnixTimeMilliseconds((long)(createdAt * 1000)).UtcDateTime;
+                                samples.Add((dtUtc, netTtft));
+                            }
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+        catch { }
+
+        return samples;
+    }
+
+    private static void ParseCortexStepMetadata(
+        ReadOnlySpan<byte> buf,
+        out double createdAt,
+        out double viewableAt,
+        out double finishedGenAt,
+        out double completedAt,
+        out double startedAt,
+        out int outputTokens,
+        out int thinkingTokens)
+    {
+        createdAt = 0;
+        viewableAt = 0;
+        finishedGenAt = 0;
+        completedAt = 0;
+        startedAt = 0;
+        outputTokens = 0;
+        thinkingTokens = 0;
+
+        if (buf.IsEmpty) return;
+
+        int pos = 0;
+        while (pos < buf.Length)
+        {
+            if (!TryReadProtobufVarint(buf, ref pos, out ulong tag)) break;
+            int fieldNum = (int)(tag >> 3);
+            int wireType = (int)(tag & 0x07);
+
+            if (wireType == 0)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out _)) break;
+            }
+            else if (wireType == 2)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong len)) break;
+                if (len > (ulong)(buf.Length - pos)) break;
+                int subLen = (int)len;
+                var sub = buf.Slice(pos, subLen);
+                pos += subLen;
+
+                switch (fieldNum)
+                {
+                    case 1:
+                        createdAt = ParseProtobufTimestampOrDuration(sub);
+                        break;
+                    case 6:
+                        viewableAt = ParseProtobufTimestampOrDuration(sub);
+                        break;
+                    case 7:
+                        finishedGenAt = ParseProtobufTimestampOrDuration(sub);
+                        break;
+                    case 8:
+                        completedAt = ParseProtobufTimestampOrDuration(sub);
+                        break;
+                    case 9:
+                        ParseModelUsageTokens(sub, out outputTokens, out thinkingTokens);
+                        break;
+                    case 32:
+                        startedAt = ParseProtobufTimestampOrDuration(sub);
+                        break;
+                }
+            }
+            else if (wireType == 1)
+            {
+                if (pos + 8 > buf.Length) break;
+                pos += 8;
+            }
+            else if (wireType == 5)
+            {
+                if (pos + 4 > buf.Length) break;
+                pos += 4;
+            }
+            else
+            {
+                break;
+            }
+        }
+    }
+
+    private static void ParseModelUsageTokens(ReadOnlySpan<byte> buf, out int outputTokens, out int thinkingTokens)
+    {
+        outputTokens = 0;
+        thinkingTokens = 0;
+        int pos = 0;
+        while (pos < buf.Length)
+        {
+            if (!TryReadProtobufVarint(buf, ref pos, out ulong tag)) break;
+            int fieldNum = (int)(tag >> 3);
+            int wireType = (int)(tag & 0x07);
+
+            if (wireType == 0)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong val)) break;
+                if (fieldNum == 9) outputTokens = (int)val;
+                else if (fieldNum == 10) thinkingTokens = (int)val;
+            }
+            else if (wireType == 2)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong len)) break;
+                if (len > (ulong)(buf.Length - pos)) break;
+                pos += (int)len;
+            }
+            else if (wireType == 1)
+            {
+                if (pos + 8 > buf.Length) break;
+                pos += 8;
+            }
+            else if (wireType == 5)
+            {
+                if (pos + 4 > buf.Length) break;
+                pos += 4;
+            }
+            else
+            {
+                break;
+            }
+        }
+    }
+
+    private static bool TryParseGenMetadataTtft(ReadOnlySpan<byte> buf, out double rawTtftSec, out int thinkingTokens)
+    {
+        rawTtftSec = 0;
+        thinkingTokens = 0;
+        int pos = 0;
+        while (pos < buf.Length)
+        {
+            if (!TryReadProtobufVarint(buf, ref pos, out ulong tag)) break;
+            int fieldNum = (int)(tag >> 3);
+            int wireType = (int)(tag & 0x07);
+
+            if (wireType == 2)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong len)) break;
+                if (len > (ulong)(buf.Length - pos)) break;
+                int subLen = (int)len;
+                var sub = buf.Slice(pos, subLen);
+                pos += subLen;
+
+                if (fieldNum == 1) // ChatModelMetadata (messageMetadata)
+                {
+                    int p2 = 0;
+                    while (p2 < sub.Length)
+                    {
+                        if (!TryReadProtobufVarint(sub, ref p2, out ulong t2)) break;
+                        int f2 = (int)(t2 >> 3);
+                        int w2 = (int)(t2 & 0x07);
+                        if (w2 == 0)
+                        {
+                            if (!TryReadProtobufVarint(sub, ref p2, out _)) break;
+                        }
+                        else if (w2 == 2)
+                        {
+                            if (!TryReadProtobufVarint(sub, ref p2, out ulong l2)) break;
+                            if (l2 > (ulong)(sub.Length - p2)) break;
+                            var s2 = sub.Slice(p2, (int)l2);
+                            p2 += (int)l2;
+                            if (f2 == 4)
+                            {
+                                ParseModelUsageTokens(s2, out _, out thinkingTokens);
+                            }
+                            else if (f2 == 11) // time_to_first_token (Duration)
+                            {
+                                rawTtftSec = ParseProtobufTimestampOrDuration(s2);
+                            }
+                        }
+                        else if (w2 == 1) { if (p2 + 8 > sub.Length) break; p2 += 8; }
+                        else if (w2 == 5) { if (p2 + 4 > sub.Length) break; p2 += 4; }
+                        else break;
+                    }
+                }
+            }
+            else if (wireType == 0)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out _)) break;
+            }
+            else if (wireType == 1) { if (pos + 8 > buf.Length) break; pos += 8; }
+            else if (wireType == 5) { if (pos + 4 > buf.Length) break; pos += 4; }
+            else break;
+        }
+        return rawTtftSec > 0;
+    }
+
+    private static string? TryParseErrorDetailsMessage(ReadOnlySpan<byte> buf)
+    {
+        if (buf.IsEmpty) return null;
+        int pos = 0;
+        while (pos < buf.Length)
+        {
+            if (!TryReadProtobufVarint(buf, ref pos, out ulong tag)) break;
+            int fieldNum = (int)(tag >> 3);
+            int wireType = (int)(tag & 0x07);
+
+            if (wireType == 2)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong len)) break;
+                if (len > (ulong)(buf.Length - pos)) break;
+                int subLen = (int)len;
+                var sub = buf.Slice(pos, subLen);
+                pos += subLen;
+
+                if ((fieldNum == 2 || fieldNum == 1) && subLen > 0)
+                {
+                    try
+                    {
+                        string msg = System.Text.Encoding.UTF8.GetString(sub).Trim();
+                        if (!string.IsNullOrWhiteSpace(msg)) return msg;
+                    }
+                    catch { }
+                }
+            }
+            else if (wireType == 0)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out _)) break;
+            }
+            else if (wireType == 1) { if (pos + 8 > buf.Length) break; pos += 8; }
+            else if (wireType == 5) { if (pos + 4 > buf.Length) break; pos += 4; }
+            else break;
+        }
+        return null;
+    }
+
+    private static double ParseProtobufTimestampOrDuration(ReadOnlySpan<byte> buf)
+    {
+        int pos = 0;
+        long seconds = 0;
+        long nanos = 0;
+        while (pos < buf.Length)
+        {
+            if (!TryReadProtobufVarint(buf, ref pos, out ulong tag)) break;
+            int fieldNum = (int)(tag >> 3);
+            int wireType = (int)(tag & 0x07);
+            if (wireType == 0)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong val)) break;
+                if (fieldNum == 1) seconds = (long)val;
+                else if (fieldNum == 2) nanos = (long)val;
+            }
+            else
+            {
+                break;
+            }
+        }
+        return seconds + (nanos * 1e-9);
+    }
 }

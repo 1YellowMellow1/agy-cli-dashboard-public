@@ -24,6 +24,10 @@ public sealed partial class MainWindow : Window
     private CanaryProbeResult? _lastCanaryResult;
     private static readonly HttpClient _canaryHttpClient = new() { Timeout = TimeSpan.FromSeconds(12) };
     private bool _isHealthCheckRunning = false;
+    private bool _lastApiSuccess = true;
+    private int _lastApiStatusCode = 200;
+    private long _lastApiElapsedMs = 35;
+    private bool _lastRenderedTurnRunning = false;
 
 
     private static readonly SolidColorBrush HealthRedBrush = new(Windows.UI.Color.FromArgb(255, 239, 68, 68));
@@ -37,15 +41,20 @@ public sealed partial class MainWindow : Window
     {
         public double LatencySeconds { get; set; }
         public double? FirstTokenSeconds { get; set; }
+        public double? RawFirstTokenSeconds { get; set; }
         public double TotalModelSeconds { get; set; }
+        public double TotalThinkingSeconds { get; set; }
         public double TotalToolSeconds { get; set; }
         public int ModelStepCount { get; set; }
+        public int ThinkingTokenCount { get; set; }
+        public int OutputTokenCount { get; set; }
         public string? ActivePhase { get; set; }
         public DateTime UtcTimestamp { get; set; }
         public TimeSpan Age => DateTime.UtcNow >= UtcTimestamp ? DateTime.UtcNow - UtcTimestamp : TimeSpan.Zero;
         public bool HasError { get; set; }
         public string? ErrorMessage { get; set; }
         public bool IsRunning { get; set; }
+        public bool IsNativeBinary { get; set; }
     }
 
     public sealed class CanaryProbeResult
@@ -137,6 +146,18 @@ public sealed partial class MainWindow : Window
         _historySeeded = true;
         try
         {
+            // 1. Primär: Echte binäre Netto-TTFT-Werte aus conversations/*.db (CortexStepMetadata)
+            var nativeSamples = Services.DatabaseService.GetRecentNativeInferenceSamples(maxConversations: 5, maxStepsPerConv: 20);
+            if (nativeSamples.Count > 0)
+            {
+                foreach (var sample in nativeSamples)
+                {
+                    RecordInferenceSample(sample.LatencySeconds, sample.TimestampUtc, "Binary-DB");
+                }
+                return;
+            }
+
+            // 2. Fallback: transcript.jsonl
             string brainBase = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "brain");
             if (!Directory.Exists(brainBase)) return;
 
@@ -325,6 +346,9 @@ public sealed partial class MainWindow : Window
                         SetTerminalWorkingState(ts.Id, false);
                     }
                 }
+
+                // Live-Aktualisierung des API/Workflow-Badges im Sekundentakt während aktiver Läufe und sofort beim Abschluss
+                RefreshActiveTurnBadgeLive();
             }
             catch (Exception ex)
             {
@@ -332,6 +356,48 @@ public sealed partial class MainWindow : Window
             }
         };
         _workingStateWatchdogTimer.Start();
+    }
+
+    private void RefreshActiveTurnBadgeLive()
+    {
+        if (!_lastApiSuccess || _isHealthCheckRunning) return;
+
+        var activeSession = !string.IsNullOrEmpty(_activeTerminalId)
+            ? _terminalSessions.FirstOrDefault(t => t.Id == _activeTerminalId)
+            : null;
+
+        bool isActiveWorking = activeSession?.IsWorking == true;
+        if (!isActiveWorking && !_lastRenderedTurnRunning) return;
+
+        string? activeConvId = activeSession?.ConversationId;
+        TurnLatencyInfo? turnInfo = GetLatestTurnLatencyInfo(activeConvId);
+
+        if (isActiveWorking && (turnInfo == null || !turnInfo.IsRunning) && activeSession != null && (DateTime.UtcNow - activeSession.LastPromptDispatchedUtc).TotalSeconds <= 5.0)
+        {
+            double waitSec = Math.Max(0.5, (DateTime.UtcNow - activeSession.LastPromptDispatchedUtc).TotalSeconds);
+            turnInfo = new TurnLatencyInfo
+            {
+                LatencySeconds = waitSec,
+                FirstTokenSeconds = null,
+                ActivePhase = "KI",
+                UtcTimestamp = activeSession.LastPromptDispatchedUtc,
+                IsRunning = true,
+                IsNativeBinary = true
+            };
+        }
+
+        _lastRenderedTurnRunning = turnInfo?.IsRunning == true;
+
+        var (badgeText, tooltipText, dotBrush) = EvaluateWorkConditions(
+            apiSuccess: true,
+            _lastApiStatusCode,
+            _lastApiElapsedMs,
+            _lastCanaryResult,
+            turnInfo);
+
+        if (DotApiLoadStatus != null) DotApiLoadStatus.Fill = dotBrush;
+        if (TxtApiLoadStatus != null) TxtApiLoadStatus.Text = badgeText;
+        if (BdrApiLoadStatus != null) ToolTipService.SetToolTip(BdrApiLoadStatus, tooltipText);
     }
 
     private async Task CheckNetworkAndApiHealthAsync(bool forceCanaryProbe = false, bool isManualClick = false)
@@ -355,8 +421,6 @@ public sealed partial class MainWindow : Window
             if (DotApiLoadStatus != null) DotApiLoadStatus.Visibility = Visibility.Collapsed;
         });
 
-        EnsureInferenceHistorySeeded();
-
         try
         {
             bool isNetworkAvailable = NetworkInterface.GetIsNetworkAvailable();
@@ -378,6 +442,7 @@ public sealed partial class MainWindow : Window
 
             await Task.Run(async () =>
             {
+                EnsureInferenceHistorySeeded();
                 try
                 {
                     using var request = new HttpRequestMessage(HttpMethod.Head, "https://generativelanguage.googleapis.com");
@@ -425,6 +490,11 @@ public sealed partial class MainWindow : Window
             {
                 RecordInferenceSample(turnInfo.FirstTokenSeconds.Value, turnInfo.UtcTimestamp, "Chat");
             }
+
+            _lastApiSuccess = apiSuccess;
+            _lastApiStatusCode = statusCode;
+            _lastApiElapsedMs = elapsedMs;
+            _lastRenderedTurnRunning = turnInfo?.IsRunning == true;
 
             DispatcherQueue?.TryEnqueue(() =>
             {
@@ -508,7 +578,7 @@ public sealed partial class MainWindow : Window
 
         var (avg1h, avgToday, trendSymbol, trendText) = GetInferenceHistoryStats();
         string trendSnippet = avg1h.HasValue
-            ? $"\n\nInferenz-Trend (Google):\n• 1-Std.-Durchschnitt: {avg1h.Value:0.1}s (Trend: {trendSymbol} {trendText})" + (avgToday.HasValue ? $"\n• Tages-Durchschnitt: {avgToday.Value:0.1}s" : "")
+            ? $"\n\nInferenz-Trend (Google):\n• 1-Std.-Durchschnitt: {avg1h.Value:0.0}s (Trend: {trendSymbol} {trendText})" + (avgToday.HasValue ? $"\n• Tages-Durchschnitt: {avgToday.Value:0.0}s" : "")
             : "";
 
         // 0. Wenn ein abgeschlossener Turn der letzten 15 Minuten einen Fehler meldet:
@@ -535,7 +605,7 @@ public sealed partial class MainWindow : Window
                 {
                     return (
                         $"Rechnet ({waitSec:0.0}s)",
-                        $"KI-Bedingungen: Inferenz läuft\nGoogle-Server verarbeitet den aktuellen Prompt (Wartezeit: {waitSec:0.1}s).\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
+                        $"KI-Bedingungen: Inferenz läuft\nGoogle-Server verarbeitet den aktuellen Prompt (Wartezeit: {waitSec:0.0}s).\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
                         HealthGreenBrush
                     );
                 }
@@ -543,7 +613,7 @@ public sealed partial class MainWindow : Window
                 {
                     return (
                         $"Rechnet ({waitSec:0.0}s)",
-                        $"KI-Bedingungen: Denkphase / Reasoning\nGoogle-Modell benötigt {waitSec:0.1}s Bedenkzeit.\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
+                        $"KI-Bedingungen: Denkphase / Reasoning\nGoogle-Modell benötigt {waitSec:0.0}s Bedenkzeit.\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
                         HealthGreenBrush
                     );
                 }
@@ -551,7 +621,7 @@ public sealed partial class MainWindow : Window
                 {
                     return (
                         $"Zäh ({waitSec:0.0}s)",
-                        $"KI-Bedingungen: Zäh / Rush Hour\nGoogle-Inferenz verzögert sich ({waitSec:0.1}s) – Anfrage steht in Warteschlange.\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
+                        $"KI-Bedingungen: Zäh / Rush Hour\nGoogle-Inferenz verzögert sich ({waitSec:0.0}s) – Anfrage steht in Warteschlange.\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
                         HealthAmberBrush
                     );
                 }
@@ -559,7 +629,7 @@ public sealed partial class MainWindow : Window
                 {
                     return (
                         $"Träge ({waitSec:0.0}s)",
-                        $"KI-Bedingungen: Hohe Wartezeit\nGoogle-Server benötigt {waitSec:0.1}s (Serverauslastung oder intensives Reasoning).\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
+                        $"KI-Bedingungen: Hohe Wartezeit\nGoogle-Server benötigt {waitSec:0.0}s (Serverauslastung oder intensives Reasoning).\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
                         HealthOrangeBrush
                     );
                 }
@@ -567,7 +637,7 @@ public sealed partial class MainWindow : Window
                 {
                     return (
                         $"Stau ({waitSec:0.0}s)",
-                        $"KI-Bedingungen: Server-Stau bei Google\nInferenz-Wartezeit übersteigt {waitSec:0.1}s!\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Auf Flash-Modell wechseln.",
+                        $"KI-Bedingungen: Server-Stau bei Google\nInferenz-Wartezeit übersteigt {waitSec:0.0}s!\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Auf Flash-Modell wechseln.",
                         HealthRedBrush
                     );
                 }
@@ -579,39 +649,40 @@ public sealed partial class MainWindow : Window
             RecordInferenceSample(ttft, turnInfo.UtcTimestamp, "Chat");
 
             string phaseHint = turnInfo.ActivePhase == "TOOL" ? "Tools werden ausgeführt" : "Modell plant nächsten Schritt";
+            string thinkHint = turnInfo.TotalThinkingSeconds >= 0.5 ? $" (davon {turnInfo.TotalThinkingSeconds:0.0}s Reasoning)" : "";
             string splitHint = (turnInfo.TotalModelSeconds > 0 || turnInfo.TotalToolSeconds > 0)
-                ? $"\nAktuelle Verteilung: KI-Zeit {turnInfo.TotalModelSeconds:0.1}s · Tool-Zeit {turnInfo.TotalToolSeconds:0.1}s ({turnInfo.ModelStepCount} Schritte)"
+                ? $"\nAktuelle Verteilung: KI-Zeit {turnInfo.TotalModelSeconds:0.0}s{thinkHint} · Tool-Zeit {turnInfo.TotalToolSeconds:0.0}s ({turnInfo.ModelStepCount} Schritte)"
                 : "";
 
             if (ttft <= 1.2)
             {
                 return (
-                    $"Flott ({ttft:0.1}s) · {workflowSec:0}s",
-                    $"KI-Bedingungen: Flott (Kein Server-Stau)\nReine KI-Reaktionszeit (TTFT): {ttft:0.1}s (Google antwortet schnell)\nLaufende Workflow-Dauer: {workflowSec:0}s ({phaseHint}){splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
+                    $"Flott ({ttft:0.0}s) · {workflowSec:0}s",
+                    $"KI-Bedingungen: Flott (Kein Server-Stau)\nReine KI-Reaktionszeit (TTFT): {ttft:0.0}s (Google antwortet schnell)\nLaufende Workflow-Dauer: {workflowSec:0}s ({phaseHint}){splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
                     HealthGreenBrush
                 );
             }
             else if (ttft <= 2.5)
             {
                 return (
-                    $"Gut ({ttft:0.1}s) · {workflowSec:0}s",
-                    $"KI-Bedingungen: Normal\nReine KI-Reaktionszeit (TTFT): {ttft:0.1}s\nLaufende Workflow-Dauer: {workflowSec:0}s ({phaseHint}){splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
+                    $"Gut ({ttft:0.0}s) · {workflowSec:0}s",
+                    $"KI-Bedingungen: Normal\nReine KI-Reaktionszeit (TTFT): {ttft:0.0}s\nLaufende Workflow-Dauer: {workflowSec:0}s ({phaseHint}){splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
                     HealthGreenBrush
                 );
             }
             else if (ttft <= 5.0)
             {
                 return (
-                    $"Mäßig ({ttft:0.1}s) · {workflowSec:0}s",
-                    $"KI-Bedingungen: Mäßig\nReine KI-Reaktionszeit (TTFT): {ttft:0.1}s (Leichte Google-Warteschlange)\nLaufende Workflow-Dauer: {workflowSec:0}s ({phaseHint}){splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
+                    $"Mäßig ({ttft:0.0}s) · {workflowSec:0}s",
+                    $"KI-Bedingungen: Mäßig\nReine KI-Reaktionszeit (TTFT): {ttft:0.0}s (Leichte Google-Warteschlange)\nLaufende Workflow-Dauer: {workflowSec:0}s ({phaseHint}){splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
                     HealthAmberBrush
                 );
             }
             else
             {
                 return (
-                    $"Zäh ({ttft:0.1}s) · {workflowSec:0}s",
-                    $"KI-Bedingungen: Zäh / Rush Hour\nReine KI-Reaktionszeit (TTFT): {ttft:0.1}s (Hohe Google-Serverauslastung)\nLaufende Workflow-Dauer: {workflowSec:0}s ({phaseHint}){splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
+                    $"Zäh ({ttft:0.0}s) · {workflowSec:0}s",
+                    $"KI-Bedingungen: Zäh / Rush Hour\nReine KI-Reaktionszeit (TTFT): {ttft:0.0}s (Hohe Google-Serverauslastung)\nLaufende Workflow-Dauer: {workflowSec:0}s ({phaseHint}){splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
                     HealthOrangeBrush
                 );
             }
@@ -643,8 +714,8 @@ public sealed partial class MainWindow : Window
 
             string turnNotice = turnInfo != null ? $"\nLetzter Chat-Turn: {turnInfo.LatencySeconds:0.0}s (vor {FormatAge(turnInfo.Age)})" : "";
             return (
-                $"Test {sec:0.1}s ({elapsedMs}ms)",
-                $"KI-Bedingungen: Manueller Live-Inferenztest\nReaktionszeit Test-Probe: {sec:0.1}s (Ping: {elapsedMs}ms){turnNotice}{trendSnippet}\nTipp: Klicke auf dieses Badge für erneuten Test.",
+                $"Test {sec:0.0}s ({elapsedMs}ms)",
+                $"KI-Bedingungen: Manueller Live-Inferenztest\nReaktionszeit Test-Probe: {sec:0.0}s (Ping: {elapsedMs}ms){turnNotice}{trendSnippet}\nTipp: Klicke auf dieses Badge für erneuten Test.",
                 sec <= 1.5 ? HealthGreenBrush : (sec <= 4.0 ? HealthAmberBrush : HealthOrangeBrush)
             );
         }
@@ -655,8 +726,9 @@ public sealed partial class MainWindow : Window
             double totalSec = turnInfo.LatencySeconds;
             double? ttft = turnInfo.FirstTokenSeconds;
             string ageStr = FormatAge(turnInfo.Age);
+            string thinkHint = turnInfo.TotalThinkingSeconds >= 0.5 ? $" (davon {turnInfo.TotalThinkingSeconds:0.0}s Reasoning)" : "";
             string splitHint = (turnInfo.TotalModelSeconds > 0 || turnInfo.TotalToolSeconds > 0)
-                ? $"\nAufteilung: KI {turnInfo.TotalModelSeconds:0.1}s · Tools {turnInfo.TotalToolSeconds:0.1}s ({turnInfo.ModelStepCount} Schritte)"
+                ? $"\nAufteilung: KI {turnInfo.TotalModelSeconds:0.0}s{thinkHint} · Tools {turnInfo.TotalToolSeconds:0.0}s ({turnInfo.ModelStepCount} Schritte)"
                 : "";
 
             if (turnInfo.HasError)
@@ -677,7 +749,7 @@ public sealed partial class MainWindow : Window
                 {
                     return (
                         $"Flott ({elapsedMs}ms)",
-                        $"KI-Bedingungen: Flott (Chat vor {ageStr})\nReine KI-Reaktionszeit (TTFT): {val:0.1}s (Google antwortet blitzschnell)\nTurn-Gesamtdauer: {totalSec:0.0}s{splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Klicke auf dieses Badge für sofortigen Live-Inferenztest.",
+                        $"KI-Bedingungen: Flott (Chat vor {ageStr})\nReine KI-Reaktionszeit (TTFT): {val:0.0}s (Google antwortet blitzschnell)\nTurn-Gesamtdauer: {totalSec:0.0}s{splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Klicke auf dieses Badge für sofortigen Live-Inferenztest.",
                         HealthGreenBrush
                     );
                 }
@@ -685,7 +757,7 @@ public sealed partial class MainWindow : Window
                 {
                     return (
                         $"Gut ({elapsedMs}ms)",
-                        $"KI-Bedingungen: Normal (Chat vor {ageStr})\nReine KI-Reaktionszeit (TTFT): {val:0.1}s (Normale Serverauslastung)\nTurn-Gesamtdauer: {totalSec:0.0}s{splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Klicke auf dieses Badge für sofortigen Live-Inferenztest.",
+                        $"KI-Bedingungen: Normal (Chat vor {ageStr})\nReine KI-Reaktionszeit (TTFT): {val:0.0}s (Normale Serverauslastung)\nTurn-Gesamtdauer: {totalSec:0.0}s{splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Klicke auf dieses Badge für sofortigen Live-Inferenztest.",
                         HealthGreenBrush
                     );
                 }
@@ -693,7 +765,7 @@ public sealed partial class MainWindow : Window
                 {
                     return (
                         $"Mäßig ({elapsedMs}ms)",
-                        $"KI-Bedingungen: Mäßig (Chat vor {ageStr})\nReine KI-Reaktionszeit (TTFT): {val:0.1}s (Erhöhte Auslastung / Queue)\nTurn-Gesamtdauer: {totalSec:0.0}s{splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Klicke auf dieses Badge für sofortigen Live-Inferenztest.",
+                        $"KI-Bedingungen: Mäßig (Chat vor {ageStr})\nReine KI-Reaktionszeit (TTFT): {val:0.0}s (Erhöhte Auslastung / Queue)\nTurn-Gesamtdauer: {totalSec:0.0}s{splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Klicke auf dieses Badge für sofortigen Live-Inferenztest.",
                         HealthAmberBrush
                     );
                 }
@@ -701,7 +773,7 @@ public sealed partial class MainWindow : Window
                 {
                     return (
                         $"Träge ({elapsedMs}ms)",
-                        $"KI-Bedingungen: Träge / Rush Hour (Chat vor {ageStr})\nReine KI-Reaktionszeit (TTFT): {val:0.1}s (Google-Server stark ausgelastet)\nTurn-Gesamtdauer: {totalSec:0.0}s{splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Bei anhaltender Trägheit Thinking-Budget senken oder Flash-Modell wählen.",
+                        $"KI-Bedingungen: Träge / Rush Hour (Chat vor {ageStr})\nReine KI-Reaktionszeit (TTFT): {val:0.0}s (Google-Server stark ausgelastet)\nTurn-Gesamtdauer: {totalSec:0.0}s{splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Bei anhaltender Trägheit Thinking-Budget senken oder Flash-Modell wählen.",
                         HealthOrangeBrush
                     );
                 }
@@ -709,7 +781,7 @@ public sealed partial class MainWindow : Window
                 {
                     return (
                         $"Stau ({elapsedMs}ms)",
-                        $"KI-Bedingungen: Server-Stau bei Google (Chat vor {ageStr})\nReine KI-Reaktionszeit (TTFT): {val:0.1}s (Anfragen stehen in Warteschlange)\nTurn-Gesamtdauer: {totalSec:0.0}s{splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Klicke auf dieses Badge für sofortigen Live-Inferenztest.",
+                        $"KI-Bedingungen: Server-Stau bei Google (Chat vor {ageStr})\nReine KI-Reaktionszeit (TTFT): {val:0.0}s (Anfragen stehen in Warteschlange)\nTurn-Gesamtdauer: {totalSec:0.0}s{splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Klicke auf dieses Badge für sofortigen Live-Inferenztest.",
                         HealthRedBrush
                     );
                 }
@@ -769,7 +841,7 @@ public sealed partial class MainWindow : Window
             {
                 return (
                     $"Bereit ({elapsedMs}ms)",
-                    $"KI-Bedingungen: Bereit (Canary-Inferenztest)\nInferenz-Reaktionszeit: {sec:0.1}s (Kein GPU-Stau · {elapsedMs}ms Ping)\nStatus: KI-Inferenz antwortet schnell – bereit für Eingaben!{trendSnippet}\nTipp: Klicke auf dieses Badge für erneuten Test.",
+                    $"KI-Bedingungen: Bereit (Canary-Inferenztest)\nInferenz-Reaktionszeit: {sec:0.0}s (Kein GPU-Stau · {elapsedMs}ms Ping)\nStatus: KI-Inferenz antwortet schnell – bereit für Eingaben!{trendSnippet}\nTipp: Klicke auf dieses Badge für erneuten Test.",
                     HealthGreenBrush
                 );
             }
@@ -777,7 +849,7 @@ public sealed partial class MainWindow : Window
             {
                 return (
                     $"Gut ({elapsedMs}ms)",
-                    $"KI-Bedingungen: Gut (Canary-Inferenztest)\nInferenz-Reaktionszeit: {sec:0.1}s ({elapsedMs}ms Ping)\nStatus: Normale Inferenzgeschwindigkeit.{trendSnippet}\nTipp: Klicke auf dieses Badge für erneuten Test.",
+                    $"KI-Bedingungen: Gut (Canary-Inferenztest)\nInferenz-Reaktionszeit: {sec:0.0}s ({elapsedMs}ms Ping)\nStatus: Normale Inferenzgeschwindigkeit.{trendSnippet}\nTipp: Klicke auf dieses Badge für erneuten Test.",
                     HealthGreenBrush
                 );
             }
@@ -785,7 +857,7 @@ public sealed partial class MainWindow : Window
             {
                 return (
                     $"Mäßig ({elapsedMs}ms)",
-                    $"KI-Bedingungen: Mäßig (Leichte Inferenz-Queue)\nInferenz-Reaktionszeit: {sec:0.1}s ({elapsedMs}ms Ping)\nStatus: Leichte Verzögerung in der Inferenz-Warteschlange.{trendSnippet}\nTipp: Klicke auf dieses Badge für erneuten Test.",
+                    $"KI-Bedingungen: Mäßig (Leichte Inferenz-Queue)\nInferenz-Reaktionszeit: {sec:0.0}s ({elapsedMs}ms Ping)\nStatus: Leichte Verzögerung in der Inferenz-Warteschlange.{trendSnippet}\nTipp: Klicke auf dieses Badge für erneuten Test.",
                     HealthAmberBrush
                 );
             }
@@ -793,7 +865,7 @@ public sealed partial class MainWindow : Window
             {
                 return (
                     $"Träge ({elapsedMs}ms)",
-                    $"KI-Bedingungen: Träge (Inferenz-Stau gemessen)\nInferenz-Reaktionszeit: {sec:0.1}s ({elapsedMs}ms Ping)\nWarnung: Hohe Serverauslastung bei Google!{trendSnippet}\nTipp: Bei Trägheit temporär auf Flash-Modell wechseln.",
+                    $"KI-Bedingungen: Träge (Inferenz-Stau gemessen)\nInferenz-Reaktionszeit: {sec:0.0}s ({elapsedMs}ms Ping)\nWarnung: Hohe Serverauslastung bei Google!{trendSnippet}\nTipp: Bei Trägheit temporär auf Flash-Modell wechseln.",
                     HealthOrangeBrush
                 );
             }
@@ -927,20 +999,9 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            string brainBase = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "brain");
-            if (!Directory.Exists(brainBase)) return null;
+            string? targetConvId = activeConvId;
 
-            string? targetLogFile = null;
-
-            // 1. Zuerst aktiven Chat prüfen
-            if (!string.IsNullOrEmpty(activeConvId))
-            {
-                string candidate = Path.Combine(brainBase, activeConvId, ".system_generated", "logs", "transcript.jsonl");
-                if (File.Exists(candidate)) targetLogFile = candidate;
-            }
-
-            // 2. Fallback: Neueste transcript.jsonl Datei zuerst über den gecachten Protobuf-Index (0ms) suchen
-            if (targetLogFile == null)
+            if (string.IsNullOrEmpty(targetConvId))
             {
                 var protoSummaries = Services.JetboxProtoReader.ReadSummaries(Services.DatabaseService.JetboxPbPath);
                 if (protoSummaries != null && protoSummaries.Count > 0)
@@ -952,31 +1013,69 @@ public sealed partial class MainWindow : Window
                         {
                             continue;
                         }
-                        string candidate = Path.Combine(brainBase, summary.ConversationId, ".system_generated", "logs", "transcript.jsonl");
-                        if (File.Exists(candidate))
-                        {
-                            targetLogFile = candidate;
-                            break;
-                        }
+                        targetConvId = summary.ConversationId;
+                        break;
                     }
                 }
+            }
 
-                // Not-Fallback nur wenn Protobuf-Index leer oder nicht verfügbar ist
-                if (targetLogFile == null)
+            // 1. Primär: Native Binary/Protobuf-Schnittstelle (conversations/<id>.db -> CortexStepMetadata & CortexStepGeneratorMetadata)
+            if (!string.IsNullOrEmpty(targetConvId))
+            {
+                var nativeMetrics = Services.DatabaseService.TryGetNativeTurnMetrics(targetConvId);
+                if (nativeMetrics.SchemaError != null)
                 {
-                    var newestLog = new DirectoryInfo(brainBase)
-                        .GetDirectories()
-                        .Where(d => !d.Name.StartsWith("sync-knowledge-", StringComparison.OrdinalIgnoreCase))
-                        .Select(d => Path.Combine(d.FullName, ".system_generated", "logs", "transcript.jsonl"))
-                        .Where(File.Exists)
-                        .Select(f => new FileInfo(f))
-                        .OrderByDescending(f => f.LastWriteTimeUtc)
-                        .FirstOrDefault();
+                    NotifyNativeSchemaWarning(nativeMetrics.SchemaError);
+                }
 
-                    if (newestLog != null)
+                if (nativeMetrics.Evaluated)
+                {
+                    return new TurnLatencyInfo
                     {
-                        targetLogFile = newestLog.FullName;
-                    }
+                        LatencySeconds = nativeMetrics.LatencySeconds,
+                        FirstTokenSeconds = nativeMetrics.FirstTokenSeconds,
+                        RawFirstTokenSeconds = nativeMetrics.RawFirstTokenSeconds,
+                        TotalModelSeconds = nativeMetrics.TotalModelSeconds,
+                        TotalThinkingSeconds = nativeMetrics.TotalThinkingSeconds,
+                        TotalToolSeconds = nativeMetrics.TotalToolSeconds,
+                        ModelStepCount = nativeMetrics.ModelStepCount,
+                        ThinkingTokenCount = nativeMetrics.ThinkingTokenCount,
+                        OutputTokenCount = nativeMetrics.OutputTokenCount,
+                        ActivePhase = nativeMetrics.ActivePhase,
+                        UtcTimestamp = nativeMetrics.UtcTimestamp,
+                        HasError = nativeMetrics.HasError,
+                        ErrorMessage = nativeMetrics.ErrorMessage,
+                        IsRunning = nativeMetrics.IsWorking,
+                        IsNativeBinary = true
+                    };
+                }
+            }
+
+            // 2. Fallback: transcript.jsonl (nur falls keine binäre Konversations-DB existiert)
+            string brainBase = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "brain");
+            if (!Directory.Exists(brainBase)) return null;
+
+            string? targetLogFile = null;
+            if (!string.IsNullOrEmpty(targetConvId))
+            {
+                string candidate = Path.Combine(brainBase, targetConvId, ".system_generated", "logs", "transcript.jsonl");
+                if (File.Exists(candidate)) targetLogFile = candidate;
+            }
+
+            if (targetLogFile == null)
+            {
+                var newestLog = new DirectoryInfo(brainBase)
+                    .GetDirectories()
+                    .Where(d => !d.Name.StartsWith("sync-knowledge-", StringComparison.OrdinalIgnoreCase))
+                    .Select(d => Path.Combine(d.FullName, ".system_generated", "logs", "transcript.jsonl"))
+                    .Where(File.Exists)
+                    .Select(f => new FileInfo(f))
+                    .OrderByDescending(f => f.LastWriteTimeUtc)
+                    .FirstOrDefault();
+
+                if (newestLog != null)
+                {
+                    targetLogFile = newestLog.FullName;
                 }
             }
 
@@ -1129,6 +1228,16 @@ public sealed partial class MainWindow : Window
                 DateTime nowUtc = DateTime.UtcNow;
                 TimeSpan timeSinceUser = nowUtc >= lastUserTime.Value ? nowUtc - lastUserTime.Value : TimeSpan.Zero;
                 double? ttft = firstModelTime != null && firstModelTime >= lastUserTime ? (firstModelTime.Value - lastUserTime.Value).TotalSeconds : null;
+
+                // Gegen nativen Working-State absichern, damit kein beendeter Turn im Fallback als IsRunning hängenbleibt
+                if (!lastTurnFinished && !string.IsNullOrEmpty(targetConvId))
+                {
+                    var nativeWorking = Services.DatabaseService.GetNativeConversationWorkingState(targetConvId);
+                    if (nativeWorking.Evaluated && !nativeWorking.IsWorking)
+                    {
+                        lastTurnFinished = true;
+                    }
+                }
 
                 // Fall 1: Turn läuft noch aktiv
                 if (!lastTurnFinished && timeSinceUser.TotalMinutes <= 10)
