@@ -728,6 +728,26 @@ public sealed partial class MainWindow : Window
         PrepareAndDispatchDirectCommand(IrrwegCleanupPromptText, null, "Irrweg-Cleanup");
     }
 
+    private static readonly string RefactoringAuditPromptText =
+        "[Architektur- & Refactoring-Bedarfsanalyse]\n" +
+        "Führe eine tiefgehende, ehrliche Architektur- und Refactoring-Analyse für dieses Projekt in zwei Phasen durch:\n\n" +
+        "Phase 1 (Tiefenanalyse via Read-Only Subagents – OHNE Codeänderungen):\n" +
+        "- Lies die zentralen Kernmodule und Datenflüsse ein (nutze bei größeren Projekten parallele Read-Only Subagents) und prüfe auf echten Refactoring-Bedarf in 4 Dimensionen:\n" +
+        "  1. Architektur & Kopplung: Zu große Dateien („God-Classes“), unsaubere Vermischung von UI, Geschäftslogik und I/O oder zirkuläre Abhängigkeiten.\n" +
+        "  2. Komplexität & Redundanz: Doppelter Code (DRY), unnötige Sonderlocken oder historisch gewachsene Altlasten, die sich drastisch vereinfachen lassen.\n" +
+        "  3. Performance & Ressourcen: Unnötige Festplatten-/Netzwerk-I/O, fehlendes Caching, UI-Blockaden oder Speicher-/Event-Leaks.\n" +
+        "  4. Stabilität & Fehlerquellen: Fragile Zustandslogik, Race-Conditions oder verschluckte Fehler.\n" +
+        "- HISTORISCHER REGRESSIONS-GUARD: Gleiche jeden Vorschlag zwingend mit docs/knowledge.md und docs/protocol.md ab! Scheinbar „umständliche“ Schutz-Locks oder Workarounds, die historische Bugfixes sind, dürfen keinesfalls entfernt werden.\n" +
+        "- KEIN OVER-ENGINEERING & KEINE KOSMETIK: Schlage keine theoretischen Lehrbuch-Abstraktionen oder 1:1-Dummy-Interfaces ohne Mehrwert vor. Ignoriere reine Stil-, Namens- oder Formatierungsfragen.\n" +
+        "- ERGEBNIS-FORMAT (WICHTIG: Noch keinerlei Code ändern!):\n" +
+        "  Präsentiere eine priorisierte, nummerierte Liste der Top-Baustellen (1 bis max. 7, vertikal strukturiert ohne Markdown-Tabellen) jeweils mit:\n" +
+        "  • Problem & betroffene Dateien\n" +
+        "  • Konkreter Lösungsvorschlag (wie wird es einfacher, schneller oder robuster?)\n" +
+        "  • Bewertung: Nutzen (Hoch/Mittel) vs. Umbaurisiko (Gering/Mittel/Hoch)\n" +
+        "  Warte danach zwingend auf meine Auswahl und Freigabe („go“).\n\n" +
+        "Phase 2 (Beweispflichtige Umsetzung nach Freigabe):\n" +
+        "- Sobald ich Punkte freigebe (z. B. „1 und 3 go“): Setze die genehmigten Refactorings schrittweise und atomar um, ohne bestehende Public APIs oder altes Verhalten zu brechen, und verifiziere alles per Compiler-Build und Test-Suite.";
+
     private static readonly string SimplifyPromptText =
         "[Overengineering, KISS-Audit & Regressions-Check]\n" +
         "Führe eine strukturierte Code-Vereinfachung in zwei getrennten Phasen durch:\n\n" +

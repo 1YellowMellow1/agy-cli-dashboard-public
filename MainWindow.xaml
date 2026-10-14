@@ -484,6 +484,16 @@
                                     <StackPanel x:Name="PnlCustomPromptCardsList" Spacing="8">
                                         <!-- Dynamically generated prompt cards -->
                                     </StackPanel>
+
+                                    <!-- Getrennte Kategorie: Seltene Tiefen-Audits & Spezial-Analysen -->
+                                    <Border Height="1" Background="{StaticResource AgyBorderDefault}" Margin="0,6,0,2" />
+                                    <StackPanel Spacing="2" Margin="0,2,0,2">
+                                        <TextBlock Text="Tiefen-Audits &amp; Spezial-Analysen:" FontSize="{StaticResource AgyFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextStrong}" />
+                                        <TextBlock Text="Seltene Groß-Audits – Klick zum sofortigen Starten oder Anhängen." FontSize="{StaticResource AgyFontSizeMicro}" Foreground="{StaticResource AgyTextMuted}" />
+                                    </StackPanel>
+                                    <StackPanel x:Name="PnlRareAuditCardsList" Spacing="8">
+                                        <!-- Dynamically generated rare audit cards -->
+                                    </StackPanel>
                                 </StackPanel>
                             </ScrollViewer>
                         </Grid>

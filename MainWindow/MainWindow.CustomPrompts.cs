@@ -355,6 +355,8 @@ public sealed partial class MainWindow : Window
 
     private void RenderCustomPromptCardsList()
     {
+        RenderRareAuditCardsList();
+
         if (PnlCustomPromptCardsList == null || _currentEditingProjectData == null) return;
         PnlCustomPromptCardsList.Children.Clear();
 
@@ -542,6 +544,162 @@ public sealed partial class MainWindow : Window
             };
 
             PnlCustomPromptCardsList.Children.Add(cardBorder);
+        }
+    }
+
+    private void RenderRareAuditCardsList()
+    {
+        if (PnlRareAuditCardsList == null) return;
+        PnlRareAuditCardsList.Children.Clear();
+
+        var rareAudits = new (string Name, string Badge, string Color, string Subtitle, string Prompt, string? MaintenanceKey, string TabTitle)[]
+        {
+            (
+                "Refactoring-Analyse",
+                "Architektur",
+                "#06B6D4",
+                "Prüft God-Classes, Kopplung, Performance & Wartbarkeit nach Nutzen vs. Risiko",
+                RefactoringAuditPromptText,
+                "refactoring_audit",
+                "Refactoring-Analyse"
+            ),
+            (
+                "Simplify & KISS-Audit",
+                "Vereinfachung",
+                "#8B5CF6",
+                "Beseitigt Overengineering, überflüssige Wrapper und Rube-Goldberg-Logik",
+                SimplifyPromptText,
+                "simplify_audit",
+                "KISS-Audit"
+            ),
+            (
+                "Zero-Bug-Audit",
+                "Defensiv-Check",
+                "#F43F5E",
+                "Tiefen-Scan auf Race Conditions, Null-Checks, Memory-Leaks & Grenzwerte",
+                ZeroBugPromptText,
+                "zero_bug_audit",
+                "Zero-Bug-Audit"
+            ),
+            (
+                "DAU- & Chaos-Test",
+                "Stresstest",
+                "#F59E0B",
+                "Multi-Agenten Real-User-Simulation & Co-Browser Chaos-Auditing",
+                DauTestPromptText,
+                "dau_test",
+                "DAU-Simulationstest"
+            )
+        };
+
+        foreach (var audit in rareAudits)
+        {
+            var cardBorder = new Border
+            {
+                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 28, 32, 40)),
+                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 42, 47, 61)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(10, 8, 10, 8)
+            };
+            ToolTipService.SetToolTip(cardBorder, $"{audit.Name}: {audit.Subtitle}\n(Klick: Sofort im Terminal starten oder an bestehenden Text im Eingabefeld anhängen)");
+
+            var cardGrid = new Grid();
+            cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var dot = new Microsoft.UI.Xaml.Shapes.Ellipse
+            {
+                Width = 10,
+                Height = 10,
+                Fill = HexToBrush(audit.Color),
+                Margin = new Thickness(2, 0, 10, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(dot, 0);
+
+            var infoStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            var headerRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            headerRow.Children.Add(new TextBlock
+            {
+                Text = audit.Name,
+                FontSize = 13,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextPrimary"],
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+
+            var badgeBorder = new Border
+            {
+                Background = new SolidColorBrush(HexToColor(audit.Color, 35)),
+                BorderBrush = HexToBrush(audit.Color),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(5, 1, 5, 1),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            badgeBorder.Child = new TextBlock
+            {
+                Text = audit.Badge,
+                FontSize = 9.5,
+                FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                Foreground = HexToBrush(audit.Color)
+            };
+            headerRow.Children.Add(badgeBorder);
+            infoStack.Children.Add(headerRow);
+
+            infoStack.Children.Add(new TextBlock
+            {
+                Text = audit.Subtitle,
+                FontSize = 11.5,
+                Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextMuted"],
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxLines = 1
+            });
+            Grid.SetColumn(infoStack, 1);
+
+            cardGrid.Children.Add(dot);
+            cardGrid.Children.Add(infoStack);
+            cardBorder.Child = cardGrid;
+
+            cardBorder.PointerEntered += (s, e) =>
+            {
+                cardBorder.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 37, 42, 54));
+                cardBorder.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 59, 66, 84));
+            };
+            cardBorder.PointerExited += (s, e) =>
+            {
+                cardBorder.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 28, 32, 40));
+                cardBorder.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 42, 47, 61));
+            };
+            cardBorder.PointerPressed += (s, e) =>
+            {
+                ExecuteRareAuditPrompt(audit.Prompt, audit.MaintenanceKey, audit.TabTitle);
+            };
+
+            PnlRareAuditCardsList.Children.Add(cardBorder);
+        }
+    }
+
+    private void ExecuteRareAuditPrompt(string promptText, string? maintenanceKey, string tabTitle)
+    {
+        if (string.IsNullOrWhiteSpace(promptText)) return;
+
+        if (string.IsNullOrWhiteSpace(TxtChatInput.Text))
+        {
+            if (PrepareAndDispatchDirectCommand(promptText, maintenanceKey, tabTitle))
+            {
+                TriggerPromptResumeSync();
+            }
+        }
+        else
+        {
+            if (!string.IsNullOrEmpty(maintenanceKey))
+            {
+                RecordProjectMaintenanceTimestamp(GetCurrentTargetProjectForMaintenance(), maintenanceKey);
+            }
+            ExecuteSpecificCustomPrompt(promptText);
         }
     }
 
