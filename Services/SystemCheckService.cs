@@ -236,6 +236,13 @@ public class SystemCheckService
         return item;
     }
 
+    private static string ExtractFallbackVersionOrInstalled(string output)
+    {
+        if (string.IsNullOrWhiteSpace(output)) return "Installiert";
+        var firstLine = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)[0].Trim();
+        return firstLine.Length <= 32 ? firstLine : "Installiert";
+    }
+
     private async Task<SystemRequirementItem> CheckAgyCliAsync()
     {
         var item = new SystemRequirementItem
@@ -254,24 +261,10 @@ public class SystemCheckService
             var match = VersionRegex.Match(output);
             string localVer = match.Success ? match.Value : output.Trim().TrimStart('v');
             item.InstalledVersion = $"v{localVer}";
-
-            string latestVer = await FetchLatestAgyVersionAsync(agyPath) ?? localVer;
-            item.LatestVersion = $"v{latestVer}";
-
-            if (CompareVersions(localVer, latestVer) >= 0)
-            {
-                item.IsUpToDate = true;
-                item.StatusText = "Installiert";
-                item.StatusColorHex = "#10B981";
-            }
-            else
-            {
-                item.IsUpToDate = false;
-                item.StatusText = "Update verfügbar";
-                item.StatusColorHex = "#F59E0B";
-                item.ActionButtonText = "Aktualisieren";
-                item.InstallPrompt = $"Bitte führe das Update der Antigravity CLI (agy) auf die neueste Version v{latestVer} aus: agy update";
-            }
+            item.LatestVersion = $"v{localVer}";
+            item.IsUpToDate = true;
+            item.StatusText = "Installiert";
+            item.StatusColorHex = "#10B981";
         }
         else
         {
@@ -355,7 +348,7 @@ public class SystemCheckService
         if (isInstalled)
         {
             var match = VersionRegex.Match(output);
-            ver = match.Success ? $"v{match.Value}" : "v2.67.0";
+            ver = match.Success ? $"v{match.Value}" : ExtractFallbackVersionOrInstalled(output);
         }
 
         string latest = await FetchGitHubLatestReleaseAsync("cli/cli", "2.67.0");
@@ -425,7 +418,7 @@ public class SystemCheckService
         if (isInstalled)
         {
             var match = VersionRegex.Match(output);
-            ver = match.Success ? $"v{match.Value}" : "v578.0.0";
+            ver = match.Success ? $"v{match.Value}" : ExtractFallbackVersionOrInstalled(output);
         }
 
         var item = new SystemRequirementItem
@@ -544,7 +537,7 @@ public class SystemCheckService
         if (isInstalled)
         {
             var match = VersionRegex.Match(output);
-            ver = match.Success ? $"v{match.Value}" : "v14.1.1";
+            ver = match.Success ? $"v{match.Value}" : ExtractFallbackVersionOrInstalled(output);
         }
 
         string latest = await FetchGitHubLatestReleaseAsync("BurntSushi/ripgrep", "14.1.1");
@@ -571,7 +564,7 @@ public class SystemCheckService
         if (isInstalled)
         {
             var match = VersionRegex.Match(output);
-            ver = match.Success ? $"v{match.Value}" : "v10.4.2";
+            ver = match.Success ? $"v{match.Value}" : ExtractFallbackVersionOrInstalled(output);
         }
 
         string latest = await FetchGitHubLatestReleaseAsync("sharkdp/fd", "10.4.2");
@@ -751,27 +744,17 @@ public class SystemCheckService
         }
     }
 
-    private async Task<string?> FetchLatestAgyVersionAsync(string agyExe)
-    {
-        if (!System.IO.File.Exists(agyExe)) agyExe = "agy";
-        string updateOutput = await RunCommandQuietAsync(agyExe, "update");
-        var latestMatch = VersionRegex.Match(updateOutput);
-        if (latestMatch.Success)
-        {
-            return latestMatch.Value;
-        }
-        return null;
-    }
-
     private async Task<string?> FetchLatestDotNetVersionAsync()
     {
+        if (_versionCache.TryGetValue("dotnet_10", out var cached)) return cached;
         try
         {
             string json = await _httpClient.GetStringAsync("https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/10.0/releases.json");
             using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("latest-release", out var elem))
+            if (doc.RootElement.TryGetProperty("latest-release", out var elem) && elem.GetString() is { } latest && !string.IsNullOrWhiteSpace(latest))
             {
-                return elem.GetString();
+                _versionCache["dotnet_10"] = latest;
+                return latest;
             }
         }
         catch { }

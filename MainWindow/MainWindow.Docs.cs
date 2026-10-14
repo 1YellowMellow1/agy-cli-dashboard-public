@@ -639,7 +639,7 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
 
             if (ruleData.custom_global_injections != null)
             {
-                foreach (var item in ruleData.custom_global_injections)
+                foreach (var item in ruleData.custom_global_injections.ToList())
                 {
                     if (item == null) continue;
                     AddCustomInjectionRow(PnlGlobalInjectionsList, item, isGlobalList: true, onToggle: (val) => {
@@ -648,7 +648,14 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
                     }, onEdit: () => {
                         StartEditingRule(item, isGlobalRule: true);
                     }, onDelete: () => {
-                        ShowNotice("Geschützte Regel", $"Die globale Regel '{item.Name}' ist geschützt und kann nicht gelöscht werden. Du kannst sie jedoch per Schalter deaktivieren.", InfoBarSeverity.Warning);
+                        if (IsEssentialSystemRule(item.Name))
+                        {
+                            ShowNotice("Geschützte Regel", $"Die Systemregel '{item.Name}' ist geschützt und kann nicht gelöscht werden. Du kannst sie jedoch per Schalter deaktivieren.", InfoBarSeverity.Warning);
+                            return;
+                        }
+                        ruleData.custom_global_injections.Remove(item);
+                        SaveRuleControlData(ruleData);
+                        RenderTextInjections(isGlobal, projectName);
                     });
                 }
             }
@@ -673,12 +680,12 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
                     if (pItem == null) continue;
                     AddCustomInjectionRow(PnlProjectInjectionsList, pItem, isGlobalList: false, onToggle: (val) => {
                         pItem.IsEnabled = val;
-                        SaveProjectRulesData(projectRulesData);
+                        SaveProjectRulesData(projectRulesData, targetProjKey);
                     }, onEdit: () => {
                         StartEditingRule(pItem, isGlobalRule: false);
                     }, onDelete: () => {
                         projList.Remove(pItem);
-                        SaveProjectRulesData(projectRulesData);
+                        SaveProjectRulesData(projectRulesData, targetProjKey);
                         RenderTextInjections(isGlobal, projectName);
                     });
                 }
@@ -728,6 +735,7 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
         "Freigabe-Pflicht ('go')",
         "Auto-Reflexion",
         "Zusammenfassung & Status",
+        "Abschlussblock & Status (Auto-Reflexion, Freigabe, Fazit)",
         "Git-Commit vor Änderung",
         "Protokoll-Führung",
         "Wissens-Sicherung",
@@ -736,10 +744,13 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
         "Tools",
         "Deployment",
         "Subagents",
+        "Cross-Repo-Isolation (Fremd-Projekte)",
         "Wissen nutzen",
         "Dokumenten-Validierung",
         "DRY",
         "Tabellen verbot",
+        "Regel-Verwaltung (Dashboard Single Source of Truth)",
+        "Workspace-Hygiene & Ignore-Pflege",
         "Windows Explorer & GUI-Prozessstart",
 
     };
@@ -919,7 +930,7 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
             Grid.SetColumn(btnSyncInfo, 2);
             grid.Children.Add(btnSyncInfo);
         }
-        else if (!isGlobalList)
+        else
         {
             var btnEdit = new Button
             {
@@ -939,7 +950,7 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
             grid.Children.Add(btnEdit);
         }
 
-        bool isProtected = isGlobalList || IsEssentialSystemRule(item.Name);
+        bool isProtected = isAutoSync || IsEssentialSystemRule(item.Name);
         if (isProtected)
         {
             var btnLock = new Button
@@ -953,9 +964,7 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
                 IsEnabled = false,
                 Opacity = 0.55
             };
-            SetSafeToolTip(btnLock, isGlobalList 
-                ? "Geschützte globale Regel (kann deaktiviert, aber nicht gelöscht werden)" 
-                : "Geschützte Systemregel (kann deaktiviert, aber nicht gelöscht werden)");
+            SetSafeToolTip(btnLock, "Geschützte Systemregel (kann deaktiviert, aber nicht gelöscht werden)");
             var imgLock = new ImageIcon { Source = CreateHighResSvg("ms-appx:///Assets/Icons/lock.svg"), Width = 12, Height = 12 };
             btnLock.Content = imgLock;
             Grid.SetColumn(btnLock, 3);
@@ -1060,6 +1069,7 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
             else
             {
                 var projData = LoadProjectRulesData();
+                string? editedProjKey = null;
                 foreach (var kvp in projData)
                 {
                     var targetInProj = kvp.Value.FirstOrDefault(x => (!string.IsNullOrEmpty(targetId) && x.Id == targetId) || x.Name == oldName || x == _editingInjectionItem);
@@ -1068,10 +1078,11 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
                         targetInProj.Name = name;
                         targetInProj.Content = content;
                         if (string.IsNullOrWhiteSpace(targetInProj.Id)) targetInProj.Id = targetId;
+                        editedProjKey = kvp.Key;
                         break;
                     }
                 }
-                SaveProjectRulesData(projData);
+                SaveProjectRulesData(projData, editedProjKey);
             }
 
             _editingInjectionItem.Name = name;
@@ -1121,7 +1132,7 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
                     projData[projectKey] = new List<CustomInjectionItem>();
                 }
                 projData[projectKey].Add(newItem);
-                SaveProjectRulesData(projData);
+                SaveProjectRulesData(projData, projectKey);
             }
         }
         catch (Exception ex)

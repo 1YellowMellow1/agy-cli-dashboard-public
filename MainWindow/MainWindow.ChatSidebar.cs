@@ -132,15 +132,15 @@ public sealed partial class MainWindow : Window
         {
             snapshot = _allMasterChats.ToArray();
         }
-        var filtered = new List<AgyChatSession>();
+        var filtered = new List<(AgyChatSession Chat, bool IsPinned, bool IsMultiSelect, string? FallbackWorkspace)>();
         foreach (var chat in snapshot)
         {
-            chat.IsPinned = _pinnedChatIds.Contains(chat.Id);
-            chat.IsSelectionModeActive = _isMultiSelectMode;
+            bool isPinned = _pinnedChatIds.Contains(chat.Id);
+            bool isMulti = _isMultiSelectMode;
 
             if (isGlobal)
             {
-                filtered.Add(chat);
+                filtered.Add((chat, isPinned, isMulti, null));
             }
             else
             {
@@ -156,7 +156,7 @@ public sealed partial class MainWindow : Window
                             wsClean.IndexOf(selectedProject, StringComparison.OrdinalIgnoreCase) >= 0 ||
                             wsUnescaped.IndexOf(selectedProject, StringComparison.OrdinalIgnoreCase) >= 0)
                         {
-                            filtered.Add(chat);
+                            filtered.Add((chat, isPinned, isMulti, null));
                         }
                     }
                     catch (Exception ex)
@@ -170,29 +170,34 @@ public sealed partial class MainWindow : Window
                     bool recentlyCreated = (DateTime.Now - chat.CreatedAt).TotalMinutes < 30;
                     if (belongsToCurrentTerminal || recentlyCreated)
                     {
-                        chat.Workspace = targetProjectPath;
-                        filtered.Add(chat);
+                        filtered.Add((chat, isPinned, isMulti, targetProjectPath));
                     }
                 }
             }
         }
 
-        var newOrder = filtered.OrderByDescending(c => c.IsPinned).ThenByDescending(c => c.DisplayDate).ToList();
+        var newOrder = filtered.OrderByDescending(c => c.IsPinned).ThenByDescending(c => c.Chat.DisplayDate).ToList();
 
         DispatcherQueue.TryEnqueue(() =>
         {
             if (_chats.Count == 0)
             {
-                foreach (var chat in newOrder)
+                foreach (var entry in newOrder)
                 {
-                    _chats.Add(chat);
+                    entry.Chat.IsPinned = entry.IsPinned;
+                    entry.Chat.IsSelectionModeActive = entry.IsMultiSelect;
+                    if (!string.IsNullOrEmpty(entry.FallbackWorkspace) && string.IsNullOrEmpty(entry.Chat.Workspace))
+                    {
+                        entry.Chat.Workspace = entry.FallbackWorkspace;
+                    }
+                    _chats.Add(entry.Chat);
                 }
                 return;
             }
 
             for (int i = _chats.Count - 1; i >= 0; i--)
             {
-                if (!newOrder.Any(nc => nc.Id == _chats[i].Id))
+                if (!newOrder.Any(nc => nc.Chat.Id == _chats[i].Id))
                 {
                     _chats.RemoveAt(i);
                 }
@@ -200,7 +205,16 @@ public sealed partial class MainWindow : Window
 
             for (int i = 0; i < newOrder.Count; i++)
             {
-                var newChat = newOrder[i];
+                var entry = newOrder[i];
+                var newChat = entry.Chat;
+                string resolvedWorkspace = !string.IsNullOrEmpty(newChat.Workspace) ? newChat.Workspace : (entry.FallbackWorkspace ?? string.Empty);
+                newChat.IsPinned = entry.IsPinned;
+                newChat.IsSelectionModeActive = entry.IsMultiSelect;
+                if (!string.IsNullOrEmpty(resolvedWorkspace) && string.IsNullOrEmpty(newChat.Workspace))
+                {
+                    newChat.Workspace = resolvedWorkspace;
+                }
+
                 var existingChat = _chats.FirstOrDefault(c => c.Id == newChat.Id);
 
                 if (existingChat != null)
@@ -208,9 +222,9 @@ public sealed partial class MainWindow : Window
                     existingChat.Title = newChat.Title;
                     existingChat.LastModified = newChat.LastModified;
                     existingChat.StepCount = newChat.StepCount;
-                    existingChat.Workspace = newChat.Workspace;
-                    existingChat.IsPinned = newChat.IsPinned;
-                    existingChat.IsSelectionModeActive = newChat.IsSelectionModeActive;
+                    existingChat.Workspace = resolvedWorkspace;
+                    existingChat.IsPinned = entry.IsPinned;
+                    existingChat.IsSelectionModeActive = entry.IsMultiSelect;
 
                     int currentIndex = _chats.IndexOf(existingChat);
                     if (currentIndex != i)

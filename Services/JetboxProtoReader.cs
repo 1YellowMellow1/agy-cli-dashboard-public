@@ -81,8 +81,8 @@ public sealed class JetboxProtoReader
                 if (wireType == 2) // Length-delimited
                 {
                     if (!TryReadVarint(data, ref offset, out ulong length)) break;
+                    if (length > (ulong)(totalBytes - offset)) break;
                     int subLen = (int)length;
-                    if (subLen < 0 || offset + subLen > totalBytes) break;
 
                     if (fieldNum == 1) // Repeated Conversation Entry
                     {
@@ -96,7 +96,7 @@ public sealed class JetboxProtoReader
                 }
                 else
                 {
-                    if (!SkipField(data, ref offset, wireType)) break;
+                    if (!SkipField(data, ref offset, wireType, totalBytes)) break;
                 }
             }
 
@@ -154,8 +154,8 @@ public sealed class JetboxProtoReader
             if (wType == 2)
             {
                 if (!TryReadVarint(data, ref offset, out ulong subLen)) break;
+                if (subLen > (ulong)(end - offset)) break;
                 int len = (int)subLen;
-                if (len < 0 || offset + len > end) break;
 
                 if (fNum == 1)
                 {
@@ -170,7 +170,7 @@ public sealed class JetboxProtoReader
             }
             else
             {
-                if (!SkipField(data, ref offset, wType)) break;
+                if (!SkipField(data, ref offset, wType, end)) break;
             }
         }
 
@@ -207,8 +207,8 @@ public sealed class JetboxProtoReader
             else if (wType == 2) // Length-delimited
             {
                 if (!TryReadVarint(data, ref offset, out ulong subLen)) break;
+                if (subLen > (ulong)(end - offset)) break;
                 int len = (int)subLen;
-                if (len < 0 || offset + len > end) break;
 
                 switch (fNum)
                 {
@@ -235,7 +235,7 @@ public sealed class JetboxProtoReader
             }
             else
             {
-                if (!SkipField(data, ref offset, wType)) break;
+                if (!SkipField(data, ref offset, wType, end)) break;
             }
         }
 
@@ -264,8 +264,8 @@ public sealed class JetboxProtoReader
             if (wType == 2)
             {
                 if (!TryReadVarint(data, ref offset, out ulong subLen)) break;
+                if (subLen > (ulong)(end - offset)) break;
                 int len = (int)subLen;
-                if (len < 0 || offset + len > end) break;
 
                 if (fNum == 1) // AI-generierter Titel
                 {
@@ -275,7 +275,7 @@ public sealed class JetboxProtoReader
             }
             else
             {
-                if (!SkipField(data, ref offset, wType)) break;
+                if (!SkipField(data, ref offset, wType, end)) break;
             }
         }
 
@@ -301,7 +301,7 @@ public sealed class JetboxProtoReader
             }
             else
             {
-                if (!SkipField(data, ref offset, wType)) break;
+                if (!SkipField(data, ref offset, wType, end)) break;
             }
         }
 
@@ -330,8 +330,8 @@ public sealed class JetboxProtoReader
             if (wType == 2)
             {
                 if (!TryReadVarint(data, ref offset, out ulong subLen)) break;
+                if (subLen > (ulong)(end - offset)) break;
                 int len = (int)subLen;
-                if (len < 0 || offset + len > end) break;
 
                 if (fNum == 1) // Workspace URI
                 {
@@ -348,7 +348,7 @@ public sealed class JetboxProtoReader
             }
             else
             {
-                if (!SkipField(data, ref offset, wType)) break;
+                if (!SkipField(data, ref offset, wType, end)) break;
             }
         }
         return string.Empty;
@@ -376,8 +376,8 @@ public sealed class JetboxProtoReader
             else if (wType == 2) // Length-delimited (String / Sub-message)
             {
                 if (!TryReadVarint(data, ref offset, out ulong subLen)) break;
+                if (subLen > (ulong)(end - offset)) break;
                 int len = (int)subLen;
-                if (len < 0 || offset + len > end) break;
 
                 if (fNum == 4 || fNum == 8) // Agent Type (4) or Agent Role (8)
                 {
@@ -396,7 +396,7 @@ public sealed class JetboxProtoReader
             }
             else
             {
-                if (!SkipField(data, ref offset, wType)) break;
+                if (!SkipField(data, ref offset, wType, end)) break;
             }
         }
 
@@ -424,22 +424,25 @@ public sealed class JetboxProtoReader
         return false;
     }
 
-    private static bool SkipField(byte[] data, ref int offset, int wireType)
+    private static bool SkipField(byte[] data, ref int offset, int wireType, int end)
     {
         switch (wireType)
         {
             case 0: // Varint
-                return TryReadVarint(data, ref offset, out _);
+                return TryReadVarint(data, ref offset, out _) && offset <= end;
             case 1: // 64-bit
+                if (end - offset < 8) return false;
                 offset += 8;
-                return offset <= data.Length;
+                return true;
             case 2: // Length-delimited
                 if (!TryReadVarint(data, ref offset, out ulong len)) return false;
+                if (len > (ulong)(end - offset)) return false;
                 offset += (int)len;
-                return offset <= data.Length;
+                return true;
             case 5: // 32-bit
+                if (end - offset < 4) return false;
                 offset += 4;
-                return offset <= data.Length;
+                return true;
             default:
                 return false;
         }

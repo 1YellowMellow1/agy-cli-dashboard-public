@@ -272,7 +272,7 @@ public sealed partial class MainWindow : Window
                     // Wenn Rechtsklick über Co-Browser Toggle Button im Header war:
                     if (IsScreenPointOverElement(UcHeader?.BtnCoBrowserToggle, screenX, screenY))
                     {
-                        // Verhindert das Aufpoppen des Win32-Systemmenüs
+                        // Verhindert das Aufpoppen des Win32-SystemmenÃ¼s
                         return IntPtr.Zero;
                     }
 

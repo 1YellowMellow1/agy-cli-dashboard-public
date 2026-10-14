@@ -112,7 +112,8 @@ public sealed class CoBrowserHttpServer : IDisposable
 
     private readonly object _flightLock = new();
     private readonly List<CoBrowserFlightRecord> _flightRecords = new();
-    private const int MaxFlightRecords = 50;
+    private bool _flightRecordsHydratedFromDisk = false;
+    private const int MaxFlightRecords = 1000;
     private volatile object? _lastPageFingerprint = null;
 
     private static readonly JsonDocumentOptions LenientJsonOptions = new() { MaxDepth = 256 };
@@ -120,6 +121,7 @@ public sealed class CoBrowserHttpServer : IDisposable
     // In Community Edition: Keine Rotationsdateien
     private static readonly string LastConversationIdPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "last_conversation_id.txt");
     private static readonly string BrainDirectoryPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "brain");
+    private static readonly string JetboxSummariesProtoPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "conversations", "jetbox_summaries_proto.pb");
     private volatile string _lastActiveConversationId = "";
     private long _lastBrainLookupTicks = 0;
 
@@ -152,17 +154,34 @@ public sealed class CoBrowserHttpServer : IDisposable
         }
 
         // Da MCP-Server-Subprozesse keine ANTIGRAVITY_CONVERSATION_ID erben, prüfen wir alle 5s
-        // das zuletzt geschriebene Transkript im brain-Ordner, um kein veraltetes _lastActiveConversationId mitzuschleppen.
+        // zuerst über den schnellen Protobuf-Index (und nur als Fallback über den brain-Ordner),
+        // um kein veraltetes _lastActiveConversationId mitzuschleppen.
         long nowTicks = Environment.TickCount64;
         if (nowTicks - Interlocked.Read(ref _lastBrainLookupTicks) > 5000)
         {
             Interlocked.Exchange(ref _lastBrainLookupTicks, nowTicks);
             try
             {
-                if (Directory.Exists(BrainDirectoryPath))
+                DateTime cutoffUtc = DateTime.UtcNow.AddMinutes(-30);
+                string? newestConvId = null;
+                DateTime newestWrite = cutoffUtc;
+
+                var summaries = JetboxProtoReader.ReadSummaries(JetboxSummariesProtoPath);
+                if (summaries != null)
                 {
-                    string? newestConvId = null;
-                    DateTime newestWrite = DateTime.UtcNow.AddMinutes(-30);
+                    foreach (var s in summaries)
+                    {
+                        DateTime lmUtc = s.LastModified.ToUniversalTime();
+                        if (!string.IsNullOrWhiteSpace(s.ConversationId) && lmUtc > newestWrite)
+                        {
+                            newestWrite = lmUtc;
+                            newestConvId = s.ConversationId;
+                        }
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(newestConvId) && Directory.Exists(BrainDirectoryPath))
+                {
                     foreach (var dir in Directory.EnumerateDirectories(BrainDirectoryPath))
                     {
                         string transcriptPath = Path.Combine(dir, ".system_generated", "logs", "transcript.jsonl");
@@ -176,11 +195,12 @@ public sealed class CoBrowserHttpServer : IDisposable
                             }
                         }
                     }
-                    if (!string.IsNullOrWhiteSpace(newestConvId))
-                    {
-                        UpdateActiveConversationId(newestConvId);
-                        return newestConvId;
-                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(newestConvId))
+                {
+                    UpdateActiveConversationId(newestConvId);
+                    return newestConvId;
                 }
             }
             catch { }
@@ -208,6 +228,12 @@ public sealed class CoBrowserHttpServer : IDisposable
         }
         catch { }
         return null;
+    }
+
+    private void EnsureFlightRecordsHydratedUnderLock()
+    {
+        if (_flightRecordsHydratedFromDisk) return;
+        _flightRecordsHydratedFromDisk = true;
     }
 
     private void RecordFlight(string action, string method, string url, long durationMs, int statusCode, bool success, string? target = null, string? error = null, object? diagnostic = null, string? convId = null)
@@ -246,7 +272,8 @@ public sealed class CoBrowserHttpServer : IDisposable
 
         lock (_flightLock)
         {
-            if (_flightRecords.Count >= MaxFlightRecords)
+            EnsureFlightRecordsHydratedUnderLock();
+            while (_flightRecords.Count >= MaxFlightRecords)
             {
                 _flightRecords.RemoveAt(0);
             }
@@ -269,6 +296,7 @@ public sealed class CoBrowserHttpServer : IDisposable
         lock (_flightLock)
         {
             _flightRecords.Clear();
+            _flightRecordsHydratedFromDisk = true;
         }
     }
 
@@ -769,8 +797,41 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
         }
     }
 
-    walk(root, 0);
+        walk(root, 0);
     return results;
+}
+
+function waitFor(sel, timeout) {
+    return new Promise(function(resolve) {
+        function checkNow() {
+            var found = querySelectorDeep(sel);
+            if (found && (found.offsetWidth > 0 || found.offsetHeight > 0 || found.getClientRects().length > 0)) return found;
+            return null;
+        }
+        var initial = checkNow();
+        if (initial) return resolve(initial);
+        var done = false;
+        var obs = null;
+        var poll = null;
+        function finish(res) {
+            if (done) return;
+            done = true;
+            if (obs) obs.disconnect();
+            if (poll) clearInterval(poll);
+            clearTimeout(timer);
+            resolve(res);
+        }
+        var timer = setTimeout(function() { finish(null); }, timeout);
+        poll = setInterval(function() {
+            var t = checkNow();
+            if (t) finish(t);
+        }, 100);
+        obs = new MutationObserver(function() {
+            var t = checkNow();
+            if (t) finish(t);
+        });
+        obs.observe(document.documentElement || document.body, { childList: true, subtree: true, attributes: true });
+    });
 }
 ";
 
@@ -1417,60 +1478,10 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
             return;
         }
 
-        var result = await RunOnDispatcherAsync<object>(async () =>
-        {
-            if (_browserControl.CoreWebView2 == null)
-            {
-                return new { success = false, error = "CoreWebView2 is not initialized" };
-            }
-            try
-            {
-                string rawJson = await ExecuteScriptWithCdpAsync(script);
-                return ParseJsResult(rawJson);
-            }
-            catch (Exception ex)
-            {
-                return new { success = false, error = ex.Message };
-            }
-        });
+        var env = await ExecuteJsEnvelopeOnDispatcherAsync(script, "CoreWebView2 is not initialized");
 
-        bool isSuccess = false;
-        string? errorMsg = null;
-        try
-        {
-            if (result != null)
-            {
-                var succProp = result.GetType().GetProperty("success");
-                if (succProp?.GetValue(result) is bool b)
-                {
-                    isSuccess = b;
-                }
-                var errProp = result.GetType().GetProperty("error");
-                errorMsg = errProp?.GetValue(result)?.ToString();
-                if (!string.IsNullOrEmpty(errorMsg))
-                {
-                    isSuccess = false;
-                }
-
-                var rProp = result.GetType().GetProperty("raw");
-                string? rawJson = rProp?.GetValue(result) as string;
-                if (!string.IsNullOrEmpty(rawJson))
-                {
-                    using var jDoc = JsonDocument.Parse(rawJson);
-                    if (jDoc.RootElement.ValueKind == JsonValueKind.Object)
-                    {
-                        if (jDoc.RootElement.TryGetProperty("success", out var sProp))
-                            isSuccess = sProp.GetBoolean();
-                        if (jDoc.RootElement.TryGetProperty("error", out var eProp))
-                            errorMsg = eProp.GetString();
-                    }
-                }
-            }
-        }
-        catch { }
-
-        RecordFlight("eval", "POST", _currentSourceUrl, sw.ElapsedMilliseconds, 200, isSuccess, script?.Length > 400 ? script.Substring(0, 400) + "..." : script, errorMsg, null, convId);
-        await SendJsonResponseAsync(resp, 200, result);
+        RecordFlight("eval", "POST", _currentSourceUrl, sw.ElapsedMilliseconds, 200, env.EffectiveSuccess, script?.Length > 400 ? script.Substring(0, 400) + "..." : script, env.ErrorMessage, null, convId);
+        await SendJsonResponseAsync(resp, 200, env.HttpPayload);
     }
 
     private async Task HandlePostClickAsync(HttpListenerRequest req, HttpListenerResponse resp)
@@ -1511,39 +1522,6 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
 (async function() {{
     try {{
         {DeepDomHelperJs}
-
-        function waitFor(sel, timeout) {{
-            return new Promise(function(resolve) {{
-                function checkNow() {{
-                    var found = querySelectorDeep(sel);
-                    if (found && (found.offsetWidth > 0 || found.offsetHeight > 0 || found.getClientRects().length > 0)) return found;
-                    return null;
-                }}
-                var initial = checkNow();
-                if (initial) return resolve(initial);
-                var done = false;
-                var obs = null;
-                var poll = null;
-                function finish(res) {{
-                    if (done) return;
-                    done = true;
-                    if (obs) obs.disconnect();
-                    if (poll) clearInterval(poll);
-                    clearTimeout(timer);
-                    resolve(res);
-                }}
-                var timer = setTimeout(function() {{ finish(null); }}, timeout);
-                poll = setInterval(function() {{
-                    var t = checkNow();
-                    if (t) finish(t);
-                }}, 100);
-                obs = new MutationObserver(function() {{
-                    var t = checkNow();
-                    if (t) finish(t);
-                }});
-                obs.observe(document.documentElement || document.body, {{ childList: true, subtree: true, attributes: true }});
-            }});
-        }}
 
         var idSel = {JsonSerializer.Serialize(idSelector)};
         var sel = {JsonSerializer.Serialize(selector)};
@@ -1809,62 +1787,22 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
     }}
 }})()";
 
-        var result = await RunOnDispatcherAsync<object>(async () =>
-        {
-            if (_browserControl.CoreWebView2 == null) return new { success = false, error = "WebView2 not initialized" };
-            try
-            {
-                string raw = await ExecuteScriptWithCdpAsync(script);
-                return ParseJsResult(raw);
-            }
-            catch (Exception ex)
-            {
-                return new { success = false, error = ex.Message };
-            }
-        });
+        var env = await ExecuteJsEnvelopeOnDispatcherAsync(script);
 
         string targetDesc = !string.IsNullOrEmpty(idSelector) ? idSelector : (!string.IsNullOrEmpty(selector) ? selector : text);
-        bool isSuccess = false;
-        string? errorMsg = null;
         object? diagObj = null;
-
         try
         {
-            if (result != null)
+            if (env.ParsedRoot.HasValue && env.ParsedRoot.Value.ValueKind == JsonValueKind.Object &&
+                env.ParsedRoot.Value.TryGetProperty("diagnostic", out var dProp) && dProp.ValueKind == JsonValueKind.Object)
             {
-                var succProp = result.GetType().GetProperty("success");
-                if (succProp?.GetValue(result) is bool b)
-                {
-                    isSuccess = b;
-                }
-                var errProp = result.GetType().GetProperty("error");
-                errorMsg = errProp?.GetValue(result)?.ToString();
-                if (!string.IsNullOrEmpty(errorMsg))
-                {
-                    isSuccess = false;
-                }
-
-                var rProp = result.GetType().GetProperty("raw");
-                string? rawJson = rProp?.GetValue(result) as string;
-                if (!string.IsNullOrEmpty(rawJson))
-                {
-                    using var jDoc = JsonDocument.Parse(rawJson, LenientJsonOptions);
-                    if (jDoc.RootElement.ValueKind == JsonValueKind.Object)
-                    {
-                        if (jDoc.RootElement.TryGetProperty("success", out var sProp))
-                            isSuccess = sProp.GetBoolean();
-                        if (jDoc.RootElement.TryGetProperty("error", out var eProp))
-                            errorMsg = eProp.GetString();
-                        if (jDoc.RootElement.TryGetProperty("diagnostic", out var dProp) && dProp.ValueKind == JsonValueKind.Object)
-                            diagObj = JsonSerializer.Deserialize<object>(dProp.GetRawText());
-                    }
-                }
+                diagObj = JsonSerializer.Deserialize<object>(dProp.GetRawText());
             }
         }
         catch { }
 
-        RecordFlight("click", "POST", _currentSourceUrl, sw.ElapsedMilliseconds, 200, isSuccess, targetDesc, errorMsg, diagObj, convId);
-        await SendJsonResponseAsync(resp, 200, result);
+        RecordFlight("click", "POST", _currentSourceUrl, sw.ElapsedMilliseconds, 200, env.EffectiveSuccess, targetDesc, env.ErrorMessage, diagObj, convId);
+        await SendJsonResponseAsync(resp, 200, env.HttpPayload);
     }
 
     private async Task HandlePostTypeAsync(HttpListenerRequest req, HttpListenerResponse resp)
@@ -1908,39 +1846,6 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
 (async function() {{
     try {{
         {DeepDomHelperJs}
-
-        function waitFor(sel, timeout) {{
-            return new Promise(function(resolve) {{
-                function checkNow() {{
-                    var found = querySelectorDeep(sel);
-                    if (found && (found.offsetWidth > 0 || found.offsetHeight > 0 || found.getClientRects().length > 0)) return found;
-                    return null;
-                }}
-                var initial = checkNow();
-                if (initial) return resolve(initial);
-                var done = false;
-                var obs = null;
-                var poll = null;
-                function finish(res) {{
-                    if (done) return;
-                    done = true;
-                    if (obs) obs.disconnect();
-                    if (poll) clearInterval(poll);
-                    clearTimeout(timer);
-                    resolve(res);
-                }}
-                var timer = setTimeout(function() {{ finish(null); }}, timeout);
-                poll = setInterval(function() {{
-                    var t = checkNow();
-                    if (t) finish(t);
-                }}, 100);
-                obs = new MutationObserver(function() {{
-                    var t = checkNow();
-                    if (t) finish(t);
-                }});
-                obs.observe(document.documentElement || document.body, {{ childList: true, subtree: true, attributes: true }});
-            }});
-        }}
 
         var idSel = {JsonSerializer.Serialize(idSelector)};
         var sel = {JsonSerializer.Serialize(selector)};
@@ -2014,9 +1919,9 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
     }}
 }})();";
 
-        var result = await RunOnDispatcherAsync<(bool success, object data)>(async () =>
+        var result = await RunOnDispatcherAsync<(bool success, object data, string? error, object? diagnostic)>(async () =>
         {
-            if (_browserControl.CoreWebView2 == null) return (false, new { success = false, error = "WebView2 not initialized" });
+            if (_browserControl.CoreWebView2 == null) return (false, new { success = false, error = "WebView2 not initialized" }, "WebView2 not initialized", null);
             try
             {
                 string prepRaw = await ExecuteScriptWithCdpAsync(prepareScript);
@@ -2037,12 +1942,13 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
                         {
                             diagVal = JsonSerializer.Deserialize<object>(dProp.GetRawText());
                         }
-                        return (false, new { success = false, error = errMsg, diagnostic = diagVal });
+                        return (false, new { success = false, error = errMsg, diagnostic = diagVal }, errMsg, diagVal);
                     }
                 }
                 catch (Exception pEx)
                 {
-                    return (false, new { success = false, error = $"DOM-Vorbereitung fehlgeschlagen: {pEx.Message}" });
+                    string err = $"DOM-Vorbereitung fehlgeschlagen: {pEx.Message}";
+                    return (false, new { success = false, error = err }, err, null);
                 }
 
                 // 2. Clear via CDP KeyEvents (Ctrl+A gefolgt von Backspace & ContentEditable execCommand inkl. Iframe-Traversal)
@@ -2110,25 +2016,15 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
 }})();";
                 await ExecuteScriptWithCdpAsync(notifyScript);
 
-                return (true, new { success = true, selector = effectiveSelector, length = text.Length, cdp = true });
+                return (true, new { success = true, selector = effectiveSelector, length = text.Length, cdp = true }, null, null);
             }
             catch (Exception ex)
             {
-                return (false, new { success = false, error = ex.Message });
+                return (false, new { success = false, error = ex.Message }, ex.Message, null);
             }
         });
 
-        string? typeErr = null;
-        object? typeDiag = null;
-        if (!result.success && result.data != null)
-        {
-            var eProp = result.data.GetType().GetProperty("error");
-            typeErr = eProp?.GetValue(result.data)?.ToString();
-            var dProp = result.data.GetType().GetProperty("diagnostic");
-            typeDiag = dProp?.GetValue(result.data);
-        }
-
-        RecordFlight("type", "POST", _currentSourceUrl, sw.ElapsedMilliseconds, result.success ? 200 : 400, result.success, effectiveSelector, typeErr, typeDiag, convId);
+        RecordFlight("type", "POST", _currentSourceUrl, sw.ElapsedMilliseconds, result.success ? 200 : 400, result.success, effectiveSelector, result.error, result.diagnostic, convId);
         await SendJsonResponseAsync(resp, result.success ? 200 : 400, result.data);
     }
 
@@ -2440,61 +2336,22 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
     }}
 }})()";
 
-        var result = await RunOnDispatcherAsync<object>(async () =>
-        {
-            if (_browserControl.CoreWebView2 == null) return new { success = false, error = "WebView2 not initialized" };
-            try
-            {
-                string raw = await ExecuteScriptWithCdpAsync(script);
-                return ParseJsResult(raw);
-            }
-            catch (Exception ex)
-            {
-                return new { success = false, error = ex.Message };
-            }
-        });
+        var env = await ExecuteJsEnvelopeOnDispatcherAsync(script);
 
-        bool isSuccess = false;
-        string? errorMsg = null;
         object? diagObj = null;
-
         try
         {
-            if (result != null)
+            if (env.ParsedRoot.HasValue && env.ParsedRoot.Value.ValueKind == JsonValueKind.Object &&
+                env.ParsedRoot.Value.TryGetProperty("failedFields", out var fProp) &&
+                fProp.ValueKind == JsonValueKind.Array && fProp.GetArrayLength() > 0)
             {
-                var succProp = result.GetType().GetProperty("success");
-                if (succProp?.GetValue(result) is bool b)
-                {
-                    isSuccess = b;
-                }
-                var errProp = result.GetType().GetProperty("error");
-                errorMsg = errProp?.GetValue(result)?.ToString();
-                if (!string.IsNullOrEmpty(errorMsg))
-                {
-                    isSuccess = false;
-                }
-
-                var rProp = result.GetType().GetProperty("raw");
-                string? rawJson = rProp?.GetValue(result) as string;
-                if (!string.IsNullOrEmpty(rawJson))
-                {
-                    using var jDoc = JsonDocument.Parse(rawJson);
-                    if (jDoc.RootElement.ValueKind == JsonValueKind.Object)
-                    {
-                        if (jDoc.RootElement.TryGetProperty("success", out var sProp))
-                            isSuccess = sProp.GetBoolean();
-                        if (jDoc.RootElement.TryGetProperty("error", out var eProp))
-                            errorMsg = eProp.GetString();
-                        if (jDoc.RootElement.TryGetProperty("failedFields", out var fProp) && fProp.ValueKind == JsonValueKind.Array && fProp.GetArrayLength() > 0)
-                            diagObj = new { failedFields = JsonSerializer.Deserialize<object>(fProp.GetRawText()) };
-                    }
-                }
+                diagObj = new { failedFields = JsonSerializer.Deserialize<object>(fProp.GetRawText()) };
             }
         }
         catch { }
 
-        RecordFlight("fill-form", "POST", _currentSourceUrl, sw.ElapsedMilliseconds, 200, isSuccess, $"fields={fields.EnumerateObject().Count()}", errorMsg, diagObj, convId);
-        await SendJsonResponseAsync(resp, 200, result);
+        RecordFlight("fill-form", "POST", _currentSourceUrl, sw.ElapsedMilliseconds, 200, env.EffectiveSuccess, $"fields={fields.EnumerateObject().Count()}", env.ErrorMessage, diagObj, convId);
+        await SendJsonResponseAsync(resp, 200, env.HttpPayload);
     }
 
     public bool IsOverlayActive { get; set; } = false;
@@ -3354,59 +3211,12 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
     return JSON.stringify({{ success: true, direction: dir, pixels: px, targetY: targetY, scrollY: window.scrollY, maxScrollY: maxScroll }});
 }})();";
 
-        var result = await RunOnDispatcherAsync<object>(async () =>
-        {
-            if (_browserControl.CoreWebView2 == null) return new { success = false, error = "WebView2 not initialized" };
-            try
-            {
-                string raw = await ExecuteScriptWithCdpAsync(script);
-                return ParseJsResult(raw);
-            }
-            catch (Exception ex)
-            {
-                return new { success = false, error = ex.Message };
-            }
-        });
-
-        bool isSuccess = false;
-        string? errorMsg = null;
-        try
-        {
-            if (result != null)
-            {
-                var succProp = result.GetType().GetProperty("success");
-                if (succProp?.GetValue(result) is bool b)
-                {
-                    isSuccess = b;
-                }
-                var errProp = result.GetType().GetProperty("error");
-                errorMsg = errProp?.GetValue(result)?.ToString();
-                if (!string.IsNullOrEmpty(errorMsg))
-                {
-                    isSuccess = false;
-                }
-
-                var rProp = result.GetType().GetProperty("raw");
-                string? rawJson = rProp?.GetValue(result) as string;
-                if (!string.IsNullOrEmpty(rawJson))
-                {
-                    using var jDoc = JsonDocument.Parse(rawJson);
-                    if (jDoc.RootElement.ValueKind == JsonValueKind.Object)
-                    {
-                        if (jDoc.RootElement.TryGetProperty("success", out var sProp))
-                            isSuccess = sProp.GetBoolean();
-                        if (jDoc.RootElement.TryGetProperty("error", out var eProp))
-                            errorMsg = eProp.GetString();
-                    }
-                }
-            }
-        }
-        catch { }
+        var env = await ExecuteJsEnvelopeOnDispatcherAsync(script);
 
         string targetDesc = !string.IsNullOrEmpty(selector) ? (offsetY != 0 ? $"{selector} (offsetY={offsetY})" : selector) : (targetY.HasValue ? $"targetY={targetY}" : $"{direction} {pixels}px");
-        RecordFlight("scroll", "POST", _currentSourceUrl, sw.ElapsedMilliseconds, 200, isSuccess, targetDesc, errorMsg, null, convId);
+        RecordFlight("scroll", "POST", _currentSourceUrl, sw.ElapsedMilliseconds, 200, env.EffectiveSuccess, targetDesc, env.ErrorMessage, null, convId);
 
-        await SendJsonResponseAsync(resp, 200, result);
+        await SendJsonResponseAsync(resp, 200, env.HttpPayload);
     }
 
     private async Task HandlePostUploadAsync(HttpListenerRequest req, HttpListenerResponse resp)
@@ -3440,9 +3250,12 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
             return;
         }
 
-        var result = await RunOnDispatcherAsync<object>(async () =>
+        var result = await RunOnDispatcherAsync<(bool success, string? error, object payload)>(async () =>
         {
-            if (_browserControl.CoreWebView2 == null) return new { success = false, error = "WebView2 not initialized" };
+            if (_browserControl.CoreWebView2 == null)
+            {
+                return (false, "WebView2 not initialized", new { success = false, error = "WebView2 not initialized" });
+            }
             try
             {
                 // 1. DOM im CDP aktivieren
@@ -3510,7 +3323,8 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
 
                 if (targetNodeId <= 0 && string.IsNullOrEmpty(resolvedObjectId))
                 {
-                    return new { success = false, error = $"File-Input Element '{selector}' wurde im DOM nicht gefunden." };
+                    string notFoundErr = $"File-Input Element '{selector}' wurde im DOM nicht gefunden.";
+                    return (false, notFoundErr, new { success = false, error = notFoundErr });
                 }
 
                 // 4. CDP DOM.setFileInputFiles atomar ausführen (ohne Windows-Explorer-Dialog!)
@@ -3531,31 +3345,17 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
 }})()";
                 await ExecuteScriptWithCdpAsync(dispatchScript);
 
-                return new { success = true, selector = selector, file = Path.GetFileName(filePath), fullPath = Path.GetFullPath(filePath) };
+                return (true, null, new { success = true, selector = selector, file = Path.GetFileName(filePath), fullPath = Path.GetFullPath(filePath) });
             }
             catch (Exception ex)
             {
-                return new { success = false, error = ex.Message };
+                return (false, ex.Message, new { success = false, error = ex.Message });
             }
         });
 
-        bool isSuccess = false;
-        string? errorMsg = null;
-        try
-        {
-            if (result != null)
-            {
-                var sProp = result.GetType().GetProperty("success");
-                if (sProp?.GetValue(result) is bool b) isSuccess = b;
-                var eProp = result.GetType().GetProperty("error");
-                errorMsg = eProp?.GetValue(result)?.ToString();
-            }
-        }
-        catch { }
+        RecordFlight("upload", "POST", _currentSourceUrl, sw.ElapsedMilliseconds, 200, result.success, $"{selector} -> {Path.GetFileName(filePath)}", result.error, null, convId);
 
-        RecordFlight("upload", "POST", _currentSourceUrl, sw.ElapsedMilliseconds, 200, isSuccess, $"{selector} -> {Path.GetFileName(filePath)}", errorMsg, null, convId);
-
-        await SendJsonResponseAsync(resp, 200, result);
+        await SendJsonResponseAsync(resp, 200, result.payload);
     }
 
     private async Task HandleGetScreenshotAsync(HttpListenerRequest req, HttpListenerResponse resp)
@@ -4058,14 +3858,8 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
                 _exceptionReceiver.DevToolsProtocolEventReceived += OnCdpExceptionThrown;
 
                 _currentSourceUrl = _browserControl.CoreWebView2?.Source ?? _browserControl.Source?.ToString() ?? "";
-                _browserControl.CoreWebView2!.SourceChanged += (s, e) =>
-                {
-                    try
-                    {
-                        _currentSourceUrl = _browserControl.CoreWebView2?.Source ?? "";
-                    }
-                    catch { }
-                };
+                _browserControl.CoreWebView2!.SourceChanged -= OnCoreWebView2SourceChanged;
+                _browserControl.CoreWebView2!.SourceChanged += OnCoreWebView2SourceChanged;
 
                 _consoleInterceptionEnabled = true;
             }
@@ -4094,11 +3888,21 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
 
                 if (_browserControl.CoreWebView2 != null)
                 {
+                    _browserControl.CoreWebView2.SourceChanged -= OnCoreWebView2SourceChanged;
                     await _browserControl.CoreWebView2.CallDevToolsProtocolMethodAsync("Runtime.disable", "{}");
                 }
             }
             catch { }
         });
+    }
+
+    private void OnCoreWebView2SourceChanged(CoreWebView2 sender, CoreWebView2SourceChangedEventArgs args)
+    {
+        try
+        {
+            _currentSourceUrl = sender.Source ?? _browserControl.CoreWebView2?.Source ?? "";
+        }
+        catch { }
     }
 
     private void OnCdpConsoleAPICalled(object? sender, CoreWebView2DevToolsProtocolEventReceivedEventArgs e)
@@ -4219,7 +4023,7 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
                 }
                 url = exc.TryGetProperty("url", out var u) ? u.GetString() ?? "" : "";
                 line = exc.TryGetProperty("lineNumber", out var l) && l.TryGetInt32(out int pl) ? pl : 0;
-                col = exc.TryGetProperty("columnNumber", out var c) && c.TryGetInt32(out int pc) ? pc : 0;
+                col = exc.TryGetProperty("columnNumber", out var c) && c.TryGetInt32(out int pc) ? c.GetInt32() : 0;
             }
 
             var entry = new ConsoleMessageEntry
@@ -4367,7 +4171,7 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
 
         try
         {
-            var result = await RunOnDispatcherAsync(async () =>
+            var axResult = await RunOnDispatcherAsync<(bool Success, string? Error, int NodeCount, object Payload)>(async () =>
             {
                 if (_browserControl.CoreWebView2 == null)
                 {
@@ -4389,11 +4193,12 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
 
                 if (!root.TryGetProperty("nodes", out var nodesArray))
                 {
-                    return (object)new
+                    const string noNodesErr = "Accessibility.getFullAXTree lieferte keine Knoten";
+                    return (false, noNodesErr, 0, (object)new
                     {
                         success = false,
-                        error = "Accessibility.getFullAXTree lieferte keine Knoten"
-                    };
+                        error = noNodesErr
+                    });
                 }
 
                 string title = _browserControl.CoreWebView2.DocumentTitle ?? "";
@@ -4487,7 +4292,7 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
                     });
                 }
 
-                return (object)new
+                return (true, null, formattedNodes.Count, (object)new
                 {
                     success = true,
                     title = title,
@@ -4495,28 +4300,11 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
                     nodeCount = formattedNodes.Count,
                     summary = string.Join("\n", summaryLines),
                     nodes = formattedNodes
-                };
+                });
             });
 
-            bool isSuccess = false;
-            string? errorMsg = null;
-            int nodeCount = 0;
-            try
-            {
-                if (result != null)
-                {
-                    var sProp = result.GetType().GetProperty("success");
-                    if (sProp?.GetValue(result) is bool b) isSuccess = b;
-                    var eProp = result.GetType().GetProperty("error");
-                    errorMsg = eProp?.GetValue(result)?.ToString();
-                    var nCountProp = result.GetType().GetProperty("nodeCount");
-                    if (nCountProp?.GetValue(result) is int n) nodeCount = n;
-                }
-            }
-            catch { }
-
-            RecordFlight("axtree", "GET", _currentSourceUrl, sw.ElapsedMilliseconds, 200, isSuccess, $"nodes={nodeCount}", errorMsg, null, convId);
-            await SendJsonResponseAsync(resp, 200, result);
+            RecordFlight("axtree", "GET", _currentSourceUrl, sw.ElapsedMilliseconds, 200, axResult.Success, $"nodes={axResult.NodeCount}", axResult.Error, null, convId);
+            await SendJsonResponseAsync(resp, 200, axResult.Payload);
         }
         catch (Exception ex)
         {
@@ -4528,6 +4316,40 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
     #endregion
 
     #region Hilfsmethoden
+
+    private sealed record ParsedJsEnvelope(
+        object HttpPayload,
+        bool EffectiveSuccess,
+        string? ErrorMessage,
+        JsonElement? ParsedRoot);
+
+    private Task<ParsedJsEnvelope> ExecuteJsEnvelopeOnDispatcherAsync(string script, string notInitError = "WebView2 not initialized")
+    {
+        return RunOnDispatcherAsync(async () =>
+        {
+            if (_browserControl.CoreWebView2 == null)
+            {
+                return new ParsedJsEnvelope(
+                    new { success = false, error = notInitError },
+                    false,
+                    notInitError,
+                    null);
+            }
+            try
+            {
+                string raw = await ExecuteScriptWithCdpAsync(script);
+                return ParseJsEnvelope(raw);
+            }
+            catch (Exception ex)
+            {
+                return new ParsedJsEnvelope(
+                    new { success = false, error = ex.Message },
+                    false,
+                    ex.Message,
+                    null);
+            }
+        });
+    }
 
     private async Task<string> ExecuteScriptWithCdpAsync(string script, bool awaitPromise = true, int timeoutMs = 10000)
     {
@@ -4611,19 +4433,20 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
         return "null";
     }
 
-    private static object ParseJsResult(string raw)
+    private static ParsedJsEnvelope ParseJsEnvelope(string? raw)
     {
         if (raw == null)
         {
-            return new { success = false, error = "Script returned null response" };
+            const string err = "Script returned null response";
+            return new ParsedJsEnvelope(new { success = false, error = err }, false, err, null);
         }
         if (raw == "null")
         {
-            return new { success = true, result = (object?)null, raw = "null" };
+            return new ParsedJsEnvelope(new { success = true, result = (object?)null, raw = "null" }, true, null, null);
         }
         if (raw == "\"\"" || raw == "")
         {
-            return new { success = true, result = (object?)"", raw = "" };
+            return new ParsedJsEnvelope(new { success = true, result = (object?)"", raw = "" }, true, null, null);
         }
         try
         {
@@ -4633,13 +4456,44 @@ function querySelectorAllDeep(sel, root, maxResults, maxDepth) {
                 unescaped = JsonSerializer.Deserialize<string>(raw) ?? raw;
             }
             using var doc = JsonDocument.Parse(unescaped, LenientJsonOptions);
-            return new { success = true, result = doc.RootElement.Clone(), raw = unescaped };
+            var clonedRoot = doc.RootElement.Clone();
+
+            bool innerOk = true;
+            string? innerErr = null;
+            if (clonedRoot.ValueKind == JsonValueKind.Object)
+            {
+                if (clonedRoot.TryGetProperty("success", out var sProp) && (sProp.ValueKind == JsonValueKind.False || sProp.ValueKind == JsonValueKind.True))
+                {
+                    innerOk = sProp.GetBoolean();
+                }
+                else if (clonedRoot.TryGetProperty("ok", out var okProp) && (okProp.ValueKind == JsonValueKind.False || okProp.ValueKind == JsonValueKind.True))
+                {
+                    innerOk = okProp.GetBoolean();
+                }
+
+                if (clonedRoot.TryGetProperty("error", out var errProp) && errProp.ValueKind == JsonValueKind.String)
+                {
+                    innerErr = errProp.GetString();
+                    if (!string.IsNullOrEmpty(innerErr))
+                    {
+                        innerOk = false;
+                    }
+                }
+            }
+
+            return new ParsedJsEnvelope(
+                new { success = true, result = clonedRoot, raw = unescaped },
+                innerOk,
+                innerErr,
+                clonedRoot);
         }
         catch
         {
-            return new { success = true, result = (object?)raw, raw = raw };
+            return new ParsedJsEnvelope(new { success = true, result = (object?)raw, raw = raw }, true, null, null);
         }
     }
+
+    private static object ParseJsResult(string raw) => ParseJsEnvelope(raw).HttpPayload;
 
     private Task<T> RunOnDispatcherAsync<T>(Func<Task<T>> func)
     {

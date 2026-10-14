@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Media;
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using AgyCliDashboard.Helpers;
@@ -447,6 +448,55 @@ public sealed partial class MainWindow : Window
         public string Message { get; set; } = string.Empty;
     }
 
+    private bool HasActiveAgentOrCoordinationLock(string projectPath)
+    {
+        try
+        {
+            string normProj = projectPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (_terminalSessions.Any(t => t.IsWorking && !string.IsNullOrEmpty(t.ProjectPath) &&
+                string.Equals(t.ProjectPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), normProj, StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+
+            string coordFile = Path.Combine(projectPath, ".agents", "coordination.json");
+            if (File.Exists(coordFile))
+            {
+                var fi = new FileInfo(coordFile);
+                if ((DateTime.UtcNow - fi.LastWriteTimeUtc).TotalMinutes < 30 && fi.Length > 10)
+                {
+                    string raw = File.ReadAllText(coordFile).Trim();
+                    if (raw != "[]" && raw != "{}" && raw.Contains("\"session", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        catch { }
+        return false;
+    }
+
+    private static async Task ApplyFallbackGitAuthorIfUnsetAsync(ProcessStartInfo psiCommit, string projectPath)
+    {
+        try
+        {
+            var psiName = new ProcessStartInfo("git", "config --get user.name") { WorkingDirectory = projectPath };
+            psiName.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0";
+            var nameRes = await ProcessRunner.RunAsync(psiName, TimeSpan.FromSeconds(3));
+            if (nameRes.ExitCode == 0 && !string.IsNullOrWhiteSpace(nameRes.StandardOutput))
+            {
+                return; // Konfigurierte Git-Identität des Benutzers beibehalten
+            }
+        }
+        catch { }
+
+        psiCommit.EnvironmentVariables["GIT_AUTHOR_NAME"] = "AgyDashboard";
+        psiCommit.EnvironmentVariables["GIT_AUTHOR_EMAIL"] = "dashboard@local";
+        psiCommit.EnvironmentVariables["GIT_COMMITTER_NAME"] = "AgyDashboard";
+        psiCommit.EnvironmentVariables["GIT_COMMITTER_EMAIL"] = "dashboard@local";
+    }
+
     private async Task<PushSingleProjectResult> PushSingleProjectCoreAsync(string projectPath, bool isAuto)
     {
         var res = new PushSingleProjectResult();
@@ -458,8 +508,8 @@ public sealed partial class MainWindow : Window
 
         try
         {
-            // 1. Uncommitted Work im Auto-Modus automatisch sichern
-            if (isAuto)
+            // 1. Uncommitted Work im Auto-Modus automatisch sichern (nur wenn keine aktive Agent-Sitzung am Projekt arbeitet)
+            if (isAuto && !HasActiveAgentOrCoordinationLock(projectPath))
             {
                 var psiStatus = new ProcessStartInfo("git", "status --porcelain")
                 {
@@ -479,10 +529,7 @@ public sealed partial class MainWindow : Window
                         WorkingDirectory = projectPath
                     };
                     psiCommit.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0";
-                    psiCommit.EnvironmentVariables["GIT_AUTHOR_NAME"] = "AgyDashboard";
-                    psiCommit.EnvironmentVariables["GIT_AUTHOR_EMAIL"] = "dashboard@local";
-                    psiCommit.EnvironmentVariables["GIT_COMMITTER_NAME"] = "AgyDashboard";
-                    psiCommit.EnvironmentVariables["GIT_COMMITTER_EMAIL"] = "dashboard@local";
+                    await ApplyFallbackGitAuthorIfUnsetAsync(psiCommit, projectPath);
                     await ProcessRunner.RunAsync(psiCommit, TimeSpan.FromSeconds(30));
                 }
             }
@@ -502,10 +549,7 @@ public sealed partial class MainWindow : Window
 
                 var psiCommit = new ProcessStartInfo("git", "commit -m \"Auto-Commit vor Push\"") { WorkingDirectory = projectPath };
                 psiCommit.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0";
-                psiCommit.EnvironmentVariables["GIT_AUTHOR_NAME"] = "AgyDashboard";
-                psiCommit.EnvironmentVariables["GIT_AUTHOR_EMAIL"] = "dashboard@local";
-                psiCommit.EnvironmentVariables["GIT_COMMITTER_NAME"] = "AgyDashboard";
-                psiCommit.EnvironmentVariables["GIT_COMMITTER_EMAIL"] = "dashboard@local";
+                await ApplyFallbackGitAuthorIfUnsetAsync(psiCommit, projectPath);
                 await ProcessRunner.RunAsync(psiCommit, TimeSpan.FromMinutes(2));
             }
 

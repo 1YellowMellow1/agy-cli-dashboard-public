@@ -139,13 +139,18 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private DateTime _lastNotesInternalSaveUtc = DateTime.MinValue;
+
     private void OnExternalNotesFileChanged()
     {
+        if ((DateTime.UtcNow - _lastNotesInternalSaveUtc).TotalMilliseconds < 800) return;
+
         // Wenn der Benutzer gerade aktiv tippt, nicht überschreiben (außer das Feld ist noch leer)
         if (_isNotesUserEditing && UcNotesSidebar != null && !string.IsNullOrWhiteSpace(UcNotesSidebar.Text)) return;
 
         DispatcherQueue?.TryEnqueue(() =>
         {
+            if ((DateTime.UtcNow - _lastNotesInternalSaveUtc).TotalMilliseconds < 800) return;
             if (_isNotesUserEditing && UcNotesSidebar != null && !string.IsNullOrWhiteSpace(UcNotesSidebar.Text)) return;
             LoadNotesFromDisk(_currentProjectName);
         });
@@ -172,6 +177,7 @@ public sealed partial class MainWindow : Window
                 if (string.IsNullOrWhiteSpace(projName)) projName = "Projekt";
 
                 content = $"# {projName} Notizen\r\n";
+                _lastNotesInternalSaveUtc = DateTime.UtcNow;
                 WriteAllTextAtomic(_currentNotesFilePath, content);
             }
 
@@ -212,6 +218,7 @@ public sealed partial class MainWindow : Window
                 content = content.Replace("\r\n", "\n").Replace("\r", "\n").TrimEnd() + "\r\n";
             }
 
+            _lastNotesInternalSaveUtc = DateTime.UtcNow;
             WriteAllTextAtomic(_currentNotesFilePath, content);
             _isNotesUserEditing = false;
 

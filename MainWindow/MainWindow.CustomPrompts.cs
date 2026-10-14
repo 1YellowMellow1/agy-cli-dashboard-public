@@ -486,7 +486,7 @@ public sealed partial class MainWindow : Window
             ToolTipService.SetToolTip(editBtn, "Button bearbeiten");
             editBtn.Content = new ImageIcon
             {
-                Source = new Microsoft.UI.Xaml.Media.Imaging.SvgImageSource(new Uri("ms-appx:///Assets/Icons/edit-3.svg")),
+                Source = CreateHighResSvg("ms-appx:///Assets/Icons/edit-3.svg"),
                 Width = 14,
                 Height = 14
             };
@@ -508,7 +508,7 @@ public sealed partial class MainWindow : Window
             ToolTipService.SetToolTip(deleteBtn, "Button löschen");
             deleteBtn.Content = new ImageIcon
             {
-                Source = new Microsoft.UI.Xaml.Media.Imaging.SvgImageSource(new Uri("ms-appx:///Assets/Icons/trash-2.svg")),
+                Source = CreateHighResSvg("ms-appx:///Assets/Icons/trash-2.svg"),
                 Width = 14,
                 Height = 14
             };
@@ -722,39 +722,10 @@ public sealed partial class MainWindow : Window
 
         if (string.IsNullOrWhiteSpace(TxtChatInput.Text))
         {
-            var activeSession = GetActiveTerminalSession();
-            if (activeSession != null)
+            string promptTitle = Services.DatabaseService.CleanUserInputToTitle(formatted);
+            if (PrepareAndDispatchDirectCommand(formatted, null, promptTitle))
             {
-                activeSession.IsUsed = true;
-                activeSession.HasPromptBeenDispatched = true;
-                if (activeSession.Id == _initialTerminalId)
-                {
-                    _initialTerminalId = null;
-                }
-
-                if (activeSession.Title == "Neuer Chat" || string.IsNullOrWhiteSpace(activeSession.Title))
-                {
-                    string promptTitle = Services.DatabaseService.CleanUserInputToTitle(formatted);
-                    if (!string.IsNullOrWhiteSpace(promptTitle))
-                    {
-                        activeSession.Title = promptTitle;
-                        RenderWorkspaceTabs();
-                    }
-                }
-            }
-
-            try
-            {
-                if (ActiveTerminal?.ConPTYTerm != null)
-                {
-                    ActiveTerminal.ConPTYTerm.WriteToTerm(PrepareConPtyPayload(formatted));
-                    _lastPromptSendTime = DateTime.Now;
-                    TriggerPromptResumeSync();
-                }
-            }
-            catch (Exception ex)
-            {
-                System.Diagnostics.Debug.WriteLine($"Error sending custom prompt command: {ex.Message}");
+                TriggerPromptResumeSync();
             }
         }
         else

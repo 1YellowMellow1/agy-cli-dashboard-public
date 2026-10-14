@@ -1246,21 +1246,7 @@ public sealed partial class MainWindow : Window
     private void SwitchToTerminalTab(string? terminalId = null)
     {
         ResetModeToggles();
-        if (!string.IsNullOrEmpty(_currentEditingFilePath) && UcEditor != null)
-        {
-            try
-            {
-                if (_currentEditingFilePath.EndsWith(".rtf", StringComparison.OrdinalIgnoreCase))
-                {
-                    WriteAllTextAtomic(_currentEditingFilePath, UcEditor.GetRtf());
-                }
-                else
-                {
-                    WriteAllTextAtomic(_currentEditingFilePath, UcEditor.GetText());
-                }
-            }
-            catch { }
-        }
+        SaveActiveEditorFileIfDirty();
         _currentEditingFilePath = null;
         if (!string.IsNullOrEmpty(terminalId) && _terminalSessions.Any(t => t.Id == terminalId))
         {

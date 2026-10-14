@@ -266,6 +266,7 @@ public sealed partial class MainWindow : Window
     }
 
     private DispatcherTimer? _workingStateWatchdogTimer;
+    private int _isWorkingStateWatchdogRunning = 0;
 
     private void InitializeWorkingStateWatchdogTimer()
     {
@@ -275,87 +276,182 @@ public sealed partial class MainWindow : Window
         };
         _workingStateWatchdogTimer.Tick += (s, e) =>
         {
-            try
+            if (System.Threading.Interlocked.CompareExchange(ref _isWorkingStateWatchdogRunning, 1, 0) != 0)
+                return;
+
+            var sessions = _terminalSessions.ToArray();
+            string? activeTermId = _activeTerminalId;
+            bool canRefreshBadge = _lastApiSuccess && !_isHealthCheckRunning;
+            bool lastRenderedRunning = _lastRenderedTurnRunning;
+
+            _ = Task.Run(() =>
             {
-                var sessions = _terminalSessions.ToArray();
-                foreach (var ts in sessions)
+                try
                 {
-                    if (ts.Control?.ConPTYTerm == null || !ts.IsUsed) continue;
+                    var stateUpdates = new List<(string Id, bool IsWorking, string? LogMsg)>();
+                    Exception? schemaWarning = null;
+                    bool anyChangedToWorking = false;
 
-                    // 1. Wenn eine ConversationId vorhanden ist: Native SQLite-Prüfung als Single Source of Truth
-                    if (!string.IsNullOrEmpty(ts.ConversationId))
+                    foreach (var ts in sessions)
                     {
-                        var native = Services.DatabaseService.GetNativeConversationWorkingState(ts.ConversationId);
-                        if (native.SchemaError != null)
+                        if (ts.Control?.ConPTYTerm == null || !ts.IsUsed) continue;
+
+                        // 1. Wenn eine ConversationId vorhanden ist: Native SQLite-Prüfung als Single Source of Truth
+                        if (!string.IsNullOrEmpty(ts.ConversationId))
                         {
-                            NotifyNativeSchemaWarning(native.SchemaError);
+                            var native = Services.DatabaseService.GetNativeConversationWorkingState(ts.ConversationId);
+                            if (native.SchemaError != null)
+                            {
+                                schemaWarning = native.SchemaError;
+                            }
+
+                            if (native.Evaluated)
+                            {
+                                // Sofortiger Zero-CPU Presence-Lock Notanker: Wenn Lock-Datei existiert, aber entsperrt ist, ist der CLI-Prozess tot
+                                if (ts.IsWorking && Services.DatabaseService.HasPresenceLockFile(ts.ConversationId) && !Services.DatabaseService.IsPresenceLocked(ts.ConversationId))
+                                {
+                                    stateUpdates.Add((ts.Id, false, $"[WorkingStateWatchdog] Immediate Presence-Lock release detected for session {ts.Id} ('{ts.Title}'). Resetting to idle."));
+                                    continue;
+                                }
+
+                                // Karenzzeit direkt nach dem Absenden eines Prompts (bevor agy.exe den neuen Schritt in SQLite persistiert):
+                                if (!native.IsWorking && (DateTime.UtcNow - ts.LastPromptDispatchedUtc).TotalMilliseconds <= 3000)
+                                {
+                                    continue;
+                                }
+
+                                if (ts.IsWorking != native.IsWorking)
+                                {
+                                    stateUpdates.Add((ts.Id, native.IsWorking, $"[WorkingStateWatchdog] Native sync for session {ts.Id} ('{ts.Title}'): IsWorking -> {native.IsWorking} ({native.Details})"));
+                                    if (native.IsWorking) anyChangedToWorking = true;
+                                }
+
+                                continue;
+                            }
                         }
 
-                        if (native.Evaluated)
+                        // 2. Fallback (wenn kein nativer SQLite-Zustand verfügbar oder ungebundene Session):
+                        // a) Protobuf-Fallback prüfen
+                        if (!string.IsNullOrEmpty(ts.ConversationId))
                         {
-                            // Sofortiger Zero-CPU Presence-Lock Notanker: Wenn Lock-Datei existiert, aber entsperrt ist, ist der CLI-Prozess tot
-                            if (ts.IsWorking && Services.DatabaseService.HasPresenceLockFile(ts.ConversationId) && !Services.DatabaseService.IsPresenceLocked(ts.ConversationId))
+                            var protoSummaries = Services.JetboxProtoReader.ReadSummaries(Services.DatabaseService.JetboxPbPath);
+                            var proto = protoSummaries?.FirstOrDefault(p => string.Equals(p.ConversationId, ts.ConversationId, StringComparison.OrdinalIgnoreCase));
+                            if (proto != null && proto.HasActiveChildren)
                             {
-                                TelemetryLogger.Log($"[WorkingStateWatchdog] Immediate Presence-Lock release detected for session {ts.Id} ('{ts.Title}'). Resetting to idle.");
-                                SetTerminalWorkingState(ts.Id, false);
-                                continue;
+                                if (!ts.IsWorking)
+                                {
+                                    stateUpdates.Add((ts.Id, true, $"[WorkingStateWatchdog] Protobuf fallback sync (active children) for session {ts.Id} ('{ts.Title}'): IsWorking -> true"));
+                                    anyChangedToWorking = true;
+                                }
+                                continue; // Verhindert vorzeitiges Abwürgen durch den nachfolgenden ConPTY-Idle-Check
                             }
+                        }
 
-                            // Karenzzeit direkt nach dem Absenden eines Prompts (bevor agy.exe den neuen Schritt in SQLite persistiert):
-                            if (!native.IsWorking && (DateTime.UtcNow - ts.LastPromptDispatchedUtc).TotalMilliseconds <= 3000)
-                            {
-                                continue;
-                            }
+                        // b) ConPTY-Puffer-Prüfung als stabiler Ruhezustands-Anker
+                        bool isRecentlyDispatched = (DateTime.UtcNow - ts.LastPromptDispatchedUtc).TotalMilliseconds <= 5000;
+                        if (isRecentlyDispatched) continue;
 
-                            if (ts.IsWorking != native.IsWorking)
-                            {
-                                TelemetryLogger.Log($"[WorkingStateWatchdog] Native sync for session {ts.Id} ('{ts.Title}'): IsWorking -> {native.IsWorking} ({native.Details})");
-                                SetTerminalWorkingState(ts.Id, native.IsWorking);
-                            }
+                        bool isAtIdle = Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(ts.Control.ConPTYTerm);
 
-                            continue;
+                        if (ts.IsWorking && isAtIdle && (DateTime.UtcNow - ts.LastWorkingStateChangedUtc).TotalMilliseconds > 4000)
+                        {
+                            stateUpdates.Add((ts.Id, false, $"[WorkingStateWatchdog] Detected idle prompt (Fallback) for session {ts.Id} ('{ts.Title}'). Resetting IsWorking to false."));
                         }
                     }
 
-                    // 2. Fallback (wenn kein nativer SQLite-Zustand verfügbar oder ungebundene Session):
-                    // a) Protobuf-Fallback prüfen
-                    if (!string.IsNullOrEmpty(ts.ConversationId))
+                    TurnLatencyInfo? turnInfo = null;
+                    bool shouldUpdateBadge = false;
+                    if (canRefreshBadge)
                     {
-                        var protoSummaries = Services.JetboxProtoReader.ReadSummaries(Services.DatabaseService.JetboxPbPath);
-                        var proto = protoSummaries?.FirstOrDefault(p => string.Equals(p.ConversationId, ts.ConversationId, StringComparison.OrdinalIgnoreCase));
-                        if (proto != null && proto.HasActiveChildren)
+                        var activeSession = !string.IsNullOrEmpty(activeTermId)
+                            ? sessions.FirstOrDefault(t => t.Id == activeTermId)
+                            : null;
+                        bool isActiveWorking = (activeSession?.IsWorking == true) || anyChangedToWorking || stateUpdates.Any(u => u.Id == activeTermId);
+                        if (isActiveWorking || lastRenderedRunning)
                         {
-                            if (!ts.IsWorking)
+                            shouldUpdateBadge = true;
+                            string? activeConvId = activeSession?.ConversationId;
+                            turnInfo = GetLatestTurnLatencyInfo(activeConvId);
+
+                            bool effectiveActiveWorking = activeSession?.IsWorking == true;
+                            foreach (var u in stateUpdates)
                             {
-                                TelemetryLogger.Log($"[WorkingStateWatchdog] Protobuf fallback sync (active children) for session {ts.Id} ('{ts.Title}'): IsWorking -> true");
-                                SetTerminalWorkingState(ts.Id, true);
+                                if (u.Id == activeTermId) effectiveActiveWorking = u.IsWorking;
                             }
-                            continue; // Verhindert vorzeitiges Abwürgen durch den nachfolgenden ConPTY-Idle-Check
+
+                            if (effectiveActiveWorking && (turnInfo == null || !turnInfo.IsRunning) && activeSession != null && (DateTime.UtcNow - activeSession.LastPromptDispatchedUtc).TotalSeconds <= 5.0)
+                            {
+                                double waitSec = Math.Max(0.5, (DateTime.UtcNow - activeSession.LastPromptDispatchedUtc).TotalSeconds);
+                                turnInfo = new TurnLatencyInfo
+                                {
+                                    LatencySeconds = waitSec,
+                                    FirstTokenSeconds = null,
+                                    ActivePhase = "KI",
+                                    UtcTimestamp = activeSession.LastPromptDispatchedUtc,
+                                    IsRunning = true,
+                                    IsNativeBinary = true
+                                };
+                            }
                         }
                     }
 
-                    // b) ConPTY-Puffer-Prüfung als stabiler Ruhezustands-Anker
-                    bool isRecentlyDispatched = (DateTime.UtcNow - ts.LastPromptDispatchedUtc).TotalMilliseconds <= 5000;
-                    if (isRecentlyDispatched) continue;
-
-                    bool isAtIdle = Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(ts.Control.ConPTYTerm);
-
-                    if (ts.IsWorking && isAtIdle && (DateTime.UtcNow - ts.LastWorkingStateChangedUtc).TotalMilliseconds > 4000)
+                    if (schemaWarning != null || stateUpdates.Count > 0 || shouldUpdateBadge)
                     {
-                        TelemetryLogger.Log($"[WorkingStateWatchdog] Detected idle prompt (Fallback) for session {ts.Id} ('{ts.Title}'). Resetting IsWorking to false.");
-                        SetTerminalWorkingState(ts.Id, false);
+                        DispatcherQueue?.TryEnqueue(() =>
+                        {
+                            try
+                            {
+                                if (schemaWarning != null)
+                                {
+                                    NotifyNativeSchemaWarning(schemaWarning);
+                                }
+                                foreach (var upd in stateUpdates)
+                                {
+                                    if (!string.IsNullOrEmpty(upd.LogMsg))
+                                    {
+                                        TelemetryLogger.Log(upd.LogMsg);
+                                    }
+                                    SetTerminalWorkingState(upd.Id, upd.IsWorking);
+                                }
+                                if (shouldUpdateBadge && _lastApiSuccess && !_isHealthCheckRunning)
+                                {
+                                    ApplyActiveTurnBadgeUi(turnInfo);
+                                }
+                            }
+                            catch (Exception uiEx)
+                            {
+                                TelemetryLogger.Log($"[WorkingStateWatchdog UI ERROR] {uiEx.Message}");
+                            }
+                        });
                     }
                 }
-
-                // Live-Aktualisierung des API/Workflow-Badges im Sekundentakt während aktiver Läufe und sofort beim Abschluss
-                RefreshActiveTurnBadgeLive();
-            }
-            catch (Exception ex)
-            {
-                TelemetryLogger.Log($"[WorkingStateWatchdog ERROR] {ex.Message}");
-            }
+                catch (Exception ex)
+                {
+                    TelemetryLogger.Log($"[WorkingStateWatchdog ERROR] {ex.Message}");
+                }
+                finally
+                {
+                    System.Threading.Interlocked.Exchange(ref _isWorkingStateWatchdogRunning, 0);
+                }
+            });
         };
         _workingStateWatchdogTimer.Start();
+    }
+
+    private void ApplyActiveTurnBadgeUi(TurnLatencyInfo? turnInfo)
+    {
+        _lastRenderedTurnRunning = turnInfo?.IsRunning == true;
+
+        var (badgeText, tooltipText, dotBrush) = EvaluateWorkConditions(
+            apiSuccess: true,
+            _lastApiStatusCode,
+            _lastApiElapsedMs,
+            _lastCanaryResult,
+            turnInfo);
+
+        if (DotApiLoadStatus != null) DotApiLoadStatus.Fill = dotBrush;
+        if (TxtApiLoadStatus != null) TxtApiLoadStatus.Text = badgeText;
+        if (BdrApiLoadStatus != null) ToolTipService.SetToolTip(BdrApiLoadStatus, tooltipText);
     }
 
     private void RefreshActiveTurnBadgeLive()
@@ -386,18 +482,7 @@ public sealed partial class MainWindow : Window
             };
         }
 
-        _lastRenderedTurnRunning = turnInfo?.IsRunning == true;
-
-        var (badgeText, tooltipText, dotBrush) = EvaluateWorkConditions(
-            apiSuccess: true,
-            _lastApiStatusCode,
-            _lastApiElapsedMs,
-            _lastCanaryResult,
-            turnInfo);
-
-        if (DotApiLoadStatus != null) DotApiLoadStatus.Fill = dotBrush;
-        if (TxtApiLoadStatus != null) TxtApiLoadStatus.Text = badgeText;
-        if (BdrApiLoadStatus != null) ToolTipService.SetToolTip(BdrApiLoadStatus, tooltipText);
+        ApplyActiveTurnBadgeUi(turnInfo);
     }
 
     private async Task CheckNetworkAndApiHealthAsync(bool forceCanaryProbe = false, bool isManualClick = false)

@@ -21,6 +21,28 @@ namespace AgyCliDashboard;
 
 public sealed partial class MainWindow : Window
 {
+    private void SaveActiveEditorFileIfDirty()
+    {
+        if (string.IsNullOrEmpty(_currentEditingFilePath) || UcEditor == null || !UcEditor.IsDirty) return;
+
+        try
+        {
+            if (_currentEditingFilePath.EndsWith(".rtf", StringComparison.OrdinalIgnoreCase))
+            {
+                WriteAllTextAtomic(_currentEditingFilePath, UcEditor.GetRtf());
+            }
+            else
+            {
+                WriteAllTextAtomic(_currentEditingFilePath, UcEditor.GetText());
+            }
+            UcEditor.IsDirty = false;
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[SaveActiveEditorFileIfDirty ERROR] {ex.Message}");
+        }
+    }
+
     private void SaveCurrentEditingFile()
     {
         if (string.IsNullOrEmpty(_currentEditingFilePath) || UcEditor == null)
@@ -39,6 +61,7 @@ public sealed partial class MainWindow : Window
             {
                 WriteAllTextAtomic(_currentEditingFilePath, UcEditor.GetText());
             }
+            UcEditor.IsDirty = false;
             ShowNotice("Datei gespeichert", $"Gespeichert: {Path.GetFileName(_currentEditingFilePath)}", InfoBarSeverity.Success);
         }
         catch (Exception ex)
@@ -158,6 +181,7 @@ public sealed partial class MainWindow : Window
                 if (!string.IsNullOrEmpty(all))
                 {
                     UcEditor.SetText(Helpers.TextFormatHelper.StripMarkdown(all));
+                    UcEditor.IsDirty = true;
                     ShowNotice("Dokument bereinigt", "Das gesamte Dokument wurde in reinen Text ohne Markdowns umgewandelt.", InfoBarSeverity.Success);
                 }
             }
@@ -1041,7 +1065,8 @@ public sealed partial class MainWindow : Window
         try
         {
             if (!Directory.Exists(tempDir)) return;
-            var files = Directory.GetFiles(tempDir, "*.rtf");
+            var files = Directory.GetFiles(tempDir, "*.rtf")
+                .Concat(Directory.GetFiles(tempDir, "prompt_*.md"));
             var cutoff = DateTime.UtcNow.AddHours(-24);
             foreach (var f in files)
             {

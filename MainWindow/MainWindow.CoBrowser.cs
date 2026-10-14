@@ -222,10 +222,10 @@ public sealed partial class MainWindow : Window
                 catch { }
                 _coBrowserPopOutWindow = null;
 
-                // Nach Schließen des Pop-Outs Discovery-Datei wieder auf die Haupt-View ausrichten
+                // Nach Schließen des Pop-Outs Hintergrunddienste und Discovery-Datei wieder auf die Haupt-View ausrichten
                 if (UcCoBrowser?.IsInitialized == true)
                 {
-                    UcCoBrowser.SaveEndpointDiscovery();
+                    UcCoBrowser.ResumeBackgroundServices();
                 }
             };
 
@@ -264,6 +264,9 @@ public sealed partial class MainWindow : Window
 
             _coBrowserPopOutWindow = popOutWin;
             popOutWin.Activate();
+
+            // Eingebettete Hintergrunddienste (SignalWatcher + HTTP-Listener) pausieren, solange Pop-Out aktiv ist
+            UcCoBrowser?.SuspendBackgroundServices();
 
             // Eingebettetes Panel einklappen, damit der Workspace volle Breite erhält
             if (_isCoBrowserOpen)

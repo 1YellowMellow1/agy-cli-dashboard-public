@@ -53,6 +53,7 @@ public sealed partial class MainWindow : Window
         {
             string tempDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "temp");
             Directory.CreateDirectory(tempDir);
+            CleanupOldTempFiles(tempDir);
             string tempFile = Path.Combine(tempDir, $"prompt_{item.Index}_{DateTime.Now:yyyyMMdd_HHmmss}.md");
             var sb = new StringBuilder();
             sb.AppendLine($"# Benutzer-Prompt {item.DisplayIndex}");

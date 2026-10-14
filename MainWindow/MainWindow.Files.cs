@@ -646,13 +646,23 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private static readonly Dictionary<string, SvgImageSource> _svgIconCache = new(StringComparer.OrdinalIgnoreCase);
+
     private static SvgImageSource CreateHighResSvg(string uriPath, double rasterSize = 64.0)
     {
-        return new SvgImageSource(new Uri(uriPath))
+        string cacheKey = $"{uriPath}|{rasterSize}";
+        if (_svgIconCache.TryGetValue(cacheKey, out var cached))
+        {
+            return cached;
+        }
+
+        var created = new SvgImageSource(new Uri(uriPath))
         {
             RasterizePixelWidth = rasterSize,
             RasterizePixelHeight = rasterSize
         };
+        _svgIconCache[cacheKey] = created;
+        return created;
     }
 
     private static void OptimizeImageIconRasterization(DependencyObject parent)
@@ -816,134 +826,143 @@ public sealed partial class MainWindow : Window
             }
 
             var flyout = new MenuFlyout();
+            flyout.Opening += (s, e) =>
+            {
+                if (flyout.Items.Count > 0) return;
 
-            var referenceFolderItem = new MenuFlyoutItem
-            {
-                Text = isStaged ? "Bezug im Chat aufheben" : "Im Chat darauf beziehen",
-                Icon = new FontIcon { Glyph = "\uE8BD" }
-            };
-            referenceFolderItem.Click += (s, e) => StageFileAttachment(fullPath);
-            flyout.Items.Add(referenceFolderItem);
-
-            var openExplorerItem = new MenuFlyoutItem
-            {
-                Text = "Im Explorer öffnen",
-                Icon = new FontIcon { Glyph = "\uE8DA" }
-            };
-            openExplorerItem.Click += (s, e) =>
-            {
-                try
+                var referenceFolderItem = new MenuFlyoutItem
                 {
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    Text = isStaged ? "Bezug im Chat aufheben" : "Im Chat darauf beziehen",
+                    Icon = new FontIcon { Glyph = "\uE8BD" }
+                };
+                referenceFolderItem.Click += (_, _) => StageFileAttachment(fullPath);
+                flyout.Items.Add(referenceFolderItem);
+
+                var openExplorerItem = new MenuFlyoutItem
+                {
+                    Text = "Im Explorer öffnen",
+                    Icon = new FontIcon { Glyph = "\uE8DA" }
+                };
+                openExplorerItem.Click += (_, _) =>
+                {
+                    try
                     {
-                        FileName = fullPath,
-                        UseShellExecute = true
-                    });
-                }
-                catch (Exception ex)
+                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = fullPath,
+                            UseShellExecute = true
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        TelemetryLogger.Log($"[Open Explorer Error] {ex.Message}");
+                    }
+                };
+                flyout.Items.Add(openExplorerItem);
+
+                var sortFolderItem = new ToggleMenuFlyoutItem
                 {
-                    TelemetryLogger.Log($"[Open Explorer Error] {ex.Message}");
-                }
-            };
-            flyout.Items.Add(openExplorerItem);
+                    Text = "Nach Datum sortieren (neueste oben)",
+                    Icon = new FontIcon { Glyph = "\uE8CB" },
+                    IsChecked = IsFolderSortedRecentFirst(fullPath)
+                };
+                sortFolderItem.Click += (_, _) => ToggleFolderSortOrder(fullPath);
+                flyout.Items.Add(sortFolderItem);
 
-            var sortFolderItem = new ToggleMenuFlyoutItem
-            {
-                Text = "Nach Datum sortieren (neueste oben)",
-                Icon = new FontIcon { Glyph = "\uE8CB" },
-                IsChecked = isRecentFirst
-            };
-            sortFolderItem.Click += (s, e) => ToggleFolderSortOrder(fullPath);
-            flyout.Items.Add(sortFolderItem);
+                var newSubfolderItem = new MenuFlyoutItem
+                {
+                    Text = "Neuer Unterordner...",
+                    Icon = new FontIcon { Glyph = "\uE8F4" }
+                };
+                newSubfolderItem.Click += (_, _) =>
+                {
+                    var f = CreateNewFolderFlyout(fullPath);
+                    f.ShowAt(btn);
+                };
+                flyout.Items.Add(newSubfolderItem);
 
-            var newSubfolderItem = new MenuFlyoutItem
-            {
-                Text = "Neuer Unterordner...",
-                Icon = new FontIcon { Glyph = "\uE8F4" }
-            };
-            newSubfolderItem.Click += (s, e) =>
-            {
-                var f = CreateNewFolderFlyout(fullPath);
-                f.ShowAt(btn);
-            };
-            flyout.Items.Add(newSubfolderItem);
+                var renameFolderItem = new MenuFlyoutItem
+                {
+                    Text = "Umbenennen...",
+                    Icon = new FontIcon { Glyph = "\uE8AC" }
+                };
+                renameFolderItem.Click += (_, _) =>
+                {
+                    var f = CreateRenameFlyout(fullPath, isFolder: true);
+                    f.ShowAt(btn);
+                };
+                flyout.Items.Add(renameFolderItem);
 
-            var renameFolderItem = new MenuFlyoutItem
-            {
-                Text = "Umbenennen...",
-                Icon = new FontIcon { Glyph = "\uE8AC" }
-            };
-            renameFolderItem.Click += (s, e) =>
-            {
-                var f = CreateRenameFlyout(fullPath, isFolder: true);
-                f.ShowAt(btn);
-            };
-            flyout.Items.Add(renameFolderItem);
+                var moveFolderItem = new MenuFlyoutItem
+                {
+                    Text = "Verschieben nach...",
+                    Icon = new FontIcon { Glyph = "\uE8DE" }
+                };
+                moveFolderItem.Click += (_, _) =>
+                {
+                    var f = CreateMoveFlyout(fullPath, isFolder: true);
+                    f.ShowAt(btn);
+                };
+                flyout.Items.Add(moveFolderItem);
 
-            var moveFolderItem = new MenuFlyoutItem
-            {
-                Text = "Verschieben nach...",
-                Icon = new FontIcon { Glyph = "\uE8DE" }
-            };
-            moveFolderItem.Click += (s, e) =>
-            {
-                var f = CreateMoveFlyout(fullPath, isFolder: true);
-                f.ShowAt(btn);
-            };
-            flyout.Items.Add(moveFolderItem);
+                var copyRelPathItem = new MenuFlyoutItem
+                {
+                    Text = "Relativen Pfad kopieren",
+                    Icon = new FontIcon { Glyph = "\uE8C8" }
+                };
+                copyRelPathItem.Click += (_, _) => CopyFilePathToClipboard(fullPath, isRelative: true);
+                flyout.Items.Add(copyRelPathItem);
 
-            var copyRelPathItem = new MenuFlyoutItem
-            {
-                Text = "Relativen Pfad kopieren",
-                Icon = new FontIcon { Glyph = "\uE8C8" }
+                var copyAbsPathItem = new MenuFlyoutItem
+                {
+                    Text = "Absoluten Pfad kopieren",
+                    Icon = new FontIcon { Glyph = "\uE8C8" }
+                };
+                copyAbsPathItem.Click += (_, _) => CopyFilePathToClipboard(fullPath, isRelative: false);
+                flyout.Items.Add(copyAbsPathItem);
+
+                flyout.Items.Add(new MenuFlyoutSeparator());
+
+                var ignoreFolderItem = CreateIgnoreSubItem(fullPath, isFolder: true, ignoreStatus);
+                flyout.Items.Add(ignoreFolderItem);
+
+                flyout.Items.Add(new MenuFlyoutSeparator());
+
+                var deleteFolderItem = new MenuFlyoutItem
+                {
+                    Text = "Ordner löschen",
+                    Icon = new FontIcon { Glyph = "\uE74D" }
+                };
+                deleteFolderItem.Click += (_, _) =>
+                {
+                    var f = CreateDeleteFlyout(fullPath, isFolder: true);
+                    f.ShowAt(btn);
+                };
+                flyout.Items.Add(deleteFolderItem);
             };
-            copyRelPathItem.Click += (s, e) => CopyFilePathToClipboard(fullPath, isRelative: true);
-            flyout.Items.Add(copyRelPathItem);
-
-            var copyAbsPathItem = new MenuFlyoutItem
-            {
-                Text = "Absoluten Pfad kopieren",
-                Icon = new FontIcon { Glyph = "\uE8C8" }
-            };
-            copyAbsPathItem.Click += (s, e) => CopyFilePathToClipboard(fullPath, isRelative: false);
-            flyout.Items.Add(copyAbsPathItem);
-
-            flyout.Items.Add(new MenuFlyoutSeparator());
-
-            var ignoreFolderItem = CreateIgnoreSubItem(fullPath, isFolder: true, ignoreStatus);
-            flyout.Items.Add(ignoreFolderItem);
-
-            flyout.Items.Add(new MenuFlyoutSeparator());
-
-            var deleteFolderItem = new MenuFlyoutItem
-            {
-                Text = "Ordner löschen",
-                Icon = new FontIcon { Glyph = "\uE74D" }
-            };
-            deleteFolderItem.Click += (s, e) =>
-            {
-                var f = CreateDeleteFlyout(fullPath, isFolder: true);
-                f.ShowAt(btn);
-            };
-            flyout.Items.Add(deleteFolderItem);
 
             btn.ContextFlyout = flyout;
 
             btn.CanDrag = true;
-            btn.DragStarting += (s, e) =>
+            btn.DragStarting += async (s, e) =>
             {
                 e.Data.RequestedOperation = DataPackageOperation.Copy | DataPackageOperation.Move;
                 e.Data.SetText(fullPath);
                 e.Data.Properties.Title = name + "/";
+                var deferral = e.GetDeferral();
                 try
                 {
                     if (Directory.Exists(fullPath))
                     {
-                        var storageItem = Windows.Storage.StorageFolder.GetFolderFromPathAsync(fullPath).AsTask().GetAwaiter().GetResult();
+                        var storageItem = await Windows.Storage.StorageFolder.GetFolderFromPathAsync(fullPath);
                         if (storageItem != null) e.Data.SetStorageItems(new[] { storageItem });
                     }
                 }
                 catch { }
+                finally
+                {
+                    deferral.Complete();
+                }
             };
 
             btn.AllowDrop = true;
@@ -1098,114 +1117,123 @@ public sealed partial class MainWindow : Window
             }
 
             var flyout = new MenuFlyout();
+            flyout.Opening += (s, e) =>
+            {
+                if (flyout.Items.Count > 0) return;
 
-            var referenceFileItem = new MenuFlyoutItem
-            {
-                Text = isStaged ? "Bezug im Chat aufheben" : "Im Chat darauf beziehen",
-                Icon = new FontIcon { Glyph = "\uE8BD" }
-            };
-            referenceFileItem.Click += (s, e) => StageFileAttachment(fullPath);
-            flyout.Items.Add(referenceFileItem);
-
-            var openExplorerItem = new MenuFlyoutItem
-            {
-                Text = "Im Explorer anzeigen",
-                Icon = new FontIcon { Glyph = "\uE8DA" }
-            };
-            openExplorerItem.Click += (s, e) =>
-            {
-                try
+                var referenceFileItem = new MenuFlyoutItem
                 {
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    Text = isStaged ? "Bezug im Chat aufheben" : "Im Chat darauf beziehen",
+                    Icon = new FontIcon { Glyph = "\uE8BD" }
+                };
+                referenceFileItem.Click += (_, _) => StageFileAttachment(fullPath);
+                flyout.Items.Add(referenceFileItem);
+
+                var openExplorerItem = new MenuFlyoutItem
+                {
+                    Text = "Im Explorer anzeigen",
+                    Icon = new FontIcon { Glyph = "\uE8DA" }
+                };
+                openExplorerItem.Click += (_, _) =>
+                {
+                    try
                     {
-                        FileName = "explorer.exe",
-                        Arguments = $"/select,\"{fullPath}\"",
-                        UseShellExecute = true
-                    });
-                }
-                catch (Exception ex)
+                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = "explorer.exe",
+                            Arguments = $"/select,\"{fullPath}\"",
+                            UseShellExecute = true
+                        });
+                    }
+                    catch (Exception ex)
+                    {
+                        TelemetryLogger.Log($"[Open Explorer Select Error] {ex.Message}");
+                    }
+                };
+                flyout.Items.Add(openExplorerItem);
+
+                var renameFileItem = new MenuFlyoutItem
                 {
-                    TelemetryLogger.Log($"[Open Explorer Select Error] {ex.Message}");
-                }
-            };
-            flyout.Items.Add(openExplorerItem);
+                    Text = "Umbenennen...",
+                    Icon = new FontIcon { Glyph = "\uE8AC" }
+                };
+                renameFileItem.Click += (_, _) =>
+                {
+                    var f = CreateRenameFlyout(fullPath, isFolder: false);
+                    f.ShowAt(btn);
+                };
+                flyout.Items.Add(renameFileItem);
 
-            var renameFileItem = new MenuFlyoutItem
-            {
-                Text = "Umbenennen...",
-                Icon = new FontIcon { Glyph = "\uE8AC" }
-            };
-            renameFileItem.Click += (s, e) =>
-            {
-                var f = CreateRenameFlyout(fullPath, isFolder: false);
-                f.ShowAt(btn);
-            };
-            flyout.Items.Add(renameFileItem);
+                var moveFileItem = new MenuFlyoutItem
+                {
+                    Text = "Verschieben nach...",
+                    Icon = new FontIcon { Glyph = "\uE8DE" }
+                };
+                moveFileItem.Click += (_, _) =>
+                {
+                    var f = CreateMoveFlyout(fullPath, isFolder: false);
+                    f.ShowAt(btn);
+                };
+                flyout.Items.Add(moveFileItem);
 
-            var moveFileItem = new MenuFlyoutItem
-            {
-                Text = "Verschieben nach...",
-                Icon = new FontIcon { Glyph = "\uE8DE" }
-            };
-            moveFileItem.Click += (s, e) =>
-            {
-                var f = CreateMoveFlyout(fullPath, isFolder: false);
-                f.ShowAt(btn);
-            };
-            flyout.Items.Add(moveFileItem);
+                var copyRelPathItem = new MenuFlyoutItem
+                {
+                    Text = "Relativen Pfad kopieren",
+                    Icon = new FontIcon { Glyph = "\uE8C8" }
+                };
+                copyRelPathItem.Click += (_, _) => CopyFilePathToClipboard(fullPath, isRelative: true);
+                flyout.Items.Add(copyRelPathItem);
 
-            var copyRelPathItem = new MenuFlyoutItem
-            {
-                Text = "Relativen Pfad kopieren",
-                Icon = new FontIcon { Glyph = "\uE8C8" }
+                var copyAbsPathItem = new MenuFlyoutItem
+                {
+                    Text = "Absoluten Pfad kopieren",
+                    Icon = new FontIcon { Glyph = "\uE8C8" }
+                };
+                copyAbsPathItem.Click += (_, _) => CopyFilePathToClipboard(fullPath, isRelative: false);
+                flyout.Items.Add(copyAbsPathItem);
+
+                flyout.Items.Add(new MenuFlyoutSeparator());
+
+                var ignoreFileItem = CreateIgnoreSubItem(fullPath, isFolder: false, ignoreStatus);
+                flyout.Items.Add(ignoreFileItem);
+
+                flyout.Items.Add(new MenuFlyoutSeparator());
+
+                var deleteFileItem = new MenuFlyoutItem
+                {
+                    Text = "Datei löschen",
+                    Icon = new FontIcon { Glyph = "\uE74D" }
+                };
+                deleteFileItem.Click += (_, _) =>
+                {
+                    var f = CreateDeleteFlyout(fullPath, isFolder: false);
+                    f.ShowAt(btn);
+                };
+                flyout.Items.Add(deleteFileItem);
             };
-            copyRelPathItem.Click += (s, e) => CopyFilePathToClipboard(fullPath, isRelative: true);
-            flyout.Items.Add(copyRelPathItem);
-
-            var copyAbsPathItem = new MenuFlyoutItem
-            {
-                Text = "Absoluten Pfad kopieren",
-                Icon = new FontIcon { Glyph = "\uE8C8" }
-            };
-            copyAbsPathItem.Click += (s, e) => CopyFilePathToClipboard(fullPath, isRelative: false);
-            flyout.Items.Add(copyAbsPathItem);
-
-            flyout.Items.Add(new MenuFlyoutSeparator());
-
-            var ignoreFileItem = CreateIgnoreSubItem(fullPath, isFolder: false, ignoreStatus);
-            flyout.Items.Add(ignoreFileItem);
-
-            flyout.Items.Add(new MenuFlyoutSeparator());
-
-            var deleteFileItem = new MenuFlyoutItem
-            {
-                Text = "Datei löschen",
-                Icon = new FontIcon { Glyph = "\uE74D" }
-            };
-            deleteFileItem.Click += (s, e) =>
-            {
-                var f = CreateDeleteFlyout(fullPath, isFolder: false);
-                f.ShowAt(btn);
-            };
-            flyout.Items.Add(deleteFileItem);
 
             btn.ContextFlyout = flyout;
 
             btn.CanDrag = true;
-            btn.DragStarting += (s, e) =>
+            btn.DragStarting += async (s, e) =>
             {
                 e.Data.RequestedOperation = DataPackageOperation.Copy | DataPackageOperation.Move;
                 e.Data.SetText(fullPath);
                 e.Data.Properties.Title = name;
+                var deferral = e.GetDeferral();
                 try
                 {
                     if (File.Exists(fullPath))
                     {
-                        var storageItem = Windows.Storage.StorageFile.GetFileFromPathAsync(fullPath).AsTask().GetAwaiter().GetResult();
+                        var storageItem = await Windows.Storage.StorageFile.GetFileFromPathAsync(fullPath);
                         if (storageItem != null) e.Data.SetStorageItems(new[] { storageItem });
                     }
                 }
                 catch { }
+                finally
+                {
+                    deferral.Complete();
+                }
             };
 
             btn.AllowDrop = true;
@@ -1355,22 +1383,11 @@ public sealed partial class MainWindow : Window
             var editor = UcEditor;
             if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath) || editor == null) return;
 
-            // Vorherige Datei bei direktem Wechsel zwischen zwei Dateien auto-sichern
+            // Vorherige Datei bei direktem Wechsel zwischen zwei Dateien nur bei echten Änderungen sichern
             if (!string.IsNullOrEmpty(_currentEditingFilePath) &&
                 !string.Equals(_currentEditingFilePath, filePath, StringComparison.OrdinalIgnoreCase))
             {
-                try
-                {
-                    if (_currentEditingFilePath.EndsWith(".rtf", StringComparison.OrdinalIgnoreCase))
-                    {
-                        WriteAllTextAtomic(_currentEditingFilePath, editor.GetRtf());
-                    }
-                    else
-                    {
-                        WriteAllTextAtomic(_currentEditingFilePath, editor.GetText());
-                    }
-                }
-                catch { }
+                SaveActiveEditorFileIfDirty();
             }
 
             try
@@ -1424,6 +1441,10 @@ public sealed partial class MainWindow : Window
 
     private void CloseFileTab(string filePath)
     {
+        if (string.Equals(_currentEditingFilePath, filePath, StringComparison.OrdinalIgnoreCase))
+        {
+            SaveActiveEditorFileIfDirty();
+        }
         _openTabFilePaths.RemoveAll(p => string.Equals(p, filePath, StringComparison.OrdinalIgnoreCase));
         if (string.Equals(_currentEditingFilePath, filePath, StringComparison.OrdinalIgnoreCase))
         {
@@ -1535,10 +1556,65 @@ public sealed partial class MainWindow : Window
         return flyout;
     }
 
+    private void MigrateOpenPathsAfterMove(string oldPath, string newPath, bool isFolder, string? displayFileName = null)
+    {
+        if (isFolder)
+        {
+            string oldPrefix = oldPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            string newPrefix = newPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+            var affectedExpanded = _expandedFolders.Where(f => f.Equals(oldPath, StringComparison.OrdinalIgnoreCase) || f.StartsWith(oldPrefix, StringComparison.OrdinalIgnoreCase)).ToList();
+            foreach (var exp in affectedExpanded)
+            {
+                _expandedFolders.Remove(exp);
+                if (exp.Equals(oldPath, StringComparison.OrdinalIgnoreCase))
+                    _expandedFolders.Add(newPath);
+                else
+                    _expandedFolders.Add(newPrefix + exp.Substring(oldPrefix.Length));
+            }
+            UpdatePersistentFolderSortPaths(oldPath, newPath);
+
+            bool tabChanged = false;
+            for (int i = 0; i < _openTabFilePaths.Count; i++)
+            {
+                if (_openTabFilePaths[i].StartsWith(oldPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    _openTabFilePaths[i] = newPrefix + _openTabFilePaths[i].Substring(oldPrefix.Length);
+                    tabChanged = true;
+                }
+            }
+            if (_currentEditingFilePath != null && _currentEditingFilePath.StartsWith(oldPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                _currentEditingFilePath = newPrefix + _currentEditingFilePath.Substring(oldPrefix.Length);
+                if (TxtEditorPath != null) TxtEditorPath.Text = _currentEditingFilePath;
+                tabChanged = true;
+            }
+            if (tabChanged)
+            {
+                RenderWorkspaceTabs();
+            }
+        }
+        else
+        {
+            if (_openTabFilePaths.Contains(oldPath, StringComparer.OrdinalIgnoreCase))
+            {
+                _openTabFilePaths.RemoveAll(p => string.Equals(p, oldPath, StringComparison.OrdinalIgnoreCase));
+                _openTabFilePaths.Add(newPath);
+                if (string.Equals(_currentEditingFilePath, oldPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    _currentEditingFilePath = newPath;
+                    if (TxtEditorTitle != null) TxtEditorTitle.Text = displayFileName ?? Path.GetFileName(newPath);
+                    if (TxtEditorPath != null) TxtEditorPath.Text = newPath;
+                }
+                RenderWorkspaceTabs();
+            }
+        }
+    }
+
     private Flyout CreateRenameFlyout(string fullPath, bool isFolder)
     {
         var flyout = new Flyout();
-        var sp = new StackPanel { Spacing = 8, Width = 230, Padding = new Thickness(4) };
+        var sp = new StackPanel { Spacing = 8, Width = 220, Padding = new Thickness(4) };
         string currentName = isFolder ? Path.GetFileName(fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) : Path.GetFileName(fullPath);
         var txtTitle = new TextBlock
         {
@@ -1587,40 +1663,7 @@ public sealed partial class MainWindow : Window
                         return;
                     }
                     Directory.Move(fullPath, newPath);
-
-                    // Offene Dateitabs und aufgeklappte Unterordner aktualisieren, die innerhalb des umbenannten Ordners liegen
-                    string oldPrefix = fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-                    string newPrefix = newPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-
-                    var affectedExpanded = _expandedFolders.Where(f => f.Equals(fullPath, StringComparison.OrdinalIgnoreCase) || f.StartsWith(oldPrefix, StringComparison.OrdinalIgnoreCase)).ToList();
-                    foreach (var exp in affectedExpanded)
-                    {
-                        _expandedFolders.Remove(exp);
-                        if (exp.Equals(fullPath, StringComparison.OrdinalIgnoreCase))
-                            _expandedFolders.Add(newPath);
-                        else
-                            _expandedFolders.Add(newPrefix + exp.Substring(oldPrefix.Length));
-                    }
-                    UpdatePersistentFolderSortPaths(fullPath, newPath);
-                    bool tabChanged = false;
-                    for (int i = 0; i < _openTabFilePaths.Count; i++)
-                    {
-                        if (_openTabFilePaths[i].StartsWith(oldPrefix, StringComparison.OrdinalIgnoreCase))
-                        {
-                            _openTabFilePaths[i] = newPrefix + _openTabFilePaths[i].Substring(oldPrefix.Length);
-                            tabChanged = true;
-                        }
-                    }
-                    if (_currentEditingFilePath != null && _currentEditingFilePath.StartsWith(oldPrefix, StringComparison.OrdinalIgnoreCase))
-                    {
-                        _currentEditingFilePath = newPrefix + _currentEditingFilePath.Substring(oldPrefix.Length);
-                        if (TxtEditorPath != null) TxtEditorPath.Text = _currentEditingFilePath;
-                        tabChanged = true;
-                    }
-                    if (tabChanged)
-                    {
-                        RenderWorkspaceTabs();
-                    }
+                    MigrateOpenPathsAfterMove(fullPath, newPath, isFolder: true);
                 }
                 else
                 {
@@ -1630,20 +1673,7 @@ public sealed partial class MainWindow : Window
                         return;
                     }
                     File.Move(fullPath, newPath);
-
-                    // Update open tabs if file was open
-                    if (_openTabFilePaths.Contains(fullPath, StringComparer.OrdinalIgnoreCase))
-                    {
-                        _openTabFilePaths.RemoveAll(p => string.Equals(p, fullPath, StringComparison.OrdinalIgnoreCase));
-                        _openTabFilePaths.Add(newPath);
-                        if (string.Equals(_currentEditingFilePath, fullPath, StringComparison.OrdinalIgnoreCase))
-                        {
-                            _currentEditingFilePath = newPath;
-                            if (TxtEditorTitle != null) TxtEditorTitle.Text = newName;
-                            if (TxtEditorPath != null) TxtEditorPath.Text = newPath;
-                        }
-                        RenderWorkspaceTabs();
-                    }
+                    MigrateOpenPathsAfterMove(fullPath, newPath, isFolder: false, newName);
                 }
 
                 flyout.Hide();
@@ -1897,41 +1927,8 @@ public sealed partial class MainWindow : Window
                     }
 
                     Directory.Move(fullPath, targetPath);
-
-                    // Offene Dateitabs und aufgeklappte Unterordner aktualisieren, die innerhalb des verschobenen Ordners liegen
-                    string oldPrefix = fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-                    string newPrefix = targetPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-
-                    var affectedExpanded = _expandedFolders.Where(f => f.Equals(fullPath, StringComparison.OrdinalIgnoreCase) || f.StartsWith(oldPrefix, StringComparison.OrdinalIgnoreCase)).ToList();
-                    foreach (var exp in affectedExpanded)
-                    {
-                        _expandedFolders.Remove(exp);
-                        if (exp.Equals(fullPath, StringComparison.OrdinalIgnoreCase))
-                            _expandedFolders.Add(targetPath);
-                        else
-                            _expandedFolders.Add(newPrefix + exp.Substring(oldPrefix.Length));
-                    }
+                    MigrateOpenPathsAfterMove(fullPath, targetPath, isFolder: true);
                     _expandedFolders.Add(targetFolder);
-                    UpdatePersistentFolderSortPaths(fullPath, targetPath);
-                    bool tabChanged = false;
-                    for (int i = 0; i < _openTabFilePaths.Count; i++)
-                    {
-                        if (_openTabFilePaths[i].StartsWith(oldPrefix, StringComparison.OrdinalIgnoreCase))
-                        {
-                            _openTabFilePaths[i] = newPrefix + _openTabFilePaths[i].Substring(oldPrefix.Length);
-                            tabChanged = true;
-                        }
-                    }
-                    if (_currentEditingFilePath != null && _currentEditingFilePath.StartsWith(oldPrefix, StringComparison.OrdinalIgnoreCase))
-                    {
-                        _currentEditingFilePath = newPrefix + _currentEditingFilePath.Substring(oldPrefix.Length);
-                        if (TxtEditorPath != null) TxtEditorPath.Text = _currentEditingFilePath;
-                        tabChanged = true;
-                    }
-                    if (tabChanged)
-                    {
-                        RenderWorkspaceTabs();
-                    }
                 }
                 else
                 {
@@ -1942,19 +1939,7 @@ public sealed partial class MainWindow : Window
                     }
 
                     File.Move(fullPath, targetPath);
-
-                    if (_openTabFilePaths.Contains(fullPath, StringComparer.OrdinalIgnoreCase))
-                    {
-                        _openTabFilePaths.RemoveAll(p => string.Equals(p, fullPath, StringComparison.OrdinalIgnoreCase));
-                        _openTabFilePaths.Add(targetPath);
-                        if (string.Equals(_currentEditingFilePath, fullPath, StringComparison.OrdinalIgnoreCase))
-                        {
-                            _currentEditingFilePath = targetPath;
-                            if (TxtEditorTitle != null) TxtEditorTitle.Text = currentName;
-                            if (TxtEditorPath != null) TxtEditorPath.Text = targetPath;
-                        }
-                        RenderWorkspaceTabs();
-                    }
+                    MigrateOpenPathsAfterMove(fullPath, targetPath, isFolder: false, currentName);
                     _expandedFolders.Add(targetFolder);
                 }
 
@@ -2027,6 +2012,62 @@ public sealed partial class MainWindow : Window
         return result;
     }
 
+    private void AddIgnoreFileMenuOptions(MenuFlyoutSubItem subItem, string projectRoot, string ignoreFileName, string relPath, string itemName, bool isExplicit, bool isNegated, bool isIgnored, string addGlyph)
+    {
+        if (isExplicit)
+        {
+            var itemRemove = new MenuFlyoutItem
+            {
+                Text = $"Aus {ignoreFileName} entfernen",
+                Icon = new FontIcon { Glyph = "\uE74D" }
+            };
+            itemRemove.Click += (s, e) => RemoveFromIgnoreFile(projectRoot, ignoreFileName, relPath, itemName);
+            subItem.Items.Add(itemRemove);
+
+            if (isIgnored)
+            {
+                var itemWhitelist = new MenuFlyoutItem
+                {
+                    Text = $"In {ignoreFileName} freigeben (! Ausnahme)",
+                    Icon = new FontIcon { Glyph = "\uE73E" }
+                };
+                itemWhitelist.Click += (s, e) => WhitelistInIgnoreFile(projectRoot, ignoreFileName, relPath, itemName);
+                subItem.Items.Add(itemWhitelist);
+            }
+        }
+        else if (isNegated)
+        {
+            var itemNegRemove = new MenuFlyoutItem
+            {
+                Text = $"Freigabe-Ausnahme (!) aus {ignoreFileName} entfernen",
+                Icon = new FontIcon { Glyph = "\uE711" }
+            };
+            itemNegRemove.Click += (s, e) => RemoveFromIgnoreFile(projectRoot, ignoreFileName, relPath, itemName);
+            subItem.Items.Add(itemNegRemove);
+        }
+        else
+        {
+            var itemAdd = new MenuFlyoutItem
+            {
+                Text = $"Zu {ignoreFileName} hinzufügen",
+                Icon = new FontIcon { Glyph = addGlyph }
+            };
+            itemAdd.Click += (s, e) => AppendToIgnoreFile(projectRoot, ignoreFileName, relPath, itemName);
+            subItem.Items.Add(itemAdd);
+
+            if (isIgnored)
+            {
+                var itemWhitelist = new MenuFlyoutItem
+                {
+                    Text = $"In {ignoreFileName} freigeben (! Ausnahme)",
+                    Icon = new FontIcon { Glyph = "\uE73E" }
+                };
+                itemWhitelist.Click += (s, e) => WhitelistInIgnoreFile(projectRoot, ignoreFileName, relPath, itemName);
+                subItem.Items.Add(itemWhitelist);
+            }
+        }
+    }
+
     private MenuFlyoutSubItem CreateIgnoreSubItem(string fullPath, bool isFolder, Helpers.IgnoreStatus ignoreStatus)
     {
         var subItem = new MenuFlyoutSubItem
@@ -2068,113 +2109,8 @@ public sealed partial class MainWindow : Window
         bool isReflectionNegated = Helpers.IgnoreRuleMatcher.IsExplicitlyNegated(projectRoot, ".reflectionignore", relPath);
         bool isReflectionIgnored = ignoreStatus.IsReflectionIgnored;
 
-        // --- 1. .gitignore ---
-        if (isGitExplicit)
-        {
-            var itemGitRemove = new MenuFlyoutItem
-            {
-                Text = "Aus .gitignore entfernen",
-                Icon = new FontIcon { Glyph = "\uE74D" }
-            };
-            itemGitRemove.Click += (s, e) => RemoveFromIgnoreFile(projectRoot, ".gitignore", relPath, itemName);
-            subItem.Items.Add(itemGitRemove);
-
-            if (isGitIgnored)
-            {
-                var itemGitWhitelist = new MenuFlyoutItem
-                {
-                    Text = "In .gitignore freigeben (! Ausnahme)",
-                    Icon = new FontIcon { Glyph = "\uE73E" }
-                };
-                itemGitWhitelist.Click += (s, e) => WhitelistInIgnoreFile(projectRoot, ".gitignore", relPath, itemName);
-                subItem.Items.Add(itemGitWhitelist);
-            }
-        }
-        else if (isGitNegated)
-        {
-            var itemGitNegRemove = new MenuFlyoutItem
-            {
-                Text = "Freigabe-Ausnahme (!) aus .gitignore entfernen",
-                Icon = new FontIcon { Glyph = "\uE711" }
-            };
-            itemGitNegRemove.Click += (s, e) => RemoveFromIgnoreFile(projectRoot, ".gitignore", relPath, itemName);
-            subItem.Items.Add(itemGitNegRemove);
-        }
-        else
-        {
-            var itemGitAdd = new MenuFlyoutItem
-            {
-                Text = "Zu .gitignore hinzufügen",
-                Icon = new FontIcon { Glyph = "\uE8A5" }
-            };
-            itemGitAdd.Click += (s, e) => AppendToIgnoreFile(projectRoot, ".gitignore", relPath, itemName);
-            subItem.Items.Add(itemGitAdd);
-
-            if (isGitIgnored)
-            {
-                var itemGitWhitelist = new MenuFlyoutItem
-                {
-                    Text = "In .gitignore freigeben (! Ausnahme)",
-                    Icon = new FontIcon { Glyph = "\uE73E" }
-                };
-                itemGitWhitelist.Click += (s, e) => WhitelistInIgnoreFile(projectRoot, ".gitignore", relPath, itemName);
-                subItem.Items.Add(itemGitWhitelist);
-            }
-        }
-
-        // --- 2. .geminiignore ---
-        if (isGeminiExplicit)
-        {
-            var itemGeminiRemove = new MenuFlyoutItem
-            {
-                Text = "Aus .geminiignore entfernen",
-                Icon = new FontIcon { Glyph = "\uE74D" }
-            };
-            itemGeminiRemove.Click += (s, e) => RemoveFromIgnoreFile(projectRoot, ".geminiignore", relPath, itemName);
-            subItem.Items.Add(itemGeminiRemove);
-
-            if (isGeminiIgnored)
-            {
-                var itemGeminiWhitelist = new MenuFlyoutItem
-                {
-                    Text = "In .geminiignore freigeben (! Ausnahme)",
-                    Icon = new FontIcon { Glyph = "\uE73E" }
-                };
-                itemGeminiWhitelist.Click += (s, e) => WhitelistInIgnoreFile(projectRoot, ".geminiignore", relPath, itemName);
-                subItem.Items.Add(itemGeminiWhitelist);
-            }
-        }
-        else if (isGeminiNegated)
-        {
-            var itemGeminiNegRemove = new MenuFlyoutItem
-            {
-                Text = "Freigabe-Ausnahme (!) aus .geminiignore entfernen",
-                Icon = new FontIcon { Glyph = "\uE711" }
-            };
-            itemGeminiNegRemove.Click += (s, e) => RemoveFromIgnoreFile(projectRoot, ".geminiignore", relPath, itemName);
-            subItem.Items.Add(itemGeminiNegRemove);
-        }
-        else
-        {
-            var itemGeminiAdd = new MenuFlyoutItem
-            {
-                Text = "Zu .geminiignore hinzufügen",
-                Icon = new FontIcon { Glyph = "\uE9CE" }
-            };
-            itemGeminiAdd.Click += (s, e) => AppendToIgnoreFile(projectRoot, ".geminiignore", relPath, itemName);
-            subItem.Items.Add(itemGeminiAdd);
-
-            if (isGeminiIgnored)
-            {
-                var itemGeminiWhitelist = new MenuFlyoutItem
-                {
-                    Text = "In .geminiignore freigeben (! Ausnahme)",
-                    Icon = new FontIcon { Glyph = "\uE73E" }
-                };
-                itemGeminiWhitelist.Click += (s, e) => WhitelistInIgnoreFile(projectRoot, ".geminiignore", relPath, itemName);
-                subItem.Items.Add(itemGeminiWhitelist);
-            }
-        }
+        AddIgnoreFileMenuOptions(subItem, projectRoot, ".gitignore", relPath, itemName, isGitExplicit, isGitNegated, isGitIgnored, "\uE8A5");
+        AddIgnoreFileMenuOptions(subItem, projectRoot, ".geminiignore", relPath, itemName, isGeminiExplicit, isGeminiNegated, isGeminiIgnored, "\uE9CE");
 
         // --- 3. Beide (.gitignore & .geminiignore) ---
         if (isGitExplicit && isGeminiExplicit)
@@ -2241,59 +2177,7 @@ public sealed partial class MainWindow : Window
 
         // --- 4. .reflectionignore ---
         subItem.Items.Add(new MenuFlyoutSeparator());
-
-        if (isReflectionExplicit)
-        {
-            var itemReflRemove = new MenuFlyoutItem
-            {
-                Text = "Aus .reflectionignore entfernen",
-                Icon = new FontIcon { Glyph = "\uE74D" }
-            };
-            itemReflRemove.Click += (s, e) => RemoveFromIgnoreFile(projectRoot, ".reflectionignore", relPath, itemName);
-            subItem.Items.Add(itemReflRemove);
-
-            if (isReflectionIgnored)
-            {
-                var itemReflWhitelist = new MenuFlyoutItem
-                {
-                    Text = "In .reflectionignore freigeben (! Ausnahme)",
-                    Icon = new FontIcon { Glyph = "\uE73E" }
-                };
-                itemReflWhitelist.Click += (s, e) => WhitelistInIgnoreFile(projectRoot, ".reflectionignore", relPath, itemName);
-                subItem.Items.Add(itemReflWhitelist);
-            }
-        }
-        else if (isReflectionNegated)
-        {
-            var itemReflNegRemove = new MenuFlyoutItem
-            {
-                Text = "Freigabe-Ausnahme (!) aus .reflectionignore entfernen",
-                Icon = new FontIcon { Glyph = "\uE711" }
-            };
-            itemReflNegRemove.Click += (s, e) => RemoveFromIgnoreFile(projectRoot, ".reflectionignore", relPath, itemName);
-            subItem.Items.Add(itemReflNegRemove);
-        }
-        else
-        {
-            var itemReflAdd = new MenuFlyoutItem
-            {
-                Text = "Zu .reflectionignore hinzufügen",
-                Icon = new FontIcon { Glyph = "\uE721" }
-            };
-            itemReflAdd.Click += (s, e) => AppendToIgnoreFile(projectRoot, ".reflectionignore", relPath, itemName);
-            subItem.Items.Add(itemReflAdd);
-
-            if (isReflectionIgnored)
-            {
-                var itemReflWhitelist = new MenuFlyoutItem
-                {
-                    Text = "In .reflectionignore freigeben (! Ausnahme)",
-                    Icon = new FontIcon { Glyph = "\uE73E" }
-                };
-                itemReflWhitelist.Click += (s, e) => WhitelistInIgnoreFile(projectRoot, ".reflectionignore", relPath, itemName);
-                subItem.Items.Add(itemReflWhitelist);
-            }
-        }
+        AddIgnoreFileMenuOptions(subItem, projectRoot, ".reflectionignore", relPath, itemName, isReflectionExplicit, isReflectionNegated, isReflectionIgnored, "\uE721");
 
         return subItem;
     }
@@ -2732,40 +2616,7 @@ public sealed partial class MainWindow : Window
                         }
 
                         Directory.Move(sourcePath, targetPath);
-
-                        string oldPrefix = cleanSource;
-                        string newPrefix = targetPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
-
-                        var affectedExpanded = _expandedFolders.Where(f => f.Equals(sourcePath, StringComparison.OrdinalIgnoreCase) || f.StartsWith(oldPrefix, StringComparison.OrdinalIgnoreCase)).ToList();
-                        foreach (var exp in affectedExpanded)
-                        {
-                            _expandedFolders.Remove(exp);
-                            if (exp.Equals(sourcePath, StringComparison.OrdinalIgnoreCase))
-                                _expandedFolders.Add(targetPath);
-                            else
-                                _expandedFolders.Add(newPrefix + exp.Substring(oldPrefix.Length));
-                        }
-                        UpdatePersistentFolderSortPaths(sourcePath, targetPath);
-
-                        bool tabChanged = false;
-                        for (int i = 0; i < _openTabFilePaths.Count; i++)
-                        {
-                            if (_openTabFilePaths[i].StartsWith(oldPrefix, StringComparison.OrdinalIgnoreCase))
-                            {
-                                _openTabFilePaths[i] = newPrefix + _openTabFilePaths[i].Substring(oldPrefix.Length);
-                                tabChanged = true;
-                            }
-                        }
-                        if (_currentEditingFilePath != null && _currentEditingFilePath.StartsWith(oldPrefix, StringComparison.OrdinalIgnoreCase))
-                        {
-                            _currentEditingFilePath = newPrefix + _currentEditingFilePath.Substring(oldPrefix.Length);
-                            if (TxtEditorPath != null) TxtEditorPath.Text = _currentEditingFilePath;
-                            tabChanged = true;
-                        }
-                        if (tabChanged)
-                        {
-                            RenderWorkspaceTabs();
-                        }
+                        MigrateOpenPathsAfterMove(sourcePath, targetPath, isFolder: true);
                     }
                     else
                     {
@@ -2785,19 +2636,7 @@ public sealed partial class MainWindow : Window
                         }
 
                         File.Move(sourcePath, targetPath);
-
-                        if (_openTabFilePaths.Contains(sourcePath, StringComparer.OrdinalIgnoreCase))
-                        {
-                            _openTabFilePaths.RemoveAll(p => string.Equals(p, sourcePath, StringComparison.OrdinalIgnoreCase));
-                            _openTabFilePaths.Add(targetPath);
-                            if (string.Equals(_currentEditingFilePath, sourcePath, StringComparison.OrdinalIgnoreCase))
-                            {
-                                _currentEditingFilePath = targetPath;
-                                if (TxtEditorTitle != null) TxtEditorTitle.Text = itemName;
-                                if (TxtEditorPath != null) TxtEditorPath.Text = targetPath;
-                            }
-                            RenderWorkspaceTabs();
-                        }
+                        MigrateOpenPathsAfterMove(sourcePath, targetPath, isFolder: false, itemName);
                     }
                     else
                     {

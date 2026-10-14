@@ -80,6 +80,71 @@ public static class AutoReflectionManager
     }
 
     /// <summary>
+    /// Liest das Ende einer Datei (Standard: letzte 512 KB) unter Freigabe für parallele Schreibzugriffe (FileShare.ReadWrite),
+    /// damit große Multi-MB-Transkripte den UI-Thread nicht durch Komplett-Allokationen blockieren.
+    /// </summary>
+    public static string[] ReadTailLinesShared(string path, int maxBytes = 512 * 1024)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return Array.Empty<string>();
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            bool seekedMidFile = false;
+            if (fs.Length > maxBytes)
+            {
+                fs.Seek(-maxBytes, SeekOrigin.End);
+                seekedMidFile = true;
+            }
+            using var reader = new StreamReader(fs, Encoding.UTF8);
+            if (seekedMidFile)
+            {
+                // Erste (potenziell angeschnittene) Zeile verwerfen
+                reader.ReadLine();
+            }
+            var lines = new List<string>();
+            while (reader.ReadLine() is { } line)
+            {
+                lines.Add(line);
+            }
+            return lines.ToArray();
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[AutoReflectionManager] ReadTailLinesShared error for {path}: {ex.Message}");
+            return Array.Empty<string>();
+        }
+    }
+
+    private static string RunGitCommandSafe(string workingDir, string args, int timeoutMs = 500)
+    {
+        try
+        {
+            var psi = new System.Diagnostics.ProcessStartInfo("git", args)
+            {
+                WorkingDirectory = workingDir,
+                RedirectStandardOutput = true,
+                RedirectStandardError = false,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                StandardOutputEncoding = Encoding.UTF8
+            };
+            using var proc = System.Diagnostics.Process.Start(psi);
+            if (proc == null) return string.Empty;
+            var readTask = proc.StandardOutput.ReadToEndAsync();
+            if (!proc.WaitForExit(timeoutMs))
+            {
+                try { proc.Kill(true); } catch { }
+                return string.Empty;
+            }
+            return readTask.GetAwaiter().GetResult();
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    /// <summary>
     /// Evaluates modified files against deterministic risk rules (git diff numstat, semantic concurrency check, file count)
     /// and generates a binding effort directive based on the 4-tier model.
     /// </summary>
@@ -110,79 +175,24 @@ public static class AutoReflectionManager
         {
             try
             {
-                var psi = new System.Diagnostics.ProcessStartInfo("git", "diff --numstat HEAD")
-                {
-                    WorkingDirectory = projectCwd,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                using var proc = System.Diagnostics.Process.Start(psi);
-                string output = proc != null ? proc.StandardOutput.ReadToEnd() : "";
-                proc?.WaitForExit(500);
+                string output = RunGitCommandSafe(projectCwd, "diff --numstat HEAD", 500);
 
                 if (string.IsNullOrWhiteSpace(output))
                 {
                     // Fallback 1: Wurde im aktuellen Turn committet? Prüfe HEAD~1 gegen HEAD
-                    try
-                    {
-                        var psiPrev = new System.Diagnostics.ProcessStartInfo("git", "diff --numstat HEAD~1 HEAD")
-                        {
-                            WorkingDirectory = projectCwd,
-                            RedirectStandardOutput = true,
-                            RedirectStandardError = true,
-                            UseShellExecute = false,
-                            CreateNoWindow = true
-                        };
-                        using var procPrev = System.Diagnostics.Process.Start(psiPrev);
-                        string prevOut = procPrev != null ? procPrev.StandardOutput.ReadToEnd() : "";
-                        procPrev?.WaitForExit(500);
-                        if (!string.IsNullOrWhiteSpace(prevOut)) output = prevOut;
-                    }
-                    catch { }
+                    output = RunGitCommandSafe(projectCwd, "diff --numstat HEAD~1 HEAD", 500);
                 }
 
                 if (string.IsNullOrWhiteSpace(output))
                 {
                     // Fallback 2: Ungestagete Änderungen
-                    try
-                    {
-                        var psiUnstaged = new System.Diagnostics.ProcessStartInfo("git", "diff --numstat")
-                        {
-                            WorkingDirectory = projectCwd,
-                            RedirectStandardOutput = true,
-                            RedirectStandardError = true,
-                            UseShellExecute = false,
-                            CreateNoWindow = true
-                        };
-                        using var procUnstaged = System.Diagnostics.Process.Start(psiUnstaged);
-                        string unstagedOut = procUnstaged != null ? procUnstaged.StandardOutput.ReadToEnd() : "";
-                        procUnstaged?.WaitForExit(500);
-                        if (!string.IsNullOrWhiteSpace(unstagedOut)) output = unstagedOut;
-                    }
-                    catch { }
+                    output = RunGitCommandSafe(projectCwd, "diff --numstat", 500);
                 }
 
                 if (string.IsNullOrWhiteSpace(output))
                 {
                     // Fallback 3: Multi-Commit Turn-History (bis HEAD~5)
-                    try
-                    {
-                        var psiMulti = new System.Diagnostics.ProcessStartInfo("git", "diff --numstat HEAD~5 HEAD")
-                        {
-                            WorkingDirectory = projectCwd,
-                            RedirectStandardOutput = true,
-                            RedirectStandardError = true,
-                            UseShellExecute = false,
-                            CreateNoWindow = true
-                        };
-                        using var procMulti = System.Diagnostics.Process.Start(psiMulti);
-                        string multiOut = procMulti != null ? procMulti.StandardOutput.ReadToEnd() : "";
-                        procMulti?.WaitForExit(500);
-                        if (!string.IsNullOrWhiteSpace(multiOut)) output = multiOut;
-                    }
-                    catch { }
+                    output = RunGitCommandSafe(projectCwd, "diff --numstat HEAD~5 HEAD", 500);
                 }
 
                 if (!string.IsNullOrWhiteSpace(output))
@@ -220,36 +230,10 @@ public static class AutoReflectionManager
                 }
 
                 // Check Concurrency in Diff (inklusive gelöschter Synchronisationsprimitive)
-                var psiDiff = new System.Diagnostics.ProcessStartInfo("git", "diff -U0 HEAD")
-                {
-                    WorkingDirectory = projectCwd,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                using var procDiff = System.Diagnostics.Process.Start(psiDiff);
-                string diffOut = procDiff != null ? procDiff.StandardOutput.ReadToEnd() : "";
-                procDiff?.WaitForExit(500);
-
+                string diffOut = RunGitCommandSafe(projectCwd, "diff -U0 HEAD", 500);
                 if (string.IsNullOrWhiteSpace(diffOut))
                 {
-                    try
-                    {
-                        var psiDiffPrev = new System.Diagnostics.ProcessStartInfo("git", "diff -U0 HEAD~1 HEAD")
-                        {
-                            WorkingDirectory = projectCwd,
-                            RedirectStandardOutput = true,
-                            RedirectStandardError = true,
-                            UseShellExecute = false,
-                            CreateNoWindow = true
-                        };
-                        using var pPrev = System.Diagnostics.Process.Start(psiDiffPrev);
-                        string pOut = pPrev != null ? pPrev.StandardOutput.ReadToEnd() : "";
-                        pPrev?.WaitForExit(500);
-                        if (!string.IsNullOrWhiteSpace(pOut)) diffOut = pOut;
-                    }
-                    catch { }
+                    diffOut = RunGitCommandSafe(projectCwd, "diff -U0 HEAD~1 HEAD", 500);
                 }
 
                 foreach (var dLine in diffOut.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
@@ -378,12 +362,18 @@ public static class AutoReflectionManager
     /// </summary>
     public static string? GetModifiedFilesFromTranscript(string? transcriptPath, string? projectCwd = null)
     {
+        return GetModifiedFilesFromTranscriptCore(transcriptPath, projectCwd, out _);
+    }
+
+    private static string? GetModifiedFilesFromTranscriptCore(string? transcriptPath, string? projectCwd, out DateTime? lastUserInputUtc)
+    {
+        lastUserInputUtc = null;
         if (string.IsNullOrWhiteSpace(transcriptPath) || !File.Exists(transcriptPath))
             return null;
 
         try
         {
-            var lines = ReadAllLinesShared(transcriptPath);
+            var lines = ReadTailLinesShared(transcriptPath);
             if (lines.Length == 0) return null;
 
             int lastUserIdx = -1;
@@ -395,6 +385,16 @@ public static class AutoReflectionManager
                     (line.Contains("\"type\":\"SYSTEM_MESSAGE\"") && line.Contains("Stop hook blocked termination")))
                 {
                     lastUserIdx = i;
+                    try
+                    {
+                        using var uDoc = JsonDocument.Parse(line);
+                        if (uDoc.RootElement.TryGetProperty("created_at", out var cat) && cat.GetString() is string catStr &&
+                            DateTime.TryParse(catStr, out var dt))
+                        {
+                            lastUserInputUtc = dt.ToUniversalTime();
+                        }
+                    }
+                    catch { }
                     break;
                 }
             }
@@ -519,7 +519,7 @@ public static class AutoReflectionManager
     /// </summary>
     public static string? GetRecentModifiedFiles(string? transcriptPath, string? projectCwd)
     {
-        var fromTranscript = GetModifiedFilesFromTranscript(transcriptPath, projectCwd);
+        var fromTranscript = GetModifiedFilesFromTranscriptCore(transcriptPath, projectCwd, out DateTime? lastUserInputUtc);
         if (!string.IsNullOrWhiteSpace(fromTranscript))
             return fromTranscript;
 
@@ -530,47 +530,9 @@ public static class AutoReflectionManager
                 string gitDir = Path.Combine(projectCwd, ".git");
                 if (Directory.Exists(gitDir))
                 {
-                    DateTime? lastUserInputUtc = null;
-                    if (!string.IsNullOrWhiteSpace(transcriptPath) && File.Exists(transcriptPath))
+                    string output = RunGitCommandSafe(projectCwd, "-c core.quotepath=false status --porcelain", 1000);
+                    if (!string.IsNullOrWhiteSpace(output))
                     {
-                        try
-                        {
-                            var tLines = ReadAllLinesShared(transcriptPath);
-                            for (int i = tLines.Length - 1; i >= 0; i--)
-                            {
-                                var l = tLines[i];
-                                if (string.IsNullOrWhiteSpace(l)) continue;
-                                if (l.Contains("\"type\":\"USER_INPUT\"") || l.Contains("\"type\": \"USER_INPUT\"") ||
-                                    (l.Contains("\"type\":\"SYSTEM_MESSAGE\"") && l.Contains("Stop hook blocked termination")))
-                                {
-                                    using var doc = JsonDocument.Parse(l);
-                                    if (doc.RootElement.TryGetProperty("created_at", out var cat) && cat.GetString() is string catStr)
-                                    {
-                                        if (DateTime.TryParse(catStr, out var dt))
-                                        {
-                                            lastUserInputUtc = dt.ToUniversalTime();
-                                        }
-                                    }
-                                    break;
-                                }
-                            }
-                        }
-                        catch { }
-                    }
-
-                    var psi = new System.Diagnostics.ProcessStartInfo("git", "-c core.quotepath=false status --porcelain")
-                    {
-                        WorkingDirectory = projectCwd,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
-                    using var proc = System.Diagnostics.Process.Start(psi);
-                    if (proc != null)
-                    {
-                        string output = proc.StandardOutput.ReadToEnd();
-                        proc.WaitForExit(1000);
                         var gitFiles = new List<string>();
                         foreach (var rawLine in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                         {

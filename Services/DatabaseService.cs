@@ -115,10 +115,12 @@ public class DatabaseService : IDatabaseService
 
     public async Task<List<AgyChatSession>> LoadChatsAsync()
     {
-        return await Task.Run(async () =>
+        return await Task.Run(() =>
         {
             var chats = new List<AgyChatSession>();
             var dbSummaries = new Dictionary<string, (string Title, string Workspace, string ParentId, DateTime LastModified, int StepCount)>(StringComparer.OrdinalIgnoreCase);
+            var subagentIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var knownTopLevelIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             // 1. Primär: High-Speed Protobuf-Lader (jetbox_summaries_proto.pb)
             int pbLoadedCount = 0;
@@ -140,6 +142,24 @@ public class DatabaseService : IDatabaseService
                                 workspace = NormalizePath(workspace);
                             }
                             dbSummaries[item.ConversationId] = (title, workspace, item.ParentId ?? string.Empty, item.LastModified, item.StepCount);
+
+                            if (item.IsSubagent && !string.IsNullOrEmpty(item.ConversationId))
+                            {
+                                subagentIds.Add(item.ConversationId);
+                            }
+                            else if (!string.IsNullOrEmpty(item.ConversationId) && !item.IsSubagent)
+                            {
+                                knownTopLevelIds.Add(item.ConversationId);
+                            }
+
+                            if (item.SubagentIds != null && item.SubagentIds.Count > 0)
+                            {
+                                foreach (var sId in item.SubagentIds)
+                                {
+                                    if (!string.IsNullOrEmpty(sId))
+                                        subagentIds.Add(sId);
+                                }
+                            }
                         }
                         pbLoadedCount = dbSummaries.Count;
                         IsProtobufTurboActive = true;
@@ -171,6 +191,16 @@ public class DatabaseService : IDatabaseService
                         string id = reader.IsDBNull(0) ? "" : reader.GetString(0);
                         if (string.IsNullOrEmpty(id)) continue;
 
+                        string parentId = reader.IsDBNull(3) ? "" : reader.GetString(3);
+                        if (!string.IsNullOrWhiteSpace(parentId))
+                        {
+                            subagentIds.Add(id);
+                        }
+                        else
+                        {
+                            knownTopLevelIds.Add(id);
+                        }
+
                         // Nur ergänzen, wenn nicht bereits via Protobuf geladen
                         if (dbSummaries.ContainsKey(id)) continue;
 
@@ -183,7 +213,6 @@ public class DatabaseService : IDatabaseService
                             title = preview;
                         }
                         string uris = reader.IsDBNull(2) ? "" : reader.GetString(2);
-                        string parentId = reader.IsDBNull(3) ? "" : reader.GetString(3);
                         DateTime modTime = DateTime.MinValue;
                         if (!reader.IsDBNull(4) && DateTime.TryParse(reader.GetString(4), out DateTime parsed))
                         {
@@ -259,9 +288,15 @@ public class DatabaseService : IDatabaseService
                 }
             }
 
+            if (knownTopLevelIds.Count > 0)
+            {
+                subagentIds.ExceptWith(knownTopLevelIds);
+            }
+
             if (Directory.Exists(BrainPath))
             {
-                var subagentIds = await CollectSubagentIdsAsync(BrainPath);
+                EnsureTranscriptCacheLoaded();
+                bool transcriptCacheDirty = false;
                 var directories = Directory.GetDirectories(BrainPath);
                 CheckBrainTripwire(directories);
 
@@ -318,6 +353,16 @@ public class DatabaseService : IDatabaseService
                                 {
                                     while (countReader.ReadLine() != null) stepCount++;
                                 }
+                                if (stepCount > 0)
+                                {
+                                    cachedMeta ??= _transcriptCache.GetOrAdd(dirName, _ => new TranscriptCacheItem());
+                                    cachedMeta.StepCount = stepCount;
+                                    if (cachedMeta.LastWriteTicks <= 0)
+                                    {
+                                        cachedMeta.LastWriteTicks = fileWrite.ToUniversalTime().Ticks;
+                                    }
+                                    transcriptCacheDirty = true;
+                                }
                             }
                             catch { }
                         }
@@ -341,11 +386,12 @@ public class DatabaseService : IDatabaseService
                                 }
                                 else
                                 {
-                                    string? fallback = ExtractFallbackTitleFromTranscript(transcriptFile);
+                                    string? fallback = ExtractFallbackTitleFromTranscript(transcriptFile, saveImmediately: false);
                                     if (!string.IsNullOrWhiteSpace(fallback))
                                     {
                                         title = fallback;
                                         if (cachedMeta != null) cachedMeta.FallbackTitle = fallback;
+                                        transcriptCacheDirty = true;
                                     }
                                     else if (string.IsNullOrWhiteSpace(title))
                                     {
@@ -366,6 +412,11 @@ public class DatabaseService : IDatabaseService
                         }
                         catch { }
                     }
+                }
+
+                if (transcriptCacheDirty)
+                {
+                    SaveTranscriptCache();
                 }
             }
 
@@ -506,49 +557,12 @@ public class DatabaseService : IDatabaseService
         });
     }
 
-    /// <summary>Liest einmalig alle Top-Level-IDs und die Eltern-Zuordnung (id → parent) aus der Summary-DB.
+    /// <summary>Liest einmalig alle Top-Level-IDs und die Eltern-Zuordnung (id → parent) aus der Summary-DB und Protobuf-Zusammenfassung.
     /// Ok=false, wenn die DB existiert, aber nicht gelesen werden konnte (dann darf nicht gelöscht werden).</summary>
     private static (bool Ok, HashSet<string> TopLevel, Dictionary<string, string> ParentMap) LoadSummaryTopology()
     {
         var topLevel = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var parentMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (!File.Exists(DbPath)) return (true, topLevel, parentMap);
-        try
-        {
-            using var conn = new SqliteConnection($"Data Source={DbPath};Mode=ReadOnly;Default Timeout=5;");
-            conn.Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT conversation_id, parent_conversation_id FROM conversation_summaries";
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-            {
-                if (reader.IsDBNull(0)) continue;
-                string id = reader.GetString(0);
-                string parent = reader.IsDBNull(1) ? "" : reader.GetString(1);
-                if (string.IsNullOrWhiteSpace(id)) continue;
-                parentMap[id] = parent ?? "";
-                if (string.IsNullOrWhiteSpace(parent)) topLevel.Add(id);
-            }
-            return (true, topLevel, parentMap);
-        }
-        catch (Exception ex)
-        {
-            TelemetryLogger.Log($"[DatabaseService] LoadSummaryTopology error: {ex.Message}");
-            return (false, topLevel, parentMap);
-        }
-    }
-
-    private void DeleteChatRecursiveInternal(string convId, HashSet<string> visited, HashSet<string> failed,
-        HashSet<string> topLevelIds, Dictionary<string, string> parentMap)
-    {
-        if (string.IsNullOrWhiteSpace(convId) || visited.Contains(convId))
-            return;
-        visited.Add(convId);
-
-        TelemetryLogger.Log($"[DatabaseService] Starting deep deletion for conversation ID: '{convId}'");
-
-        var subagentIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
         if (File.Exists(DbPath))
         {
             try
@@ -556,24 +570,22 @@ public class DatabaseService : IDatabaseService
                 using var conn = new SqliteConnection($"Data Source={DbPath};Mode=ReadOnly;Default Timeout=5;");
                 conn.Open();
                 using var cmd = conn.CreateCommand();
-                cmd.CommandText = "SELECT conversation_id FROM conversation_summaries WHERE parent_conversation_id = @parentId";
-                cmd.Parameters.AddWithValue("@parentId", convId);
+                cmd.CommandText = "SELECT conversation_id, parent_conversation_id FROM conversation_summaries";
                 using var reader = cmd.ExecuteReader();
                 while (reader.Read())
                 {
-                    if (!reader.IsDBNull(0))
-                    {
-                        string id = reader.GetString(0);
-                        if (!string.IsNullOrWhiteSpace(id))
-                        {
-                            subagentIds.Add(id);
-                        }
-                    }
+                    if (reader.IsDBNull(0)) continue;
+                    string id = reader.GetString(0);
+                    string parent = reader.IsDBNull(1) ? "" : reader.GetString(1);
+                    if (string.IsNullOrWhiteSpace(id)) continue;
+                    parentMap[id] = parent ?? "";
+                    if (string.IsNullOrWhiteSpace(parent)) topLevel.Add(id);
                 }
             }
             catch (Exception ex)
             {
-                TelemetryLogger.Log($"[DatabaseService] Error searching subagents for '{convId}': {ex.Message}");
+                TelemetryLogger.Log($"[DatabaseService] LoadSummaryTopology error: {ex.Message}");
+                return (false, topLevel, parentMap);
             }
         }
 
@@ -586,16 +598,22 @@ public class DatabaseService : IDatabaseService
                 {
                     foreach (var itm in pbSummaries)
                     {
-                        if (string.Equals(itm.ConversationId, convId, StringComparison.OrdinalIgnoreCase))
+                        if (string.IsNullOrWhiteSpace(itm.ConversationId)) continue;
+                        if (itm.IsSubagent && !string.IsNullOrWhiteSpace(itm.ParentId))
                         {
-                            if (itm.SubagentIds != null)
+                            if (!parentMap.TryGetValue(itm.ConversationId, out var existingParent) || string.IsNullOrWhiteSpace(existingParent))
                             {
-                                foreach (var sId in itm.SubagentIds) subagentIds.Add(sId);
+                                parentMap[itm.ConversationId] = itm.ParentId;
+                                topLevel.Remove(itm.ConversationId);
                             }
                         }
-                        else if (string.Equals(itm.ParentId, convId, StringComparison.OrdinalIgnoreCase))
+                        else if (!itm.IsSubagent && string.IsNullOrWhiteSpace(itm.ParentId))
                         {
-                            subagentIds.Add(itm.ConversationId);
+                            if (!parentMap.ContainsKey(itm.ConversationId))
+                            {
+                                parentMap[itm.ConversationId] = string.Empty;
+                                topLevel.Add(itm.ConversationId);
+                            }
                         }
                     }
                 }
@@ -603,67 +621,31 @@ public class DatabaseService : IDatabaseService
             catch { }
         }
 
-        if (subagentIds.Count == 0)
+        return (true, topLevel, parentMap);
+    }
+
+    private void DeleteChatRecursiveInternal(string convId, HashSet<string> visited, HashSet<string> failed,
+        HashSet<string> topLevelIds, Dictionary<string, string> parentMap)
+    {
+        if (string.IsNullOrWhiteSpace(convId) || visited.Contains(convId))
+            return;
+        visited.Add(convId);
+
+        TelemetryLogger.Log($"[DatabaseService] Starting deep deletion for conversation ID: '{convId}'");
+
+        var subagentIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kvp in parentMap)
         {
-            string parentTranscript = Path.Combine(BrainPath, convId, ".system_generated", "logs", "transcript.jsonl");
-            if (File.Exists(parentTranscript))
+            if (string.Equals(kvp.Value, convId, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(kvp.Key))
             {
-                try
-                {
-                    using var fs = new FileStream(parentTranscript, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                    using var sr = new StreamReader(fs);
-                    string? line;
-                    while ((line = sr.ReadLine()) != null)
-                    {
-                        if (line.Contains("Created the following subagents:", StringComparison.OrdinalIgnoreCase) ||
-                            line.Contains("active subagent(s):", StringComparison.OrdinalIgnoreCase))
-                        {
-                            var matches = SubagentConvIdRegex.Matches(line);
-                            foreach (Match m in matches)
-                            {
-                                string foundId = m.Groups[1].Value;
-                                if (!string.IsNullOrEmpty(foundId) && !string.Equals(foundId, convId, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    subagentIds.Add(foundId);
-                                }
-                            }
-                        }
-                        else if (line.Contains("\"name\":\"manage_subagents\"", StringComparison.OrdinalIgnoreCase) ||
-                                 line.Contains("\\\"name\\\":\\\"manage_subagents\\\"", StringComparison.OrdinalIgnoreCase))
-                        {
-                            var matches = SubagentManageRegex.Matches(line);
-                            foreach (Match m in matches)
-                            {
-                                string foundId = m.Groups[1].Value;
-                                if (!string.IsNullOrEmpty(foundId) && !string.Equals(foundId, convId, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    subagentIds.Add(foundId);
-                                }
-                            }
-                        }
-                        else if (line.Contains("\"name\":\"schedule\"", StringComparison.OrdinalIgnoreCase) ||
-                                 line.Contains("\\\"name\\\":\\\"schedule\\\"", StringComparison.OrdinalIgnoreCase))
-                        {
-                            var matches = SubagentTimerRegex.Matches(line);
-                            foreach (Match m in matches)
-                            {
-                                string foundId = m.Groups[1].Value;
-                                if (!string.IsNullOrEmpty(foundId) && !string.Equals(foundId, convId, StringComparison.OrdinalIgnoreCase))
-                                {
-                                    subagentIds.Add(foundId);
-                                }
-                            }
-                        }
-                    }
-                }
-                catch { }
+                subagentIds.Add(kvp.Key);
             }
         }
 
         foreach (var childId in subagentIds)
         {
             // Fail-closed: Nur Kinder kaskadieren, deren Elternschaft in der DB belegt ist.
-            // Top-Level-Chats, Kinder fremder Eltern und unbekannte IDs (Transkript-Treffer ohne DB-Beleg) sind tabu.
+            // Top-Level-Chats, Kinder fremder Eltern und unbekannte IDs sind tabu.
             if (topLevelIds.Contains(childId))
             {
                 TelemetryLogger.Log($"[DatabaseService] Cascade skipped top-level chat '{childId}' (referenced by '{convId}').");
@@ -885,7 +867,7 @@ public class DatabaseService : IDatabaseService
     private static readonly Regex XmlTagsRegex = new(@"<[^>]+>", RegexOptions.Compiled);
     private static readonly Regex WhitespaceCollapseRegex = new(@"\s+", RegexOptions.Compiled);
 
-    public static (string? Title, DateTime? CreatedAtUtc, DateTime? LastInputUtc) ExtractFallbackInfoFromTranscript(string transcriptFilePath)
+    public static (string? Title, DateTime? CreatedAtUtc, DateTime? LastInputUtc) ExtractFallbackInfoFromTranscript(string transcriptFilePath, bool saveImmediately = true)
     {
         if (string.IsNullOrEmpty(transcriptFilePath) || !File.Exists(transcriptFilePath)) return (null, null, null);
 
@@ -986,15 +968,18 @@ public class DatabaseService : IDatabaseService
             if (foundCreatedAtUtc != null) entry.CreatedAtUtc = foundCreatedAtUtc;
             if (lineCount > 0) entry.StepCount = lineCount;
             entry.LastWriteTicks = writeTicks;
-            SaveTranscriptCache();
+            if (saveImmediately)
+            {
+                SaveTranscriptCache();
+            }
         }
 
         return (foundTitle, foundCreatedAtUtc, lastInputUtc);
     }
 
-    public static string? ExtractFallbackTitleFromTranscript(string transcriptFilePath)
+    public static string? ExtractFallbackTitleFromTranscript(string transcriptFilePath, bool saveImmediately = true)
     {
-        return ExtractFallbackInfoFromTranscript(transcriptFilePath).Title;
+        return ExtractFallbackInfoFromTranscript(transcriptFilePath, saveImmediately).Title;
     }
 
     public static string CleanUserInputToTitle(string raw)

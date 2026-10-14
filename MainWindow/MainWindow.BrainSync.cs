@@ -375,6 +375,11 @@ public sealed partial class MainWindow : Window
             {
                 if (state is string id)
                 {
+                    if (_conversationDebounceTimers.TryRemove(id, out var completedTimer))
+                    {
+                        try { completedTimer.Dispose(); } catch { }
+                    }
+
                     try
                     {
                         var native = Services.DatabaseService.GetNativeConversationWorkingState(id);
@@ -400,7 +405,7 @@ public sealed partial class MainWindow : Window
                 }
             }, convId, Timeout.Infinite, Timeout.Infinite));
 
-            timer.Change(100, Timeout.Infinite);
+            try { timer.Change(100, Timeout.Infinite); } catch { }
         }
         catch { }
     }

@@ -682,7 +682,7 @@ public sealed partial class MainWindow : Window
         SyncRulesToGeminiMd();
     }
 
-    private void SaveProjectRulesData(Dictionary<string, List<CustomInjectionItem>> data)
+    private void SaveProjectRulesData(Dictionary<string, List<CustomInjectionItem>> data, string? targetProjectName = null)
     {
         try
         {
@@ -702,6 +702,8 @@ public sealed partial class MainWindow : Window
             {
                 string projName = kvp.Key;
                 if (string.IsNullOrWhiteSpace(projName) || projName.Contains("Global")) continue;
+                if (!string.IsNullOrWhiteSpace(targetProjectName) && !projName.Equals(targetProjectName, StringComparison.OrdinalIgnoreCase))
+                    continue;
 
                 string projPath = _allProjects.FirstOrDefault(p => p.Name.Equals(projName, StringComparison.OrdinalIgnoreCase))?.Path
                     ?? Path.Combine(baseFolder, projName);
@@ -792,7 +794,57 @@ public sealed partial class MainWindow : Window
             System.Diagnostics.Debug.WriteLine(ex.ToString());
         }
 
-        SyncRulesToGeminiMd();
+        if (string.IsNullOrWhiteSpace(targetProjectName))
+        {
+            SyncRulesToGeminiMd();
+        }
+    }
+
+    /// <summary>
+    /// Ersetzt oder entfernt den &lt;rules&gt;...&lt;/rules&gt;-Block in einer bestehenden Markdown-Datei.
+    /// Nutzt LastIndexOf("&lt;/rules&gt;"), damit eingebettete &lt;/rules&gt;-Strings innerhalb eines Regeltextes niemals die Datei abschneiden.
+    /// </summary>
+    private static string UpsertOrRemoveXmlRulesBlock(string existingContent, string? newRulesBlock)
+    {
+        int rulesStart = existingContent.IndexOf("<rules>", StringComparison.OrdinalIgnoreCase);
+        int rulesEnd = existingContent.LastIndexOf("</rules>", StringComparison.OrdinalIgnoreCase);
+
+        if (rulesStart >= 0 && rulesEnd > rulesStart)
+        {
+            string prefix = existingContent.Substring(0, rulesStart).TrimEnd();
+            string suffix = existingContent.Substring(rulesEnd + "</rules>".Length).TrimStart();
+            var sb = new StringBuilder();
+            if (!string.IsNullOrWhiteSpace(prefix))
+            {
+                sb.AppendLine(prefix);
+                if (!string.IsNullOrWhiteSpace(newRulesBlock)) sb.AppendLine();
+            }
+            if (!string.IsNullOrWhiteSpace(newRulesBlock))
+            {
+                sb.AppendLine(newRulesBlock);
+            }
+            if (!string.IsNullOrWhiteSpace(suffix))
+            {
+                if (sb.Length > 0) sb.AppendLine();
+                sb.Append(suffix);
+            }
+            return sb.ToString();
+        }
+
+        if (string.IsNullOrWhiteSpace(newRulesBlock))
+        {
+            return existingContent;
+        }
+
+        var fallbackSb = new StringBuilder();
+        string cleanExisting = existingContent.Trim();
+        if (!string.IsNullOrWhiteSpace(cleanExisting))
+        {
+            fallbackSb.AppendLine(cleanExisting);
+            fallbackSb.AppendLine();
+        }
+        fallbackSb.AppendLine(newRulesBlock);
+        return fallbackSb.ToString();
     }
 
     private void SyncRulesToGeminiMd()
@@ -836,39 +888,7 @@ public sealed partial class MainWindow : Window
             if (File.Exists(geminiMdPath))
             {
                 string existing = File.ReadAllText(geminiMdPath);
-                int rulesStart = existing.IndexOf("<rules>", StringComparison.OrdinalIgnoreCase);
-                int rulesEnd = existing.IndexOf("</rules>", StringComparison.OrdinalIgnoreCase);
-
-                if (rulesStart >= 0 && rulesEnd > rulesStart)
-                {
-                    string prefix = existing.Substring(0, rulesStart).TrimEnd();
-                    string suffix = existing.Substring(rulesEnd + "</rules>".Length).TrimStart();
-                    var sb = new StringBuilder();
-                    if (!string.IsNullOrWhiteSpace(prefix))
-                    {
-                        sb.AppendLine(prefix);
-                        sb.AppendLine();
-                    }
-                    sb.AppendLine(rulesBlock.ToString());
-                    if (!string.IsNullOrWhiteSpace(suffix))
-                    {
-                        sb.AppendLine();
-                        sb.Append(suffix);
-                    }
-                    finalContent = sb.ToString();
-                }
-                else
-                {
-                    var sb = new StringBuilder();
-                    string cleanExisting = existing.Trim();
-                    if (!string.IsNullOrWhiteSpace(cleanExisting))
-                    {
-                        sb.AppendLine(cleanExisting);
-                        sb.AppendLine();
-                    }
-                    sb.AppendLine(rulesBlock.ToString());
-                    finalContent = sb.ToString();
-                }
+                finalContent = UpsertOrRemoveXmlRulesBlock(existing, rulesBlock.ToString());
             }
             else
             {
@@ -909,77 +929,12 @@ public sealed partial class MainWindow : Window
             if (File.Exists(rootGeminiMdPath))
             {
                 string existing = File.ReadAllText(rootGeminiMdPath);
-                int rulesStart = existing.IndexOf("<rules>", StringComparison.OrdinalIgnoreCase);
-                int rulesEnd = existing.IndexOf("</rules>", StringComparison.OrdinalIgnoreCase);
-
-                if (rulesStart >= 0 && rulesEnd > rulesStart)
-                {
-                    string prefix = existing.Substring(0, rulesStart).TrimEnd();
-                    string suffix = existing.Substring(rulesEnd + "</rules>".Length).TrimStart();
-                    var sb = new StringBuilder();
-                    if (!string.IsNullOrWhiteSpace(prefix))
-                    {
-                        sb.AppendLine(prefix);
-                        sb.AppendLine();
-                    }
-                    sb.AppendLine(rulesBlock.ToString());
-                    if (!string.IsNullOrWhiteSpace(suffix))
-                    {
-                        sb.AppendLine();
-                        sb.Append(suffix);
-                    }
-                    finalContent = sb.ToString();
-                }
-                else
-                {
-                    var sb = new StringBuilder();
-                    string cleanExisting = existing.Trim();
-                    if (!string.IsNullOrWhiteSpace(cleanExisting))
-                    {
-                        sb.AppendLine(cleanExisting);
-                        sb.AppendLine();
-                    }
-                    sb.AppendLine(rulesBlock.ToString());
-                    finalContent = sb.ToString();
-                }
+                finalContent = UpsertOrRemoveXmlRulesBlock(existing, rulesBlock.ToString());
             }
             else if (File.Exists(legacyGeminiMdPath))
             {
-                // Migrate existing legacy .gemini/GEMINI.md to root GEMINI.md
                 string legacy = File.ReadAllText(legacyGeminiMdPath);
-                int rulesStart = legacy.IndexOf("<rules>", StringComparison.OrdinalIgnoreCase);
-                int rulesEnd = legacy.IndexOf("</rules>", StringComparison.OrdinalIgnoreCase);
-
-                if (rulesStart >= 0 && rulesEnd > rulesStart)
-                {
-                    string prefix = legacy.Substring(0, rulesStart).TrimEnd();
-                    string suffix = legacy.Substring(rulesEnd + "</rules>".Length).TrimStart();
-                    var sb = new StringBuilder();
-                    if (!string.IsNullOrWhiteSpace(prefix))
-                    {
-                        sb.AppendLine(prefix);
-                        sb.AppendLine();
-                    }
-                    sb.AppendLine(rulesBlock.ToString());
-                    if (!string.IsNullOrWhiteSpace(suffix))
-                    {
-                        sb.AppendLine();
-                        sb.Append(suffix);
-                    }
-                    finalContent = sb.ToString();
-                }
-                else
-                {
-                    var sb = new StringBuilder();
-                    string cleanLegacy = legacy.Trim();
-                    if (!string.IsNullOrWhiteSpace(cleanLegacy))
-                    {
-                        sb.AppendLine(cleanLegacy);
-                        sb.AppendLine();
-                    }
-                    sb.AppendLine(rulesBlock.ToString());
-                    finalContent = sb.ToString();
-                }
+                finalContent = UpsertOrRemoveXmlRulesBlock(legacy, rulesBlock.ToString());
             }
             else
             {
@@ -1005,23 +960,11 @@ public sealed partial class MainWindow : Window
             if (!File.Exists(rootGeminiMdPath)) return;
             string existing = File.ReadAllText(rootGeminiMdPath);
             int rulesStart = existing.IndexOf("<rules>", StringComparison.OrdinalIgnoreCase);
-            int rulesEnd = existing.IndexOf("</rules>", StringComparison.OrdinalIgnoreCase);
+            int rulesEnd = existing.LastIndexOf("</rules>", StringComparison.OrdinalIgnoreCase);
 
             if (rulesStart >= 0 && rulesEnd > rulesStart)
             {
-                string prefix = existing.Substring(0, rulesStart).TrimEnd();
-                string suffix = existing.Substring(rulesEnd + "</rules>".Length).TrimStart();
-                var sb = new StringBuilder();
-                if (!string.IsNullOrWhiteSpace(prefix))
-                {
-                    sb.AppendLine(prefix);
-                }
-                if (!string.IsNullOrWhiteSpace(suffix))
-                {
-                    if (sb.Length > 0) sb.AppendLine();
-                    sb.Append(suffix);
-                }
-                string finalContent = sb.ToString().Trim();
+                string finalContent = UpsertOrRemoveXmlRulesBlock(existing, null).Trim();
                 if (string.IsNullOrWhiteSpace(finalContent))
                 {
                     try { File.Delete(rootGeminiMdPath); } catch { }

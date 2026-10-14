@@ -700,11 +700,13 @@ public sealed partial class MainWindow : Window
             {
                 activeSession.IsUsed = true;
                 activeSession.HasPromptBeenDispatched = true;
+                activeSession.LastPromptDispatchedUtc = DateTime.UtcNow;
                 if (!string.IsNullOrEmpty(tabTitle) && (activeSession.Title == "Neuer Chat" || string.IsNullOrWhiteSpace(activeSession.Title)))
                 {
                     activeSession.Title = tabTitle;
                     RenderWorkspaceTabs();
                 }
+                SetTerminalWorkingState(activeSession.Id, true);
             }
             _lastPromptSendTime = DateTime.Now;
             return true;
@@ -952,19 +954,27 @@ public sealed partial class MainWindow : Window
                         });
                     }
                 }
-                AttachmentStagingControl.Visibility = Visibility.Visible;
-                RecalculateStagedAttachmentTokens();
-                UpdateTokenPeakMeter(false);
-                if (_lastFilesProjectPath != null)
-                {
-                    UpdateFilesTab(_lastFilesIsGlobal, _lastFilesProjectPath, _lastFilesProjectName ?? "");
-                }
+                RefreshStagedAttachmentsUi();
             }
         }
         catch (Exception ex)
         {
             TelemetryLogger.Log($"BtnAttachFiles_Click error: {ex.Message}");
             ShowNotice("Anhang-Fehler", $"Fehler beim Auswählen von Dateien: {ex.Message}", InfoBarSeverity.Error);
+        }
+    }
+
+    private void RefreshStagedAttachmentsUi()
+    {
+        if (AttachmentStagingControl != null)
+        {
+            AttachmentStagingControl.Visibility = _stagedAttachments.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        RecalculateStagedAttachmentTokens();
+        UpdateTokenPeakMeter(false);
+        if (_lastFilesProjectPath != null)
+        {
+            UpdateFilesTab(_lastFilesIsGlobal, _lastFilesProjectPath, _lastFilesProjectName ?? "");
         }
     }
 
@@ -1056,16 +1066,7 @@ public sealed partial class MainWindow : Window
 
                 if (anyAdded)
                 {
-                    if (AttachmentStagingControl != null)
-                    {
-                        AttachmentStagingControl.Visibility = Visibility.Visible;
-                    }
-                    RecalculateStagedAttachmentTokens();
-                    UpdateTokenPeakMeter(false);
-                    if (_lastFilesProjectPath != null)
-                    {
-                        UpdateFilesTab(_lastFilesIsGlobal, _lastFilesProjectPath, _lastFilesProjectName ?? "");
-                    }
+                    RefreshStagedAttachmentsUi();
                 }
 
                 TxtChatInput?.Focus(FocusState.Programmatic);
@@ -1107,13 +1108,7 @@ public sealed partial class MainWindow : Window
                     }
                     if (_stagedAttachments.Count > 0)
                     {
-                        AttachmentStagingControl.Visibility = Visibility.Visible;
-                        RecalculateStagedAttachmentTokens();
-                        UpdateTokenPeakMeter(false);
-                        if (_lastFilesProjectPath != null)
-                        {
-                            UpdateFilesTab(_lastFilesIsGlobal, _lastFilesProjectPath, _lastFilesProjectName ?? "");
-                        }
+                        RefreshStagedAttachmentsUi();
                     }
                 }
                 return;
@@ -1199,13 +1194,7 @@ public sealed partial class MainWindow : Window
                                 FilePath = filePath
                             });
                         }
-                        AttachmentStagingControl.Visibility = Visibility.Visible;
-                        RecalculateStagedAttachmentTokens();
-                        UpdateTokenPeakMeter(false);
-                        if (_lastFilesProjectPath != null)
-                        {
-                            UpdateFilesTab(_lastFilesIsGlobal, _lastFilesProjectPath, _lastFilesProjectName ?? "");
-                        }
+                        RefreshStagedAttachmentsUi();
                         ShowNotice("Großer Text als Anhang bereitgestellt", $"Der eingefügte Inhalt ({text.Length:N0} Zeichen) wurde automatisch als Anhang '{fileName}' abgelegt.", InfoBarSeverity.Informational);
                         TxtChatInput.Focus(FocusState.Programmatic);
                         TxtChatInput.Select(selStart, 0);
@@ -1261,13 +1250,7 @@ public sealed partial class MainWindow : Window
                                 FilePath = filePath
                             });
                         }
-                        AttachmentStagingControl.Visibility = Visibility.Visible;
-                        RecalculateStagedAttachmentTokens();
-                        UpdateTokenPeakMeter(false);
-                        if (_lastFilesProjectPath != null)
-                        {
-                            UpdateFilesTab(_lastFilesIsGlobal, _lastFilesProjectPath, _lastFilesProjectName ?? "");
-                        }
+                        RefreshStagedAttachmentsUi();
                         ShowNotice("Bild als Anhang bereitgestellt", $"Bild aus der Zwischenablage wurde als '{fileName}' im Chat bereitgestellt.", InfoBarSeverity.Informational);
                         TxtChatInput.Focus(FocusState.Programmatic);
                     }
@@ -1295,17 +1278,24 @@ public sealed partial class MainWindow : Window
             if (item != null)
             {
                 _stagedAttachments.Remove(item);
-                if (_stagedAttachments.Count == 0)
-                {
-                    AttachmentStagingControl.Visibility = Visibility.Collapsed;
-                }
-                RecalculateStagedAttachmentTokens();
-                UpdateTokenPeakMeter(false);
-                if (_lastFilesProjectPath != null)
-                {
-                    UpdateFilesTab(_lastFilesIsGlobal, _lastFilesProjectPath, _lastFilesProjectName ?? "");
-                }
+                RefreshStagedAttachmentsUi();
             }
+        }
+    }
+
+    private void HandleDualModeButtonAction(ref bool modeFlag, Action directAction, bool? isShiftPressedOverride = null)
+    {
+        bool isShiftPressed = isShiftPressedOverride
+            ?? InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
+        if (isShiftPressed || !string.IsNullOrWhiteSpace(TxtChatInput?.Text))
+        {
+            modeFlag = !modeFlag;
+            UpdateModeButtonVisuals();
+        }
+        else
+        {
+            directAction();
         }
     }
 
@@ -1449,63 +1439,15 @@ public sealed partial class MainWindow : Window
                 e.Handled = true;
                 break;
             case VirtualKey.NumberPad7:
-                if (isShiftPressed)
-                {
-                    _isE2ETestModeEnabled = !_isE2ETestModeEnabled;
-                    UpdateModeButtonVisuals();
-                }
-                else
-                {
-                    if (string.IsNullOrWhiteSpace(TxtChatInput.Text))
-                    {
-                        SendDirectE2ETest();
-                    }
-                    else
-                    {
-                        _isE2ETestModeEnabled = !_isE2ETestModeEnabled;
-                        UpdateModeButtonVisuals();
-                    }
-                }
+                HandleDualModeButtonAction(ref _isE2ETestModeEnabled, SendDirectE2ETest, isShiftPressed);
                 e.Handled = true;
                 break;
             case VirtualKey.NumberPad8:
-                if (isShiftPressed)
-                {
-                    _isDeadCodeCheckModeEnabled = !_isDeadCodeCheckModeEnabled;
-                    UpdateModeButtonVisuals();
-                }
-                else
-                {
-                    if (string.IsNullOrWhiteSpace(TxtChatInput.Text))
-                    {
-                        SendDirectDeadCodeCheck();
-                    }
-                    else
-                    {
-                        _isDeadCodeCheckModeEnabled = !_isDeadCodeCheckModeEnabled;
-                        UpdateModeButtonVisuals();
-                    }
-                }
+                HandleDualModeButtonAction(ref _isDeadCodeCheckModeEnabled, SendDirectDeadCodeCheck, isShiftPressed);
                 e.Handled = true;
                 break;
             case VirtualKey.NumberPad9:
-                if (isShiftPressed)
-                {
-                    _isIrrwegCleanupModeEnabled = !_isIrrwegCleanupModeEnabled;
-                    UpdateModeButtonVisuals();
-                }
-                else
-                {
-                    if (string.IsNullOrWhiteSpace(TxtChatInput.Text))
-                    {
-                        SendDirectIrrwegCleanup();
-                    }
-                    else
-                    {
-                        _isIrrwegCleanupModeEnabled = !_isIrrwegCleanupModeEnabled;
-                        UpdateModeButtonVisuals();
-                    }
-                }
+                HandleDualModeButtonAction(ref _isIrrwegCleanupModeEnabled, SendDirectIrrwegCleanup, isShiftPressed);
                 e.Handled = true;
                 break;
         }
@@ -1584,26 +1526,7 @@ public sealed partial class MainWindow : Window
     private void BtnGlobalErrorCheck_Click(object sender, RoutedEventArgs e)
     {
         TelemetryLogger.Log($"[Click Trace] {nameof(BtnGlobalErrorCheck_Click)} triggered.");
-        var shiftState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift);
-        bool isShiftPressed = shiftState.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-
-        if (isShiftPressed)
-        {
-            _isGlobalErrorCheckEnabled = !_isGlobalErrorCheckEnabled;
-            UpdateModeButtonVisuals();
-        }
-        else
-        {
-            if (string.IsNullOrWhiteSpace(TxtChatInput.Text))
-            {
-                SendDirectGlobalErrorCheck();
-            }
-            else
-            {
-                _isGlobalErrorCheckEnabled = !_isGlobalErrorCheckEnabled;
-                UpdateModeButtonVisuals();
-            }
-        }
+        HandleDualModeButtonAction(ref _isGlobalErrorCheckEnabled, SendDirectGlobalErrorCheck);
     }
 
     private void BtnGlobalErrorCheck_RightTapped(object sender, RightTappedRoutedEventArgs e)
@@ -1668,26 +1591,7 @@ public sealed partial class MainWindow : Window
     private void BtnE2ETest_Click(object sender, RoutedEventArgs e)
     {
         TelemetryLogger.Log($"[Click Trace] {nameof(BtnE2ETest_Click)} triggered.");
-        var shiftState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift);
-        bool isShiftPressed = shiftState.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-
-        if (isShiftPressed)
-        {
-            _isE2ETestModeEnabled = !_isE2ETestModeEnabled;
-            UpdateModeButtonVisuals();
-        }
-        else
-        {
-            if (string.IsNullOrWhiteSpace(TxtChatInput.Text))
-            {
-                SendDirectE2ETest();
-            }
-            else
-            {
-                _isE2ETestModeEnabled = !_isE2ETestModeEnabled;
-                UpdateModeButtonVisuals();
-            }
-        }
+        HandleDualModeButtonAction(ref _isE2ETestModeEnabled, SendDirectE2ETest);
     }
 
     private void BtnE2ETest_RightTapped(object sender, RightTappedRoutedEventArgs e)
@@ -1700,26 +1604,7 @@ public sealed partial class MainWindow : Window
     private void BtnDeadCodeCheck_Click(object sender, RoutedEventArgs e)
     {
         TelemetryLogger.Log($"[Click Trace] {nameof(BtnDeadCodeCheck_Click)} triggered.");
-        var shiftState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift);
-        bool isShiftPressed = shiftState.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-
-        if (isShiftPressed)
-        {
-            _isDeadCodeCheckModeEnabled = !_isDeadCodeCheckModeEnabled;
-            UpdateModeButtonVisuals();
-        }
-        else
-        {
-            if (string.IsNullOrWhiteSpace(TxtChatInput.Text))
-            {
-                SendDirectDeadCodeCheck();
-            }
-            else
-            {
-                _isDeadCodeCheckModeEnabled = !_isDeadCodeCheckModeEnabled;
-                UpdateModeButtonVisuals();
-            }
-        }
+        HandleDualModeButtonAction(ref _isDeadCodeCheckModeEnabled, SendDirectDeadCodeCheck);
     }
 
     private void BtnDeadCodeCheck_RightTapped(object sender, RightTappedRoutedEventArgs e)
@@ -1732,26 +1617,7 @@ public sealed partial class MainWindow : Window
     private void BtnIrrwegCleanup_Click(object sender, RoutedEventArgs e)
     {
         TelemetryLogger.Log($"[Click Trace] {nameof(BtnIrrwegCleanup_Click)} triggered.");
-        var shiftState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift);
-        bool isShiftPressed = shiftState.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-
-        if (isShiftPressed)
-        {
-            _isIrrwegCleanupModeEnabled = !_isIrrwegCleanupModeEnabled;
-            UpdateModeButtonVisuals();
-        }
-        else
-        {
-            if (string.IsNullOrWhiteSpace(TxtChatInput.Text))
-            {
-                SendDirectIrrwegCleanup();
-            }
-            else
-            {
-                _isIrrwegCleanupModeEnabled = !_isIrrwegCleanupModeEnabled;
-                UpdateModeButtonVisuals();
-            }
-        }
+        HandleDualModeButtonAction(ref _isIrrwegCleanupModeEnabled, SendDirectIrrwegCleanup);
     }
 
     private void BtnIrrwegCleanup_RightTapped(object sender, RightTappedRoutedEventArgs e)
@@ -1764,26 +1630,7 @@ public sealed partial class MainWindow : Window
     private void BtnSimplify_Click(object sender, RoutedEventArgs e)
     {
         TelemetryLogger.Log($"[Click Trace] {nameof(BtnSimplify_Click)} triggered.");
-        var shiftState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift);
-        bool isShiftPressed = shiftState.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-
-        if (isShiftPressed)
-        {
-            _isSimplifyModeEnabled = !_isSimplifyModeEnabled;
-            UpdateModeButtonVisuals();
-        }
-        else
-        {
-            if (string.IsNullOrWhiteSpace(TxtChatInput?.Text))
-            {
-                SendDirectSimplify();
-            }
-            else
-            {
-                _isSimplifyModeEnabled = !_isSimplifyModeEnabled;
-                UpdateModeButtonVisuals();
-            }
-        }
+        HandleDualModeButtonAction(ref _isSimplifyModeEnabled, SendDirectSimplify);
     }
 
     private void BtnSimplify_RightTapped(object sender, RightTappedRoutedEventArgs e)
@@ -1796,26 +1643,7 @@ public sealed partial class MainWindow : Window
     private void BtnZeroBug_Click(object sender, RoutedEventArgs e)
     {
         TelemetryLogger.Log($"[Click Trace] {nameof(BtnZeroBug_Click)} triggered.");
-        var shiftState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift);
-        bool isShiftPressed = shiftState.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-
-        if (isShiftPressed)
-        {
-            _isZeroBugModeEnabled = !_isZeroBugModeEnabled;
-            UpdateModeButtonVisuals();
-        }
-        else
-        {
-            if (string.IsNullOrWhiteSpace(TxtChatInput?.Text))
-            {
-                SendDirectZeroBug();
-            }
-            else
-            {
-                _isZeroBugModeEnabled = !_isZeroBugModeEnabled;
-                UpdateModeButtonVisuals();
-            }
-        }
+        HandleDualModeButtonAction(ref _isZeroBugModeEnabled, SendDirectZeroBug);
     }
 
     private void BtnZeroBug_RightTapped(object sender, RightTappedRoutedEventArgs e)
@@ -1828,26 +1656,7 @@ public sealed partial class MainWindow : Window
     private void BtnDauTest_Click(object sender, RoutedEventArgs e)
     {
         TelemetryLogger.Log($"[Click Trace] {nameof(BtnDauTest_Click)} triggered.");
-        var shiftState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift);
-        bool isShiftPressed = shiftState.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-
-        if (isShiftPressed)
-        {
-            _isDauTestModeEnabled = !_isDauTestModeEnabled;
-            UpdateModeButtonVisuals();
-        }
-        else
-        {
-            if (string.IsNullOrWhiteSpace(TxtChatInput?.Text))
-            {
-                SendDirectDauTest();
-            }
-            else
-            {
-                _isDauTestModeEnabled = !_isDauTestModeEnabled;
-                UpdateModeButtonVisuals();
-            }
-        }
+        HandleDualModeButtonAction(ref _isDauTestModeEnabled, SendDirectDauTest);
     }
 
     private void BtnDauTest_RightTapped(object sender, RightTappedRoutedEventArgs e)
@@ -2460,385 +2269,10 @@ public sealed partial class MainWindow : Window
     }
 
     public static string ResolveActiveTranscriptPath(string convId)
-    {
-        if (string.IsNullOrEmpty(convId)) return string.Empty;
-        string logDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "brain", convId, ".system_generated", "logs");
-        string fullPath = Path.Combine(logDir, "transcript_full.jsonl");
-        if (File.Exists(fullPath) && new FileInfo(fullPath).Length > 0)
-        {
-            return fullPath;
-        }
-        return Path.Combine(logDir, "transcript.jsonl");
-    }
-
-    private static List<string> ReadTranscriptLinesWindow(string filePath, long maxTailBytes, out bool wasTailSeeked)
-    {
-        wasTailSeeked = false;
-        var lines = new List<string>(256);
-        using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 65536);
-        if (maxTailBytes > 0 && fs.Length > maxTailBytes)
-        {
-            fs.Seek(-maxTailBytes, SeekOrigin.End);
-            wasTailSeeked = true;
-        }
-        using var reader = new StreamReader(fs, Encoding.UTF8);
-        if (wasTailSeeked)
-        {
-            // Mögliche angeschnittene erste Zeile nach Seek überspringen
-            reader.ReadLine();
-        }
-        string? l;
-        while ((l = reader.ReadLine()) != null)
-        {
-            if (!string.IsNullOrWhiteSpace(l))
-            {
-                lines.Add(l);
-            }
-        }
-        return lines;
-    }
+        => Helpers.TranscriptTokenEstimator.ResolveActiveTranscriptPath(convId);
 
     private static (int Tokens, bool IsExact, int UserTokens, int AgentTokens, int ToolTokens) ParseHistoryTokensFromDisk(string brainPath)
-    {
-        try
-        {
-            // Prefer transcript_full.jsonl if available to avoid undercounting truncated tool contents
-            string fileToRead = brainPath;
-            if (brainPath.EndsWith("transcript.jsonl", StringComparison.OrdinalIgnoreCase))
-            {
-                string fullCandidate = brainPath.Substring(0, brainPath.Length - "transcript.jsonl".Length) + "transcript_full.jsonl";
-                if (File.Exists(fullCandidate) && new FileInfo(fullCandidate).Length > 0)
-                {
-                    fileToRead = fullCandidate;
-                }
-            }
-
-            const long TailSeekWindowBytes = 2 * 1024 * 1024; // 2 MB Tail-Window verhindert 80-MB-Full-Scans
-            var lines = ReadTranscriptLinesWindow(fileToRead, TailSeekWindowBytes, out bool wasTailSeeked);
-            if (lines.Count == 0)
-            {
-                return (0, false, 0, 0, 0);
-            }
-
-            // 1. Check if the latest turn(s) contain exact API usageMetadata / usage tokens
-            int latestUsageIndex = -1;
-            int? latestUsageTokens = null;
-
-            for (int i = lines.Count - 1; i >= 0; i--)
-            {
-                int? usageTokens = ExtractExactUsageTokens(lines[i]);
-                if (usageTokens.HasValue && usageTokens.Value > 0)
-                {
-                    latestUsageIndex = i;
-                    latestUsageTokens = usageTokens.Value;
-                    break;
-                }
-            }
-
-            // Fallback / Slice detection: Scan backwards to locate the latest Compaction / Summary checkpoint
-            int lastCompactionIndex = -1;
-            for (int i = lines.Count - 1; i >= 0; i--)
-            {
-                if (IsCompactionOrSummaryLine(lines[i]))
-                {
-                    lastCompactionIndex = i;
-                    break;
-                }
-            }
-
-            // Falls im 2-MB-Tail weder exakte Server-Tokens noch ein Compaction-Checkpoint lagen,
-            // einmalig auf Voll-Scan ab Byte 0 zurückfallen, damit die Heuristik vollständig bleibt.
-            if (wasTailSeeked && latestUsageIndex < 0 && lastCompactionIndex < 0)
-            {
-                lines = ReadTranscriptLinesWindow(fileToRead, 0, out _);
-                if (lines.Count == 0)
-                {
-                    return (0, false, 0, 0, 0);
-                }
-
-                for (int i = lines.Count - 1; i >= 0; i--)
-                {
-                    int? usageTokens = ExtractExactUsageTokens(lines[i]);
-                    if (usageTokens.HasValue && usageTokens.Value > 0)
-                    {
-                        latestUsageIndex = i;
-                        latestUsageTokens = usageTokens.Value;
-                        break;
-                    }
-                }
-
-                for (int i = lines.Count - 1; i >= 0; i--)
-                {
-                    if (IsCompactionOrSummaryLine(lines[i]))
-                    {
-                        lastCompactionIndex = i;
-                        break;
-                    }
-                }
-            }
-
-            double accumulatedTokens = 0;
-            double userTokensAccum = 0;
-            double agentTokensAccum = 0;
-            double toolTokensAccum = 0;
-            bool isExact = false;
-
-            int startIndex = (lastCompactionIndex >= 0) ? lastCompactionIndex : 0;
-            for (int i = startIndex; i < lines.Count; i++)
-            {
-                var (t, u, a, tl) = CategorizeAndEstimateTokensForJsonLine(lines[i]);
-                userTokensAccum += u;
-                agentTokensAccum += a;
-                toolTokensAccum += tl;
-
-                // Only accumulate heuristic total if no server exact usage was found or if step occurred after server usage
-                if (latestUsageIndex < 0 || i > latestUsageIndex)
-                {
-                    accumulatedTokens += t;
-                }
-            }
-
-            if (latestUsageIndex >= 0 && latestUsageTokens.HasValue)
-            {
-                isExact = true;
-                accumulatedTokens += latestUsageTokens.Value;
-            }
-
-            int computedTokens = (int)Math.Max(0, Math.Ceiling(accumulatedTokens));
-            int computedUser = (int)Math.Max(0, Math.Ceiling(userTokensAccum));
-            int computedAgent = (int)Math.Max(0, Math.Ceiling(agentTokensAccum));
-            int computedTool = (int)Math.Max(0, Math.Ceiling(toolTokensAccum));
-            return (computedTokens, isExact, computedUser, computedAgent, computedTool);
-        }
-        catch (Exception ex)
-        {
-            TelemetryLogger.Log($"ParseHistoryTokensFromDisk Error: {ex.Message}");
-            return (0, false, 0, 0, 0);
-        }
-    }
-
-    private static int? ExtractExactUsageTokens(string line)
-    {
-        if (string.IsNullOrWhiteSpace(line)) return null;
-
-        // Fast string pre-filter: skip expensive JSON parsing if no token-related keywords exist
-        if (!line.Contains("usage", StringComparison.OrdinalIgnoreCase) && 
-            !line.Contains("tokens", StringComparison.OrdinalIgnoreCase) &&
-            !line.Contains("totalTokenCount", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        try
-        {
-            using var doc = JsonDocument.Parse(line);
-            var root = doc.RootElement;
-
-            // 0. Native Antigravity CLI step metrics (top-level input_tokens + cache_read_tokens + output_tokens)
-            int agyIn = (root.TryGetProperty("input_tokens", out var inTok) && inTok.TryGetInt32(out int inVal)) ? inVal : 0;
-            int agyCache = (root.TryGetProperty("cache_read_tokens", out var cTok) && cTok.TryGetInt32(out int cVal)) ? cVal : 0;
-            int agyOut = (root.TryGetProperty("output_tokens", out var oTok) && oTok.TryGetInt32(out int oVal)) ? oVal : 0;
-            if (agyIn + agyCache > 0)
-            {
-                return agyIn + agyCache + agyOut;
-            }
-
-            // 1. Google Gemini: usageMetadata (camelCase) or usage_metadata (snake_case)
-            if (root.TryGetProperty("usageMetadata", out var um) || root.TryGetProperty("usage_metadata", out um))
-            {
-                if (um.ValueKind == JsonValueKind.Object)
-                {
-                    if (um.TryGetProperty("totalTokenCount", out var tt) && tt.TryGetInt32(out int total)) return total;
-                    if (um.TryGetProperty("total_token_count", out var tt2) && tt2.TryGetInt32(out int total2)) return total2;
-                    if (um.TryGetProperty("promptTokenCount", out var pt) && pt.TryGetInt32(out int prompt)) return prompt;
-                    if (um.TryGetProperty("prompt_token_count", out var pt2) && pt2.TryGetInt32(out int prompt2)) return prompt2;
-                }
-            }
-
-            // 2. OpenAI / OpenRouter / Claude: usage
-            if (root.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
-            {
-                if (usage.TryGetProperty("total_tokens", out var tt) && tt.TryGetInt32(out int total)) return total;
-                if (usage.TryGetProperty("prompt_tokens", out var pt) && pt.TryGetInt32(out int prompt))
-                {
-                    int comp = (usage.TryGetProperty("completion_tokens", out var ct) && ct.TryGetInt32(out int c)) ? c : 0;
-                    return prompt + comp;
-                }
-                if (usage.TryGetProperty("input_tokens", out var it) && it.TryGetInt32(out int input))
-                {
-                    int output = (usage.TryGetProperty("output_tokens", out var ot) && ot.TryGetInt32(out int o)) ? o : 0;
-                    return input + output;
-                }
-            }
-
-            // 3. Generic tokens object / field
-            if (root.TryGetProperty("tokens", out var tokens))
-            {
-                if (tokens.ValueKind == JsonValueKind.Number && tokens.TryGetInt32(out int directCount)) return directCount;
-                if (tokens.ValueKind == JsonValueKind.Object)
-                {
-                    if (tokens.TryGetProperty("total", out var tt) && tt.TryGetInt32(out int total)) return total;
-                    if (tokens.TryGetProperty("input", out var inp) && inp.TryGetInt32(out int i))
-                    {
-                        int outp = (tokens.TryGetProperty("output", out var o) && o.TryGetInt32(out int outVal)) ? outVal : 0;
-                        return i + outp;
-                    }
-                }
-            }
-        }
-        catch { }
-
-        return null;
-    }
-
-    private static bool IsCompactionOrSummaryLine(string line)
-    {
-        if (string.IsNullOrWhiteSpace(line)) return false;
-
-        // 1. Direct /compact slash command in transcript
-        if (line.Contains("/compact", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        // 2. Skip normal user inputs
-        if (line.Contains("\"type\":\"USER_INPUT\"", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        // 3. Explicit JSON type markers for compactions
-        if (line.Contains("\"type\":\"SUMMARY\"", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains("\"type\":\"COMPACT\"", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains("\"type\":\"COMPACTION\"", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains("\"type\":\"CONTEXT_SUMMARY\"", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains("\"type\":\"CONTEXT_RESET\"", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        // 4. CHECKPOINT: In AGY, CHECKPOINT is used for git/state snapshots AND for resumes from compactions.
-        // We must ONLY treat it as a compaction boundary if it explicitly carries compaction/truncation content!
-        if (line.Contains("\"type\":\"CHECKPOINT\"", StringComparison.OrdinalIgnoreCase))
-        {
-            return line.Contains("Resuming from a compaction", StringComparison.OrdinalIgnoreCase) ||
-                   line.Contains("lost access to the full conversation history", StringComparison.OrdinalIgnoreCase) ||
-                   line.Contains("<summary>", StringComparison.OrdinalIgnoreCase) ||
-                   line.Contains("<context_summary>", StringComparison.OrdinalIgnoreCase) ||
-                   line.Contains("<!-- context_compacted -->", StringComparison.OrdinalIgnoreCase);
-        }
-
-        // 5. Context summary markers in content (exclude bare HTML5 <summary> tags to avoid false positives in web code)
-        if (line.Contains("<context_summary>", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains("<conversation_summary>", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains("Auto-Compacted", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains("Context compacted", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains("Conversation compacted", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains("Context truncated", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains("Chat komprimiert", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains("Chatverlauf komprimiert", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains("<!-- context_compacted -->", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return false;
-    }
-
-    private static (double Total, double User, double Agent, double Tool) CategorizeAndEstimateTokensForJsonLine(string line)
-    {
-        if (string.IsNullOrWhiteSpace(line)) return (0, 0, 0, 0);
-
-        try
-        {
-            using var doc = JsonDocument.Parse(line);
-            var root = doc.RootElement;
-
-            string source = root.TryGetProperty("source", out var sProp) ? (sProp.GetString() ?? "") : "";
-            string type = root.TryGetProperty("type", out var tProp) ? (tProp.GetString() ?? "") : "";
-
-            double user = 0;
-            double agent = 0;
-            double tool = 0;
-
-            if (root.TryGetProperty("content", out var contentProp) && contentProp.ValueKind == JsonValueKind.String)
-            {
-                string text = contentProp.GetString() ?? "";
-                if (!string.IsNullOrEmpty(text))
-                {
-                    double cTokens = text.Length / 3.6;
-
-                    // If content was truncated in transcript.jsonl (e.g. "<truncated 1234 bytes>"), add the truncated byte volume
-                    if (text.Contains("<truncated ", StringComparison.OrdinalIgnoreCase))
-                    {
-                        var truncMatch = System.Text.RegularExpressions.Regex.Match(text, @"<truncated\s+(\d+)\s+bytes>", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                        if (truncMatch.Success && int.TryParse(truncMatch.Groups[1].Value, out int truncatedBytes))
-                        {
-                            cTokens += truncatedBytes / 3.6;
-                        }
-                    }
-
-                    if (string.Equals(source, "USER_EXPLICIT", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(source, "USER", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(type, "USER_INPUT", StringComparison.OrdinalIgnoreCase))
-                    {
-                        user += cTokens;
-                    }
-                    else if (string.Equals(source, "MODEL", StringComparison.OrdinalIgnoreCase) ||
-                             string.Equals(type, "PLANNER_RESPONSE", StringComparison.OrdinalIgnoreCase))
-                    {
-                        agent += cTokens;
-                    }
-                    else
-                    {
-                        tool += cTokens;
-                    }
-                }
-            }
-
-            if (root.TryGetProperty("thinking", out var thinkingProp) && thinkingProp.ValueKind == JsonValueKind.String)
-            {
-                string thinkingText = thinkingProp.GetString() ?? "";
-                if (!string.IsNullOrEmpty(thinkingText))
-                {
-                    agent += thinkingText.Length / 3.6;
-                }
-            }
-
-            if (root.TryGetProperty("tool_calls", out var toolCallsProp) && toolCallsProp.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var tc in toolCallsProp.EnumerateArray())
-                {
-                    tool += 45; // Overhead per tool call
-                    if (tc.TryGetProperty("arguments", out var argsProp) || tc.TryGetProperty("args", out argsProp) || tc.TryGetProperty("parameters", out argsProp))
-                    {
-                        string rawArgs = argsProp.GetRawText();
-                        if (!string.IsNullOrEmpty(rawArgs))
-                        {
-                            tool += rawArgs.Length / 3.6;
-                        }
-                    }
-                    else
-                    {
-                        string rawTc = tc.GetRawText();
-                        if (!string.IsNullOrEmpty(rawTc) && rawTc.Length > 50)
-                        {
-                            tool += rawTc.Length / 3.6;
-                        }
-                    }
-                }
-            }
-
-            double total = 35 + user + agent + tool; // 35 envelope overhead per message step
-            return (total, user, agent, tool);
-        }
-        catch
-        {
-            // Fallback estimation for non-standard or truncated JSON line
-            double fallback = line.Length / 9.0;
-            return (fallback, 0, fallback, 0);
-        }
-    }
+        => Helpers.TranscriptTokenEstimator.ParseHistoryTokensFromDisk(brainPath);
 
     private (string DisplayName, double MaxTokens, double GreenThreshold, double YellowThreshold) GetActiveModelContextSpecs()
     {
@@ -2857,140 +2291,8 @@ public sealed partial class MainWindow : Window
         {
             model = LoadAgyModelFromSettings();
         }
-        if (string.IsNullOrWhiteSpace(model))
-        {
-            model = "gemini-4-argon-high";
-        }
 
-        string lower = model.ToLowerInvariant();
-        string norm = lower.Replace("-", " ").Replace("_", " ");
-        string reasoningSuffix = "";
-        if (lower.EndsWith("-high") || lower.Contains("-high") || lower.Contains(" (high)") || lower.EndsWith(" high")) reasoningSuffix = " (High)";
-        else if (lower.EndsWith("-medium") || lower.Contains("-medium") || lower.Contains(" (medium)") || lower.EndsWith(" medium")) reasoningSuffix = " (Medium)";
-        else if (lower.EndsWith("-low") || lower.Contains("-low") || lower.Contains(" (low)") || lower.EndsWith(" low")) reasoningSuffix = " (Low)";
-        else if (lower.Contains("thinking") || lower.Contains("-thinking")) reasoningSuffix = " (Thinking)";
-
-        // 1. Gemini 4 Argon (Aktuelles Frontier Flagship) -> 1.048.576 Tokens (1M Input & 1M Long Decode Output)
-        // Kalibriert auf Long-Horizon-Stabilität von Argon: Grün bis 150k, Gelb bis 400k, Rot ab 400k
-        if (norm.Contains("gemini 4") || norm.Contains("argon"))
-        {
-            return ($"Gemini 4 Argon{reasoningSuffix}", 1048576.0, 150000.0, 400000.0);
-        }
-
-        // 2. Gemini 3.8 Flash (Aktuelles Flagship Flash) -> 1.048.576 Tokens (1M)
-        // Kalibriert auf reale Google Server-Stabilität: Grün bis 80k, Gelb bis 250k, Rot ab 250k (503 & Timeout-Gefahr)
-        if (norm.Contains("gemini 3.8") || norm.Contains("3.8 flash"))
-        {
-            return ($"Gemini 3.8 Flash{reasoningSuffix}", 1048576.0, 80000.0, 250000.0);
-        }
-
-        // 2b. Dynamic lookup from OpenRouter cache if available (including normalized CLI base keys)
-        string baseKey = NormalizeModelBaseKey(model);
-        var orMatch = _cachedOpenRouterModels?.FirstOrDefault(m =>
-            string.Equals(m.Id, model, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(m.Name, model, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(m.DisplayName, model, StringComparison.OrdinalIgnoreCase) ||
-            (!string.IsNullOrEmpty(m.Id) && model.StartsWith(m.Id, StringComparison.OrdinalIgnoreCase)) ||
-            (!string.IsNullOrEmpty(m.Name) && model.StartsWith(m.Name, StringComparison.OrdinalIgnoreCase)) ||
-            (!string.IsNullOrEmpty(baseKey) && string.Equals(NormalizeModelBaseKey(m.Id), baseKey, StringComparison.OrdinalIgnoreCase)));
-        if (orMatch != null && orMatch.ContextLength > 0)
-        {
-            double max = orMatch.ContextLength;
-            string disp = orMatch.DisplayName;
-            if (!string.IsNullOrEmpty(reasoningSuffix) && !disp.Contains(reasoningSuffix, StringComparison.OrdinalIgnoreCase))
-            {
-                disp += reasoningSuffix;
-            }
-            return (disp, max, max * 0.15, max * 0.50);
-        }
-
-        // 3. Gemini 3.7 Flash -> 1.048.576 Tokens (1M)
-        if (norm.Contains("gemini 3.7") || norm.Contains("3.7 flash"))
-        {
-            return ($"Gemini 3.7 Flash{reasoningSuffix}", 1048576.0, 80000.0, 250000.0);
-        }
-
-        // 4. Gemini 3.6 Flash -> 1.048.576 Tokens (1M)
-        if (norm.Contains("gemini 3.6") || norm.Contains("3.6 flash"))
-        {
-            return ($"Gemini 3.6 Flash{reasoningSuffix}", 1048576.0, 70000.0, 200000.0);
-        }
-
-        // 5. Gemini 3.1 Pro -> 1.048.576 Tokens (1M)
-        if (norm.Contains("gemini 3.1 pro") || (norm.Contains("3.1") && norm.Contains("pro")))
-        {
-            return ($"Gemini 3.1 Pro{reasoningSuffix}", 1048576.0, 120000.0, 350000.0);
-        }
-
-        // 6. Legacy Gemini Pro Models (Gemini 2.5 Pro, 1.5 Pro) -> 2.000.000 Tokens (2M)
-        if (norm.Contains("gemini 2.5 pro") || norm.Contains("gemini 1.5 pro") || (norm.Contains("gemini") && norm.Contains("pro")))
-        {
-            string proName = "Gemini Pro";
-            if (norm.Contains("2.5")) proName = "Gemini 2.5 Pro";
-            else if (norm.Contains("1.5")) proName = "Gemini 1.5 Pro";
-            return ($"{proName}{reasoningSuffix}", 2000000.0, 150000.0, 500000.0);
-        }
-
-        // 7. Claude 5.x & 4.6+ Models (Opus 5.5, Sonnet 5.5, Fable 5.1, Opus 4.8/4.7/4.6, Sonnet 4.6) -> 1.000.000 Tokens (1M Extended Context)
-        if (norm.Contains("claude") && (norm.Contains("5.5") || norm.Contains("5.1") || norm.Contains("5 5") || norm.Contains("5 1") || norm.Contains("opus 5") || norm.Contains("sonnet 5") || norm.Contains("fable 5") ||
-            norm.Contains("4.8") || norm.Contains("4.7") || norm.Contains("4.6") || norm.Contains("4 8") || norm.Contains("4 7") || norm.Contains("4 6")))
-        {
-            string claudeName = "Claude";
-            if (norm.Contains("opus 5") || (norm.Contains("5.5") && norm.Contains("opus"))) claudeName = "Claude Opus 5.5";
-            else if (norm.Contains("sonnet 5") || (norm.Contains("5.5") && norm.Contains("sonnet"))) claudeName = "Claude Sonnet 5.5";
-            else if (norm.Contains("fable")) claudeName = "Claude Fable 5.1";
-            else if (norm.Contains("opus 4.6") || (norm.Contains("4.6") && norm.Contains("opus")) || (norm.Contains("4 6") && norm.Contains("opus"))) claudeName = "Claude Opus 4.6";
-            else if (norm.Contains("sonnet 4.6") || (norm.Contains("4.6") && norm.Contains("sonnet")) || (norm.Contains("4 6") && norm.Contains("sonnet"))) claudeName = "Claude Sonnet 4.6";
-            else if (norm.Contains("opus")) claudeName = "Claude Opus (Extended)";
-            else if (norm.Contains("sonnet")) claudeName = "Claude Sonnet (Extended)";
-            return ($"{claudeName}{reasoningSuffix}", 1000000.0, 150000.0, 450000.0);
-        }
-
-        // 8. Claude 3.7 Sonnet -> 200.000 Tokens
-        if (norm.Contains("claude 3.7") || norm.Contains("3.7 sonnet") || (norm.Contains("claude") && norm.Contains("3 7")))
-        {
-            return ($"Claude 3.7 Sonnet{reasoningSuffix}", 200000.0, 64000.0, 160000.0);
-        }
-
-        // 9. Standard Claude Models (3.5 Sonnet / Haiku / Opus legacy) -> 200.000 Tokens (200k)
-        if (norm.Contains("claude"))
-        {
-            string claudeName = "Claude";
-            if (norm.Contains("3.5") || norm.Contains("3 5")) claudeName = "Claude 3.5 Sonnet";
-            else if (norm.Contains("haiku")) claudeName = "Claude 3.5 Haiku";
-            return ($"{claudeName}{reasoningSuffix}", 200000.0, 40000.0, 140000.0);
-        }
-
-        // 10. GPT-OSS 120B -> 131.072 Tokens (128k)
-        if (norm.Contains("gpt oss") || norm.Contains("120b"))
-        {
-            return ($"GPT-OSS 120B{reasoningSuffix}", 131072.0, 32768.0, 98304.0);
-        }
-
-        // 11. OpenAI GPT-4o / GPT-4.5 / o1 / o3 -> 128.000 Tokens
-        if (norm.Contains("gpt 4o") || norm.Contains("gpt 4") || norm.Contains("o1") || norm.Contains("o3"))
-        {
-            string gptName = "GPT-4o";
-            if (norm.Contains("o1")) gptName = "OpenAI o1";
-            else if (norm.Contains("o3")) gptName = "OpenAI o3";
-            else if (norm.Contains("4.5")) gptName = "GPT-4.5";
-            return ($"{gptName}{reasoningSuffix}", 128000.0, 32000.0, 90000.0);
-        }
-
-        // 12. DeepSeek V3 / R1 -> 128.000 Tokens
-        if (norm.Contains("deepseek"))
-        {
-            string dsName = norm.Contains("r1") ? "DeepSeek R1" : "DeepSeek V3";
-            return ($"{dsName}{reasoningSuffix}", 128000.0, 32000.0, 90000.0);
-        }
-
-        // 13. Gemini Flash Family Fallback (Gemini 3.5 Flash, 2.5 Flash, 1.5 Flash) -> 1.048.576 Tokens (1M)
-        string displayName = "Gemini Flash";
-        if (norm.Contains("3.5")) displayName = "Gemini 3.5 Flash";
-        else if (norm.Contains("2.5")) displayName = "Gemini 2.5 Flash";
-        else if (norm.Contains("1.5")) displayName = "Gemini 1.5 Flash";
-
-        return ($"{displayName}{reasoningSuffix}", 1048576.0, 128000.0, 500000.0);
+        return Helpers.TranscriptTokenEstimator.GetModelContextSpecs(model, _cachedOpenRouterModels);
     }
 
     private void TokenPeakMeterContainer_SizeChanged(object sender, SizeChangedEventArgs e)

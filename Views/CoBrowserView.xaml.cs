@@ -934,6 +934,36 @@ public sealed partial class CoBrowserView : UserControl, IDisposable
         _httpServer?.SaveEndpointDiscovery();
     }
 
+    public void SuspendBackgroundServices()
+    {
+        lock (_signalLock)
+        {
+            if (_signalWatcher != null)
+            {
+                try { _signalWatcher.EnableRaisingEvents = false; } catch { }
+            }
+        }
+        try { _httpServer?.Stop(); } catch { }
+    }
+
+    public void ResumeBackgroundServices()
+    {
+        if (_isDisposed) return;
+        lock (_signalLock)
+        {
+            if (_signalWatcher != null)
+            {
+                try { _signalWatcher.EnableRaisingEvents = true; } catch { }
+            }
+        }
+        try
+        {
+            _httpServer?.Start();
+            _httpServer?.SaveEndpointDiscovery();
+        }
+        catch { }
+    }
+
     public void Dispose()
     {
         _isDisposed = true;

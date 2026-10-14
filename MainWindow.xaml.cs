@@ -700,6 +700,7 @@ public sealed partial class MainWindow : Window
         }
         try { _settingsDebounceTimer?.Dispose(); _settingsDebounceTimer = null; } catch { }
         try { _peakDecayTimer?.Stop(); _peakDecayTimer = null; } catch { }
+        try { _workingStateWatchdogTimer?.Stop(); _workingStateWatchdogTimer = null; } catch { }
         try
         {
             foreach (var kvp in _transcriptDebounceTimers)
@@ -707,6 +708,15 @@ public sealed partial class MainWindow : Window
                 try { kvp.Value.Dispose(); } catch { }
             }
             _transcriptDebounceTimers.Clear();
+        }
+        catch { }
+        try
+        {
+            foreach (var kvp in _conversationDebounceTimers)
+            {
+                try { kvp.Value.Dispose(); } catch { }
+            }
+            _conversationDebounceTimers.Clear();
         }
         catch { }
 

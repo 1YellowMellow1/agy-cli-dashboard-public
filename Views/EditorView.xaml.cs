@@ -52,6 +52,9 @@ public sealed partial class EditorView : UserControl
         set => SetSelectedText(value);
     }
 
+    private bool _isProgrammaticChange;
+    public bool IsDirty { get; set; }
+
     public string GetText()
     {
         try
@@ -68,6 +71,7 @@ public sealed partial class EditorView : UserControl
 
     public void SetText(string text)
     {
+        _isProgrammaticChange = true;
         try
         {
             RichFileEditor.Document.SetText(TextSetOptions.None, text ?? string.Empty);
@@ -80,8 +84,13 @@ public sealed partial class EditorView : UserControl
                     ? Microsoft.UI.ColorHelper.FromArgb(255, 226, 232, 240)
                     : Microsoft.UI.ColorHelper.FromArgb(255, 15, 23, 42);
             }
+            IsDirty = false;
         }
         catch { }
+        finally
+        {
+            _isProgrammaticChange = false;
+        }
     }
 
     public string GetSelectedText()
@@ -103,6 +112,7 @@ public sealed partial class EditorView : UserControl
         try
         {
             RichFileEditor.Document.Selection.SetText(TextSetOptions.None, text ?? string.Empty);
+            IsDirty = true;
         }
         catch { }
     }
@@ -122,22 +132,28 @@ public sealed partial class EditorView : UserControl
 
     public void SetRtf(string rtf)
     {
+        _isProgrammaticChange = true;
         try
         {
             RichFileEditor.Document.SetText(TextSetOptions.FormatRtf, rtf ?? string.Empty);
+            IsDirty = false;
         }
         catch { }
+        finally
+        {
+            _isProgrammaticChange = false;
+        }
     }
 
     // Format-Methoden
     public void ToggleBold()
     {
-        try { RichFileEditor.Document.Selection.CharacterFormat.Bold = FormatEffect.Toggle; } catch { }
+        try { RichFileEditor.Document.Selection.CharacterFormat.Bold = FormatEffect.Toggle; IsDirty = true; } catch { }
     }
 
     public void ToggleItalic()
     {
-        try { RichFileEditor.Document.Selection.CharacterFormat.Italic = FormatEffect.Toggle; } catch { }
+        try { RichFileEditor.Document.Selection.CharacterFormat.Italic = FormatEffect.Toggle; IsDirty = true; } catch { }
     }
 
     public void ToggleUnderline()
@@ -146,13 +162,14 @@ public sealed partial class EditorView : UserControl
         {
             var cf = RichFileEditor.Document.Selection.CharacterFormat;
             cf.Underline = (cf.Underline == UnderlineType.None) ? UnderlineType.Single : UnderlineType.None;
+            IsDirty = true;
         }
         catch { }
     }
 
     public void ToggleStrikethrough()
     {
-        try { RichFileEditor.Document.Selection.CharacterFormat.Strikethrough = FormatEffect.Toggle; } catch { }
+        try { RichFileEditor.Document.Selection.CharacterFormat.Strikethrough = FormatEffect.Toggle; IsDirty = true; } catch { }
     }
 
     public void ToggleBulletList()
@@ -161,6 +178,7 @@ public sealed partial class EditorView : UserControl
         {
             var pf = RichFileEditor.Document.Selection.ParagraphFormat;
             pf.ListType = (pf.ListType == MarkerType.Bullet) ? MarkerType.None : MarkerType.Bullet;
+            IsDirty = true;
         }
         catch { }
     }
@@ -171,23 +189,24 @@ public sealed partial class EditorView : UserControl
         {
             var pf = RichFileEditor.Document.Selection.ParagraphFormat;
             pf.ListType = (pf.ListType == MarkerType.Arabic) ? MarkerType.None : MarkerType.Arabic;
+            IsDirty = true;
         }
         catch { }
     }
 
     public void AlignLeft()
     {
-        try { RichFileEditor.Document.Selection.ParagraphFormat.Alignment = ParagraphAlignment.Left; } catch { }
+        try { RichFileEditor.Document.Selection.ParagraphFormat.Alignment = ParagraphAlignment.Left; IsDirty = true; } catch { }
     }
 
     public void AlignCenter()
     {
-        try { RichFileEditor.Document.Selection.ParagraphFormat.Alignment = ParagraphAlignment.Center; } catch { }
+        try { RichFileEditor.Document.Selection.ParagraphFormat.Alignment = ParagraphAlignment.Center; IsDirty = true; } catch { }
     }
 
     public void AlignRight()
     {
-        try { RichFileEditor.Document.Selection.ParagraphFormat.Alignment = ParagraphAlignment.Right; } catch { }
+        try { RichFileEditor.Document.Selection.ParagraphFormat.Alignment = ParagraphAlignment.Right; IsDirty = true; } catch { }
     }
 
     // Format-Buttons Clicks
@@ -205,7 +224,7 @@ public sealed partial class EditorView : UserControl
     {
         if (CmbFontFamily?.SelectedItem is ComboBoxItem item && item.Content is string fontName && RichFileEditor != null)
         {
-            try { RichFileEditor.Document.Selection.CharacterFormat.Name = fontName; } catch { }
+            try { RichFileEditor.Document.Selection.CharacterFormat.Name = fontName; IsDirty = true; } catch { }
         }
     }
 
@@ -213,7 +232,7 @@ public sealed partial class EditorView : UserControl
     {
         if (CmbFontSize?.SelectedItem is ComboBoxItem item && float.TryParse(item.Content?.ToString(), out float pt) && RichFileEditor != null)
         {
-            try { RichFileEditor.Document.Selection.CharacterFormat.Size = pt; } catch { }
+            try { RichFileEditor.Document.Selection.CharacterFormat.Size = pt; IsDirty = true; } catch { }
         }
     }
 
@@ -405,10 +424,10 @@ public sealed partial class EditorView : UserControl
             RichFileEditor.Resources["TextControlForegroundFocused"] = darkText;
             if (IconSheetTheme != null) IconSheetTheme.Glyph = "\uE708"; // Mond (Klick für Dunkel)
         }
-        ApplyDefaultTextColor();
-
+        _isProgrammaticChange = true;
         try
         {
+            ApplyDefaultTextColor();
             if (!_isA4View)
             {
                 RichFileEditor.Document.GetText(TextGetOptions.None, out string all);
@@ -422,6 +441,10 @@ public sealed partial class EditorView : UserControl
             }
         }
         catch { }
+        finally
+        {
+            _isProgrammaticChange = false;
+        }
     }
 
     private void ApplyDefaultTextColor()
@@ -464,7 +487,7 @@ public sealed partial class EditorView : UserControl
 
     private void MenuCut_Click(object sender, RoutedEventArgs e)
     {
-        try { RichFileEditor?.Document.Selection.Cut(); } catch { }
+        try { RichFileEditor?.Document.Selection.Cut(); IsDirty = true; } catch { }
     }
 
     private void MenuCopy_Click(object sender, RoutedEventArgs e)
@@ -499,7 +522,7 @@ public sealed partial class EditorView : UserControl
 
     private void MenuPaste_Click(object sender, RoutedEventArgs e)
     {
-        try { RichFileEditor?.Document.Selection.Paste(0); } catch { }
+        try { RichFileEditor?.Document.Selection.Paste(0); IsDirty = true; } catch { }
     }
 
     private void MenuSelectAll_Click(object sender, RoutedEventArgs e)
@@ -548,6 +571,10 @@ public sealed partial class EditorView : UserControl
     private void InitializeSelectionAndAutoScroll()
     {
         try { RichFileEditor.SelectionFlyout = null; } catch { }
+        RichFileEditor.TextChanged += (s, e) =>
+        {
+            if (!_isProgrammaticChange) IsDirty = true;
+        };
         RichFileEditor.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(RichFileEditor_PointerPressed), handledEventsToo: true);
         RichFileEditor.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(RichFileEditor_PointerMoved), handledEventsToo: true);
         RichFileEditor.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(RichFileEditor_PointerReleased), handledEventsToo: true);

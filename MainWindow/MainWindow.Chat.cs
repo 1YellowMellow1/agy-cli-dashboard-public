@@ -18,32 +18,79 @@ public sealed partial class MainWindow : Window
     private static readonly SolidColorBrush Slate148HeaderBrush = new(Color.FromArgb(255, 148, 163, 184));
 
 
-    private async Task SaveChatModelAsync(string convId, string modelName)
+    private static readonly System.Threading.SemaphoreSlim _dashboardChatConfigLock = new(1, 1);
+
+    private sealed record DashboardChatConfigCacheEntry(string SelectedModel, bool? IsAutoReflexionEnabled);
+
+    private static string GetDashboardChatConfigPath(string convId)
     {
+        string brainPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "brain");
+        return Path.Combine(brainPath, convId, "dashboard_chat.json");
+    }
+
+    private static DashboardChatConfigCacheEntry? LoadDashboardChatConfigCached(string convId)
+    {
+        if (string.IsNullOrWhiteSpace(convId)) return null;
+        string path = GetDashboardChatConfigPath(convId);
+        return Services.FileTimestampCache.GetOrLoadSync(path, filePath =>
+        {
+            if (!File.Exists(filePath)) return null;
+            string json = File.ReadAllText(filePath);
+            using JsonDocument doc = JsonDocument.Parse(json);
+            string selectedModel = string.Empty;
+            if (doc.RootElement.TryGetProperty("SelectedModel", out JsonElement modelElem))
+            {
+                selectedModel = modelElem.GetString() ?? string.Empty;
+            }
+            bool? isAutoReflexion = null;
+            if (doc.RootElement.TryGetProperty("IsAutoReflexionEnabled", out JsonElement autoElem) &&
+                (autoElem.ValueKind == JsonValueKind.True || autoElem.ValueKind == JsonValueKind.False))
+            {
+                isAutoReflexion = autoElem.GetBoolean();
+            }
+            return new DashboardChatConfigCacheEntry(selectedModel, isAutoReflexion);
+        });
+    }
+
+    private string? ResolveProjectNameForConversation(string convId)
+    {
+        if (string.IsNullOrEmpty(convId)) return null;
+        lock (_allMasterChats)
+        {
+            var ch = _allMasterChats.FirstOrDefault(c => string.Equals(c.Id, convId, StringComparison.OrdinalIgnoreCase));
+            if (ch != null && !string.IsNullOrWhiteSpace(ch.Workspace))
+            {
+                return Path.GetFileName(ch.Workspace.Trim().TrimEnd('\\', '/'));
+            }
+        }
+        return null;
+    }
+
+    private async Task UpdateDashboardChatConfigAsync(string convId, string? newModel = null, bool? newAutoReflexion = null)
+    {
+        if (string.IsNullOrWhiteSpace(convId)) return;
+        await _dashboardChatConfigLock.WaitAsync();
         try
         {
-            string brainPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "brain");
-            string path = Path.Combine(brainPath, convId, "dashboard_chat.json");
+            string path = GetDashboardChatConfigPath(convId);
             string? dir = Path.GetDirectoryName(path);
             if (dir != null) Directory.CreateDirectory(dir);
 
-            string? projName = null;
-            lock (_allMasterChats)
-            {
-                var ch = _allMasterChats.FirstOrDefault(c => string.Equals(c.Id, convId, StringComparison.OrdinalIgnoreCase));
-                if (ch != null && !string.IsNullOrWhiteSpace(ch.Workspace))
-                {
-                    projName = Path.GetFileName(ch.Workspace.Trim().TrimEnd('\\', '/'));
-                }
-            }
-            bool isAutoReflexion = GetProjectAutoReflexionDefault(projName);
+            string selectedModel = newModel ?? string.Empty;
+            bool isAutoReflexion = newAutoReflexion ?? GetProjectAutoReflexionDefault(ResolveProjectNameForConversation(convId));
+
             if (File.Exists(path))
             {
                 try
                 {
                     string json = await File.ReadAllTextAsync(path);
                     using JsonDocument doc = JsonDocument.Parse(json);
-                    if (doc.RootElement.TryGetProperty("IsAutoReflexionEnabled", out JsonElement autoElem) &&
+                    if (newModel == null && doc.RootElement.TryGetProperty("SelectedModel", out JsonElement modelElem))
+                    {
+                        selectedModel = modelElem.GetString() ?? string.Empty;
+                    }
+                    if (!newAutoReflexion.HasValue &&
+                        doc.RootElement.TryGetProperty("IsAutoReflexionEnabled", out JsonElement autoElem) &&
                         (autoElem.ValueKind == JsonValueKind.True || autoElem.ValueKind == JsonValueKind.False))
                     {
                         isAutoReflexion = autoElem.GetBoolean();
@@ -52,46 +99,30 @@ public sealed partial class MainWindow : Window
                 catch { }
             }
 
-            var data = new { SelectedModel = modelName, IsAutoReflexionEnabled = isAutoReflexion };
+            var data = new { SelectedModel = selectedModel, IsAutoReflexionEnabled = isAutoReflexion };
             await WriteAllTextAtomicAsync(path, JsonSerializer.Serialize(data));
+            Services.FileTimestampCache.Invalidate(path);
         }
-        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"SaveChatModel Error: {ex.Message}"); }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Debug.WriteLine($"UpdateDashboardChatConfigAsync Error: {ex.Message}");
+        }
+        finally
+        {
+            _dashboardChatConfigLock.Release();
+        }
     }
+
+    private Task SaveChatModelAsync(string convId, string modelName)
+        => UpdateDashboardChatConfigAsync(convId, newModel: modelName);
 
     private void SaveChatModel(string convId, string modelName)
     {
         _ = SaveChatModelAsync(convId, modelName);
     }
 
-    public async Task SaveChatAutoReflexionAsync(string convId, bool isEnabled)
-    {
-        try
-        {
-            string brainPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "brain");
-            string path = Path.Combine(brainPath, convId, "dashboard_chat.json");
-            string? dir = Path.GetDirectoryName(path);
-            if (dir != null) Directory.CreateDirectory(dir);
-
-            string selectedModel = string.Empty;
-            if (File.Exists(path))
-            {
-                try
-                {
-                    string json = await File.ReadAllTextAsync(path);
-                    using JsonDocument doc = JsonDocument.Parse(json);
-                    if (doc.RootElement.TryGetProperty("SelectedModel", out JsonElement modelElem))
-                    {
-                        selectedModel = modelElem.GetString() ?? string.Empty;
-                    }
-                }
-                catch { }
-            }
-
-            var data = new { SelectedModel = selectedModel, IsAutoReflexionEnabled = isEnabled };
-            await WriteAllTextAtomicAsync(path, JsonSerializer.Serialize(data));
-        }
-        catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"SaveChatAutoReflexion Error: {ex.Message}"); }
-    }
+    public Task SaveChatAutoReflexionAsync(string convId, bool isEnabled)
+        => UpdateDashboardChatConfigAsync(convId, newAutoReflexion: isEnabled);
 
     public void SaveChatAutoReflexion(string convId, bool isEnabled)
     {
@@ -104,23 +135,8 @@ public sealed partial class MainWindow : Window
         {
             try
             {
-                string brainPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "brain");
-                string path = Path.Combine(brainPath, convId, "dashboard_chat.json");
-                string? val = Services.FileTimestampCache.GetOrLoadSync(path, filePath =>
-                {
-                    if (File.Exists(filePath))
-                    {
-                        string json = File.ReadAllText(filePath);
-                        using JsonDocument doc = JsonDocument.Parse(json);
-                        if (doc.RootElement.TryGetProperty("IsAutoReflexionEnabled", out JsonElement elem) &&
-                            (elem.ValueKind == JsonValueKind.True || elem.ValueKind == JsonValueKind.False))
-                        {
-                            return elem.GetBoolean().ToString();
-                        }
-                    }
-                    return null;
-                });
-                if (val != null && bool.TryParse(val, out bool res))
+                var cached = LoadDashboardChatConfigCached(convId);
+                if (cached?.IsAutoReflexionEnabled is bool res)
                 {
                     return res;
                 }
@@ -130,15 +146,7 @@ public sealed partial class MainWindow : Window
 
         if (string.IsNullOrWhiteSpace(projectName) && !string.IsNullOrEmpty(convId))
         {
-            AgyChatSession? chat = null;
-            lock (_allMasterChats)
-            {
-                chat = _allMasterChats.FirstOrDefault(c => string.Equals(c.Id, convId, StringComparison.OrdinalIgnoreCase));
-            }
-            if (chat != null && !string.IsNullOrWhiteSpace(chat.Workspace))
-            {
-                projectName = Path.GetFileName(chat.Workspace.Trim().TrimEnd('\\', '/'));
-            }
+            projectName = ResolveProjectNameForConversation(convId);
         }
 
         return GetProjectAutoReflexionDefault(projectName);
@@ -148,21 +156,7 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            string brainPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "brain");
-            string path = Path.Combine(brainPath, convId, "dashboard_chat.json");
-            return Services.FileTimestampCache.GetOrLoadSync(path, filePath =>
-            {
-                if (File.Exists(filePath))
-                {
-                    string json = File.ReadAllText(filePath);
-                    using JsonDocument doc = JsonDocument.Parse(json);
-                    if (doc.RootElement.TryGetProperty("SelectedModel", out JsonElement elem))
-                    {
-                        return elem.GetString() ?? string.Empty;
-                    }
-                }
-                return string.Empty;
-            }) ?? string.Empty;
+            return LoadDashboardChatConfigCached(convId)?.SelectedModel ?? string.Empty;
         }
         catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"LoadChatModel Error: {ex.Message}"); }
         return string.Empty;
