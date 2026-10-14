@@ -79,11 +79,16 @@
             <Button x:Name="BtnModelPickerBack" AllowFocusOnInteraction="False" Click="BtnModelPickerBack_Click" Padding="4,2" Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="Zurück zur Sidebar" VerticalAlignment="Center">
                 <FontIcon Glyph="&#xE72B;" FontSize="{StaticResource AgyFontSizeSubtitle}" Foreground="{StaticResource AgyTextMuted}" />
             </Button>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="6,0,0,0">
-                <ImageIcon Source="ms-appx:///Assets/Icons/cpu-indigo.svg" Width="16" Height="16" UseLayoutRounding="True" />
-                <TextBlock x:Name="TxtModelPickerTitle" Text="OpenRouter Modell" FontSize="{StaticResource AgyFontSizeTitle}" FontWeight="Bold" Foreground="{StaticResource AgyTextPrimary}" />
-                <TextBlock x:Name="TxtModelCount" x:FieldModifier="public" Text="" FontSize="{StaticResource AgyFontSizeBodyLarge}" Foreground="{StaticResource AgyTextMuted}" VerticalAlignment="Center" />
-            </StackPanel>
+            <Grid Grid.Column="1" ColumnSpacing="6" VerticalAlignment="Center" Margin="6,0,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ImageIcon Grid.Column="0" Source="ms-appx:///Assets/Icons/cpu-indigo.svg" Width="16" Height="16" UseLayoutRounding="True" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" x:Name="TxtModelPickerTitle" Text="OpenRouter Modell" FontSize="{StaticResource AgyFontSizeTitle}" FontWeight="Bold" Foreground="{StaticResource AgyTextPrimary}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" x:Name="TxtModelCount" x:FieldModifier="public" Text="" FontSize="{StaticResource AgyFontSizeBodyLarge}" Foreground="{StaticResource AgyTextMuted}" VerticalAlignment="Center" />
+            </Grid>
             <Button x:Name="BtnRefreshModels" AllowFocusOnInteraction="False" Click="BtnRefreshModels_Click" Grid.Column="2" Padding="4,2" Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="Modelle von OpenRouter neu laden">
                 <FontIcon Glyph="&#xE72C;" FontSize="{StaticResource AgyFontSizeSubtitle}" Foreground="{StaticResource AgyTextMuted}" />
             </Button>

@@ -702,7 +702,7 @@ public sealed partial class MainWindow : Window
         var btn = new Button
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Left,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Background = isStaged ? TreeStagedBgBrush : TreeTransparentBrush,
             BorderThickness = isStaged ? new Thickness(1.5) : new Thickness(0),
             BorderBrush = isStaged ? TreeStagedBorderBrush : TreeTransparentBrush,
@@ -712,7 +712,12 @@ public sealed partial class MainWindow : Window
             Tag = fullPath
         };
 
-        var sp = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        var sp = new Grid { ColumnSpacing = 5 };
+        sp.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // 0: Arrow / Spacer
+        sp.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // 1: Icon
+        sp.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // 2: Name
+        sp.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // 3: Subtitle
+        sp.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // 4: Badges
 
         if (isFolder)
         {
@@ -724,6 +729,7 @@ public sealed partial class MainWindow : Window
                 VerticalAlignment = VerticalAlignment.Center,
                 Width = 10
             };
+            Grid.SetColumn(txtArrow, 0);
             sp.Children.Add(txtArrow);
 
             string iconPath = isExpanded ? "ms-appx:///Assets/Icons/folder-open.svg" : "ms-appx:///Assets/Icons/folder.svg";
@@ -731,8 +737,10 @@ public sealed partial class MainWindow : Window
             {
                 Source = CreateHighResSvg(iconPath),
                 Width = 14,
-                Height = 14
+                Height = 14,
+                VerticalAlignment = VerticalAlignment.Center
             };
+            Grid.SetColumn(icon, 1);
             sp.Children.Add(icon);
 
             Brush textBrush = isStaged
@@ -749,8 +757,10 @@ public sealed partial class MainWindow : Window
                 FontSize = 14,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = textBrush,
+                VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
+            Grid.SetColumn(txt, 2);
             sp.Children.Add(txt);
 
             if (!string.IsNullOrEmpty(subtitle))
@@ -762,10 +772,15 @@ public sealed partial class MainWindow : Window
                     Foreground = (Brush)Application.Current.Resources["AgyTextSubtle"],
                     VerticalAlignment = VerticalAlignment.Center,
                     TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxWidth = 110,
                     Margin = new Thickness(4, 0, 0, 0)
                 };
+                Grid.SetColumn(txtSub, 3);
                 sp.Children.Add(txtSub);
             }
+
+            var badgesPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(badgesPanel, 4);
 
             bool isRecentFirst = IsFolderSortedRecentFirst(fullPath);
             if (isRecentFirst)
@@ -777,7 +792,6 @@ public sealed partial class MainWindow : Window
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(4),
                     Padding = new Thickness(4, 1, 4, 1),
-                    Margin = new Thickness(4, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
                     Child = new TextBlock
                     {
@@ -788,20 +802,20 @@ public sealed partial class MainWindow : Window
                     }
                 };
                 ToolTipService.SetToolTip(sortBadge, "Ordnerinhalt ist nach Datum sortiert (neueste oben). Rechtsklick zum Umschalten.");
-                sp.Children.Add(sortBadge);
+                badgesPanel.Children.Add(sortBadge);
             }
 
             if (ignoreStatus.IsGitIgnored)
             {
-                sp.Children.Add(CreateIgnoreIconBadge("ms-appx:///Assets/Icons/hat-glasses-amber.svg", "In .gitignore ignoriert"));
+                badgesPanel.Children.Add(CreateIgnoreIconBadge("ms-appx:///Assets/Icons/hat-glasses-amber.svg", "In .gitignore ignoriert"));
             }
             if (ignoreStatus.IsGeminiIgnored)
             {
-                sp.Children.Add(CreateIgnoreIconBadge("ms-appx:///Assets/Icons/hat-glasses-violet.svg", "In .geminiignore ignoriert"));
+                badgesPanel.Children.Add(CreateIgnoreIconBadge("ms-appx:///Assets/Icons/hat-glasses-violet.svg", "In .geminiignore ignoriert"));
             }
             if (ignoreStatus.IsReflectionIgnored)
             {
-                sp.Children.Add(CreateIgnoreIconBadge("ms-appx:///Assets/Icons/hat-glasses-cyan.svg", "In .reflectionignore ignoriert"));
+                badgesPanel.Children.Add(CreateIgnoreIconBadge("ms-appx:///Assets/Icons/hat-glasses-cyan.svg", "In .reflectionignore ignoriert"));
             }
 
             if (isStaged)
@@ -811,7 +825,6 @@ public sealed partial class MainWindow : Window
                     Background = TreeStagedBorderBrush,
                     CornerRadius = new CornerRadius(4),
                     Padding = new Thickness(5, 1, 5, 1),
-                    Margin = new Thickness(4, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
                     Child = new TextBlock
                     {
@@ -822,7 +835,12 @@ public sealed partial class MainWindow : Window
                     }
                 };
                 ToolTipService.SetToolTip(badge, "Ordner ist im Prompt-Kontext eingebunden");
-                sp.Children.Add(badge);
+                badgesPanel.Children.Add(badge);
+            }
+
+            if (badgesPanel.Children.Count > 0)
+            {
+                sp.Children.Add(badgesPanel);
             }
 
             var flyout = new MenuFlyout();
@@ -1035,6 +1053,7 @@ public sealed partial class MainWindow : Window
         else
         {
             var spacer = new TextBlock { Width = 10 };
+            Grid.SetColumn(spacer, 0);
             sp.Children.Add(spacer);
 
             string ext = Path.GetExtension(name).ToLowerInvariant();
@@ -1048,8 +1067,10 @@ public sealed partial class MainWindow : Window
             {
                 Source = CreateHighResSvg(iconPath),
                 Width = 13,
-                Height = 13
+                Height = 13,
+                VerticalAlignment = VerticalAlignment.Center
             };
+            Grid.SetColumn(icon, 1);
             sp.Children.Add(icon);
 
             Brush fileTextBrush = isStaged
@@ -1064,8 +1085,10 @@ public sealed partial class MainWindow : Window
                 FontSize = 14,
                 Foreground = fileTextBrush,
                 FontWeight = isStaged ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+                VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
+            Grid.SetColumn(txt, 2);
             sp.Children.Add(txt);
 
             if (!string.IsNullOrEmpty(subtitle))
@@ -1077,22 +1100,27 @@ public sealed partial class MainWindow : Window
                     Foreground = (Brush)Application.Current.Resources["AgyTextSubtle"],
                     VerticalAlignment = VerticalAlignment.Center,
                     TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxWidth = 110,
                     Margin = new Thickness(4, 0, 0, 0)
                 };
+                Grid.SetColumn(txtSub, 3);
                 sp.Children.Add(txtSub);
             }
 
+            var badgesPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(badgesPanel, 4);
+
             if (ignoreStatus.IsGitIgnored)
             {
-                sp.Children.Add(CreateIgnoreIconBadge("ms-appx:///Assets/Icons/hat-glasses-amber.svg", "In .gitignore ignoriert"));
+                badgesPanel.Children.Add(CreateIgnoreIconBadge("ms-appx:///Assets/Icons/hat-glasses-amber.svg", "In .gitignore ignoriert"));
             }
             if (ignoreStatus.IsGeminiIgnored)
             {
-                sp.Children.Add(CreateIgnoreIconBadge("ms-appx:///Assets/Icons/hat-glasses-violet.svg", "In .geminiignore ignoriert"));
+                badgesPanel.Children.Add(CreateIgnoreIconBadge("ms-appx:///Assets/Icons/hat-glasses-violet.svg", "In .geminiignore ignoriert"));
             }
             if (ignoreStatus.IsReflectionIgnored)
             {
-                sp.Children.Add(CreateIgnoreIconBadge("ms-appx:///Assets/Icons/hat-glasses-cyan.svg", "In .reflectionignore ignoriert"));
+                badgesPanel.Children.Add(CreateIgnoreIconBadge("ms-appx:///Assets/Icons/hat-glasses-cyan.svg", "In .reflectionignore ignoriert"));
             }
 
             if (isStaged)
@@ -1102,7 +1130,6 @@ public sealed partial class MainWindow : Window
                     Background = TreeStagedBorderBrush,
                     CornerRadius = new CornerRadius(4),
                     Padding = new Thickness(5, 1, 5, 1),
-                    Margin = new Thickness(4, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
                     Child = new TextBlock
                     {
@@ -1113,7 +1140,12 @@ public sealed partial class MainWindow : Window
                     }
                 };
                 ToolTipService.SetToolTip(badge, "Datei ist im Prompt-Kontext eingebunden");
-                sp.Children.Add(badge);
+                badgesPanel.Children.Add(badge);
+            }
+
+            if (badgesPanel.Children.Count > 0)
+            {
+                sp.Children.Add(badgesPanel);
             }
 
             var flyout = new MenuFlyout();

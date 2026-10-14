@@ -15,18 +15,23 @@
 
         <!-- Editor Header Bar -->
         <Border Grid.Row="0" x:Name="PnlEditorHeaderBar" x:FieldModifier="public" Background="{StaticResource AgyHeaderBg}" BorderBrush="{StaticResource AgyBorderFaint}" BorderThickness="0,0,0,1" Padding="12,8">
-            <Grid>
+            <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <Viewbox Width="14" Height="14" VerticalAlignment="Center">
+                <Grid Grid.Column="0" ColumnSpacing="8" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Viewbox Grid.Column="0" Width="14" Height="14" VerticalAlignment="Center">
                         <Path Data="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M16 13H8 M16 17H8 M10 9H8" Stroke="{StaticResource AgyTextSecondary}" StrokeThickness="1.8" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Stretch="Uniform" />
                     </Viewbox>
-                    <TextBlock x:Name="TxtEditorTitle" x:FieldModifier="public" Text="Datei-Editor" FontSize="{StaticResource AgyFontSizeBodyLarge}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" />
-                    <TextBlock x:Name="TxtEditorPath" x:FieldModifier="public" Text="" FontSize="{StaticResource AgyFontSizeCaption}" Foreground="{StaticResource AgyTextSubtle}" VerticalAlignment="Center" Margin="8,0,0,0" />
-                </StackPanel>
+                    <TextBlock Grid.Column="1" x:Name="TxtEditorTitle" x:FieldModifier="public" Text="Datei-Editor" FontSize="{StaticResource AgyFontSizeBodyLarge}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" x:Name="TxtEditorPath" x:FieldModifier="public" Text="" FontSize="{StaticResource AgyFontSizeCaption}" Foreground="{StaticResource AgyTextSubtle}" VerticalAlignment="Center" Margin="4,0,0,0" TextTrimming="CharacterEllipsis" />
+                </Grid>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
                     <!-- Formatierungswerkzeuge Toggle (Erweitert-Modus fuer Briefe) -->
                     <Button Style="{StaticResource AgyGhostButtonStyle}" x:Name="BtnToggleFormatToolbar" x:FieldModifier="public" Click="BtnToggleFormatToolbar_Click" Height="28" Padding="6,0" ToolTipService.ToolTip="Formatierungswerkzeuge ein-/ausblenden (Für Briefe, Layout &amp; Weiterschreiben)">

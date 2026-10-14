@@ -54,7 +54,7 @@ public sealed partial class MainWindow : Window
                     // 2. Zeitstempel-Abgleich erfolgt strikt auf chat.CreatedAt (wann der Chat entstand), NICHT auf DisplayDate/LastModified (letzte Aktivität)!
                     // 3. Nur brandneue Chats (StepCount <= 2) können aus einem frischen Tab stammen - bestehende Chats mit Historie werden ignoriert.
                     string normChatWs = Services.DatabaseService.NormalizePath(chat.Workspace);
-                    if (!string.IsNullOrEmpty(normChatWs) && !string.Equals(normChatWs, baseFolder, StringComparison.OrdinalIgnoreCase) && chat.StepCount <= 2)
+                    if (!string.IsNullOrEmpty(normChatWs) && !string.Equals(normChatWs, baseFolder, StringComparison.OrdinalIgnoreCase) && chat.StepCount <= 5)
                     {
                         DateTime chatCreatedUtc = chat.CreatedAt.Kind == DateTimeKind.Utc
                             ? chat.CreatedAt
@@ -62,23 +62,39 @@ public sealed partial class MainWindow : Window
 
                         if (chatCreatedUtc != DateTime.MinValue)
                         {
-                            var candidateSessions = _terminalSessions.Where(t => 
-                                string.IsNullOrEmpty(t.ConversationId) &&
-                                (t.IsUsed || t.HasPromptBeenDispatched) &&
-                                !string.IsNullOrEmpty(t.ProjectPath) &&
-                                string.Equals(Services.DatabaseService.NormalizePath(t.ProjectPath), normChatWs, StringComparison.OrdinalIgnoreCase) &&
-                                chatCreatedUtc >= t.CreatedAt.AddSeconds(-30) &&
-                                chatCreatedUtc <= t.CreatedAt.AddHours(2) &&
-                                t.CreatedAt >= DateTime.UtcNow.AddHours(-12)
-                            ).ToList();
+                            bool isChatLocked = Services.DatabaseService.IsPresenceLocked(chat.Id);
 
-                            existingSession = candidateSessions.FirstOrDefault(t => t.HasPromptBeenDispatched && t.Id == _activeTerminalId)
+                            var candidateSessions = _terminalSessions.Where(t => 
+                            {
+                                bool isUnbound = string.IsNullOrEmpty(t.ConversationId) && chat.StepCount <= 2;
+                                bool isOrphanedAfterUndoOrNew = !string.IsNullOrEmpty(t.ConversationId) &&
+                                    isChatLocked &&
+                                    Services.DatabaseService.HasPresenceLockFile(t.ConversationId!) &&
+                                    !Services.DatabaseService.IsPresenceLocked(t.ConversationId!) &&
+                                    (DateTime.UtcNow - chatCreatedUtc).TotalMinutes <= 10 &&
+                                    ((DateTime.UtcNow - t.LastPromptDispatchedUtc).TotalMinutes <= 10 || t.Id == _activeTerminalId);
+
+                                if (!isUnbound && !isOrphanedAfterUndoOrNew) return false;
+                                if (!(t.IsUsed || t.HasPromptBeenDispatched)) return false;
+                                if (string.IsNullOrEmpty(t.ProjectPath)) return false;
+                                if (!string.Equals(Services.DatabaseService.NormalizePath(t.ProjectPath), normChatWs, StringComparison.OrdinalIgnoreCase)) return false;
+
+                                DateTime refTimeUtc = t.LastPromptDispatchedUtc > t.CreatedAt ? t.LastPromptDispatchedUtc : t.CreatedAt;
+                                return chatCreatedUtc >= t.CreatedAt.AddSeconds(-30) &&
+                                       (chatCreatedUtc <= refTimeUtc.AddHours(2) || (DateTime.UtcNow - t.LastPromptDispatchedUtc).TotalMinutes <= 15) &&
+                                       (t.CreatedAt >= DateTime.UtcNow.AddHours(-12) || (DateTime.UtcNow - t.LastPromptDispatchedUtc).TotalMinutes <= 30);
+                            }).ToList();
+
+                            existingSession = candidateSessions.FirstOrDefault(t => string.IsNullOrEmpty(t.ConversationId) && t.HasPromptBeenDispatched && t.Id == _activeTerminalId)
+                                              ?? candidateSessions.FirstOrDefault(t => string.IsNullOrEmpty(t.ConversationId) && t.HasPromptBeenDispatched)
+                                              ?? candidateSessions.FirstOrDefault(t => t.HasPromptBeenDispatched && t.Id == _activeTerminalId)
                                               ?? candidateSessions.FirstOrDefault(t => t.HasPromptBeenDispatched)
                                               ?? candidateSessions.FirstOrDefault(t => t.IsUsed && t.Id == _activeTerminalId)
                                               ?? candidateSessions.FirstOrDefault(t => t.IsUsed);
 
                             if (existingSession != null)
                             {
+                                string? prevConvId = existingSession.ConversationId;
                                 existingSession.ConversationId = chat.Id;
                                 existingSession.IsUsed = true;
                                 existingSession.HasPromptBeenDispatched = true;
@@ -86,7 +102,12 @@ public sealed partial class MainWindow : Window
                                 {
                                     _initialTerminalId = null;
                                 }
-                                TelemetryLogger.Log($"LoadChatsAsync: Bound unlinked session {existingSession.Id} to convId '{chat.Id}'.");
+                                var native = Services.DatabaseService.GetNativeConversationWorkingState(chat.Id);
+                                if (native.Evaluated)
+                                {
+                                    SetTerminalWorkingState(existingSession.Id, native.IsWorking, native.CompletedStepIdx);
+                                }
+                                TelemetryLogger.Log($"LoadChatsAsync: Bound session {existingSession.Id} (prevConvId: {prevConvId ?? "none"}) to convId '{chat.Id}'.");
                                 SaveUiStates();
                             }
                         }

@@ -427,8 +427,10 @@ public sealed partial class MainWindow : Window
 
             // 2. Info Column (Title + Prompt preview)
             var infoStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-            var headerRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            headerRow.Children.Add(new TextBlock
+            var headerRow = new Grid { ColumnSpacing = 6 };
+            headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var txtItemName = new TextBlock
             {
                 Text = item.Name,
                 FontSize = 13,
@@ -436,7 +438,9 @@ public sealed partial class MainWindow : Window
                 Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextPrimary"],
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
-            });
+            };
+            Grid.SetColumn(txtItemName, 0);
+            headerRow.Children.Add(txtItemName);
             if (itemIndex == 0)
             {
                 var mainBadge = new Border
@@ -455,6 +459,7 @@ public sealed partial class MainWindow : Window
                     FontWeight = Microsoft.UI.Text.FontWeights.Bold,
                     Foreground = HexToBrush(item.Color)
                 };
+                Grid.SetColumn(mainBadge, 1);
                 headerRow.Children.Add(mainBadge);
             }
             infoStack.Children.Add(headerRow);
@@ -619,8 +624,10 @@ public sealed partial class MainWindow : Window
             Grid.SetColumn(dot, 0);
 
             var infoStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-            var headerRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            headerRow.Children.Add(new TextBlock
+            var headerRow = new Grid { ColumnSpacing = 6 };
+            headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var txtAuditName = new TextBlock
             {
                 Text = audit.Name,
                 FontSize = 13,
@@ -628,7 +635,9 @@ public sealed partial class MainWindow : Window
                 Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextPrimary"],
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
-            });
+            };
+            Grid.SetColumn(txtAuditName, 0);
+            headerRow.Children.Add(txtAuditName);
 
             var badgeBorder = new Border
             {
@@ -646,6 +655,7 @@ public sealed partial class MainWindow : Window
                 FontWeight = Microsoft.UI.Text.FontWeights.Bold,
                 Foreground = HexToBrush(audit.Color)
             };
+            Grid.SetColumn(badgeBorder, 1);
             headerRow.Children.Add(badgeBorder);
             infoStack.Children.Add(headerRow);
 

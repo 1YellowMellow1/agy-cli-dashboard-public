@@ -16,7 +16,8 @@ public sealed partial class MainWindow : Window
     private FileSystemWatcher? _jetboxWatcher;
     private Timer? _jetboxDebounceTimer;
     private FileSystemWatcher? _conversationsWatcher;
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Timer> _conversationDebounceTimers = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Timer> _conversationDebounceTimers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _conversationEvalSeq = new(StringComparer.OrdinalIgnoreCase);
     private DateTime _lastNativeSchemaWarningTime = DateTime.MinValue;
 
     public void NotifyNativeSchemaWarning(Exception ex)
@@ -74,14 +75,32 @@ public sealed partial class MainWindow : Window
             {
                 if (convId.StartsWith("sync-knowledge-", StringComparison.OrdinalIgnoreCase)) return;
 
-                // Subagent check done asynchronously on background thread
+                // Subagent check done asynchronously on background thread:
+                // Subagenten werden nicht als eigene Tabs/Chats angelegt, aktualisieren aber den Arbeitsstatus ihres Eltern-Tabs!
                 try
                 {
                     string brainPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "brain");
                     var subIds = await Services.DatabaseService.CollectSubagentIdsAsync(brainPath);
-                    if (subIds.Contains(convId))
+                    string? parentConvId = Services.DatabaseService.TryGetParentConversationId(convId);
+                    if (!string.IsNullOrEmpty(parentConvId) || subIds.Contains(convId))
                     {
-                        TelemetryLogger.Log($"[BrainSync] Ignoring transcript change for subagent convId: {convId}");
+                        if (!string.IsNullOrEmpty(parentConvId))
+                        {
+                            string rootConvId = Services.DatabaseService.ResolveRootConversationId(parentConvId);
+                            var parentNative = Services.DatabaseService.GetNativeConversationWorkingState(rootConvId);
+                            if (parentNative.SchemaError != null)
+                            {
+                                NotifyNativeSchemaWarning(parentNative.SchemaError);
+                            }
+                            if (parentNative.Evaluated)
+                            {
+                                DispatcherQueue?.TryEnqueue(() =>
+                                {
+                                    SetTerminalWorkingState(rootConvId, parentNative.IsWorking, parentNative.CompletedStepIdx);
+                                });
+                            }
+                        }
+                        TelemetryLogger.Log($"[BrainSync] Subagent transcript change for convId: {convId} (parent: {parentConvId ?? "unknown"}) forwarded to parent working state.");
                         return;
                     }
                 }
@@ -105,10 +124,7 @@ public sealed partial class MainWindow : Window
                 {
                     UpdateTokenPeakMeter(false);
                     var matchingSession = _terminalSessions.FirstOrDefault(t => string.Equals(t.ConversationId, convId, StringComparison.OrdinalIgnoreCase));
-                    if (matchingSession == null || isWorking || (DateTime.UtcNow - matchingSession.LastPromptDispatchedUtc).TotalMilliseconds > 3000)
-                    {
-                        SetTerminalWorkingState(convId, isWorking);
-                    }
+                    SetTerminalWorkingState(convId, isWorking, nativeState.CompletedStepIdx);
 
                     if (matchingSession != null)
                     {
@@ -143,32 +159,48 @@ public sealed partial class MainWindow : Window
                         return;
                     }
 
-                    // 2. Dynamisch einen ungebundenen Tab mit der ConversationId verknüpfen
+                    // 2. Dynamisch einen ungebundenen (oder nach /undo beim 1. Turn verwaisten) Tab mit der ConversationId verknüpfen
                     // WICHTIG: Strikte Tab- & Projekt-Isolierung:
                     // a) Altersschutz: Das Transkript bzw. dessen letzte Aktivität muss zeitlich NACH (oder max. 30s vor) der Erstellung des Tabs entstanden sein. Alte Chats dürfen niemals freie Tabs kapern!
                     // b) Projektschutz: Der Projektpfad muss exakt übereinstimmen (oder Tab ist "Globaler Fokus" und Chat liegt im Root-Verzeichnis).
-                    // c) Kein unsicherer Fallback auf _activeTerminalId über Projektgrenzen hinweg!
+                    // c) Rebinding-Schutz: Hatte ein Tab bereits eine ConversationId, darf er nur dann neu gebunden werden, wenn deren Prozess-Lock (.lock) von agy.exe freigegeben wurde (z. B. nach /undo beim 1. Schritt oder /new), während die neue convId aktiv gesperrt ist!
                     string chatProjDir = ResolveChatProjectPath(convId);
                     string normChatProjDir = Services.DatabaseService.NormalizePath(chatProjDir);
                     string baseFolder = Services.DatabaseService.NormalizePath(!string.IsNullOrWhiteSpace(_projectSettings?.BaseFolder) ? _projectSettings.BaseFolder : ProjectSettingsData.GetDefaultBaseFolder());
+                    bool isNewConvLocked = Services.DatabaseService.IsPresenceLocked(convId);
 
                     var candidateSessions = _terminalSessions.Where(t => 
-                        string.IsNullOrEmpty(t.ConversationId) &&
-                        !string.IsNullOrEmpty(t.ProjectPath) &&
-                        (t.IsUsed || t.HasPromptBeenDispatched || t.Id == _activeTerminalId) &&
-                        (
+                    {
+                        bool isUnbound = string.IsNullOrEmpty(t.ConversationId);
+                        bool isOrphanedAfterUndoOrNew = !isUnbound &&
+                            isNewConvLocked &&
+                            Services.DatabaseService.HasPresenceLockFile(t.ConversationId!) &&
+                            !Services.DatabaseService.IsPresenceLocked(t.ConversationId!) &&
+                            (DateTime.UtcNow - transcriptTimeUtc).TotalMinutes <= 10 &&
+                            ((DateTime.UtcNow - t.LastPromptDispatchedUtc).TotalMinutes <= 10 || t.Id == _activeTerminalId);
+
+                        if (!isUnbound && !isOrphanedAfterUndoOrNew) return false;
+                        if (string.IsNullOrEmpty(t.ProjectPath)) return false;
+                        if (!(t.IsUsed || t.HasPromptBeenDispatched || t.Id == _activeTerminalId)) return false;
+
+                        bool projMatch =
                             string.Equals(Services.DatabaseService.NormalizePath(t.ProjectPath), normChatProjDir, StringComparison.OrdinalIgnoreCase) ||
                             (t.ProjectName == "Globaler Fokus" && normChatProjDir.StartsWith(Services.DatabaseService.NormalizePath(t.ProjectPath), StringComparison.OrdinalIgnoreCase)) ||
-                            (string.Equals(normChatProjDir, baseFolder, StringComparison.OrdinalIgnoreCase) && t.Id == _activeTerminalId)
-                        ) &&
-                        (
-                            transcriptTimeUtc >= (t.CreatedAt - TimeSpan.FromSeconds(30)) &&
-                            transcriptTimeUtc <= (t.CreatedAt + TimeSpan.FromHours(2)) &&
-                            t.CreatedAt >= DateTime.UtcNow.AddHours(-12)
-                        )
-                    ).ToList();
+                            (string.Equals(normChatProjDir, baseFolder, StringComparison.OrdinalIgnoreCase) && t.Id == _activeTerminalId);
+                        if (!projMatch) return false;
 
-                    var unlinkedSession = candidateSessions.FirstOrDefault(t => t.HasPromptBeenDispatched && t.Id == _activeTerminalId)
+                        DateTime refTimeUtc = t.LastPromptDispatchedUtc > t.CreatedAt ? t.LastPromptDispatchedUtc : t.CreatedAt;
+                        bool timeMatch =
+                            transcriptTimeUtc >= (t.CreatedAt - TimeSpan.FromSeconds(30)) &&
+                            (transcriptTimeUtc <= (refTimeUtc + TimeSpan.FromHours(2)) || (DateTime.UtcNow - t.LastPromptDispatchedUtc).TotalMinutes <= 15) &&
+                            (t.CreatedAt >= DateTime.UtcNow.AddHours(-12) || (DateTime.UtcNow - t.LastPromptDispatchedUtc).TotalMinutes <= 30);
+
+                        return timeMatch;
+                    }).ToList();
+
+                    var unlinkedSession = candidateSessions.FirstOrDefault(t => string.IsNullOrEmpty(t.ConversationId) && t.HasPromptBeenDispatched && t.Id == _activeTerminalId)
+                                          ?? candidateSessions.FirstOrDefault(t => string.IsNullOrEmpty(t.ConversationId) && t.HasPromptBeenDispatched)
+                                          ?? candidateSessions.FirstOrDefault(t => t.HasPromptBeenDispatched && t.Id == _activeTerminalId)
                                           ?? candidateSessions.FirstOrDefault(t => t.HasPromptBeenDispatched)
                                           ?? candidateSessions.FirstOrDefault(t => t.IsUsed && t.Id == _activeTerminalId)
                                           ?? candidateSessions.FirstOrDefault(t => t.IsUsed)
@@ -176,16 +208,16 @@ public sealed partial class MainWindow : Window
 
                     if (unlinkedSession != null)
                     {
+                        string? oldConvId = unlinkedSession.ConversationId;
                         unlinkedSession.ConversationId = convId;
-                        if (isWorking && unlinkedSession.Control?.ConPTYTerm != null)
+                        if (isWorking && !nativeState.Evaluated && unlinkedSession.Control?.ConPTYTerm != null)
                         {
-                            bool isRecentlyDispatched = (DateTime.UtcNow - unlinkedSession.LastPromptDispatchedUtc).TotalMilliseconds <= 3000;
+                            bool isRecentlyDispatched = (DateTime.UtcNow - unlinkedSession.LastPromptDispatchedUtc).TotalMilliseconds <= 4500;
                             if (!isRecentlyDispatched && Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(unlinkedSession.Control.ConPTYTerm))
                             {
                                 isWorking = false;
                             }
                         }
-                        unlinkedSession.IsWorking = isWorking;
                         unlinkedSession.IsUsed = true;
                         unlinkedSession.HasPromptBeenDispatched = true;
                         if (unlinkedSession.Id == _initialTerminalId)
@@ -202,35 +234,36 @@ public sealed partial class MainWindow : Window
                             unlinkedSession.ProjectName = Path.GetFileName(normChatProjDir.TrimEnd('\\', '/'));
                         }
 
-                        TelemetryLogger.Log($"[BrainSync] Dynamically linked tab session {unlinkedSession.Id} (Project: {unlinkedSession.ProjectPath}) to convId {convId}");
+                        TelemetryLogger.Log($"[BrainSync] Dynamically linked tab session {unlinkedSession.Id} (prevConvId: {oldConvId ?? "none"}, Project: {unlinkedSession.ProjectPath}) to convId {convId}");
                         SaveUiStates();
 
-                            // Prüfen, ob in _allMasterChats bereits ein echter Titel vorliegt
-                            string? realTitle = null;
-                            lock (_allMasterChats)
+                        // Prüfen, ob in _allMasterChats bereits ein echter Titel vorliegt
+                        string? realTitle = null;
+                        lock (_allMasterChats)
+                        {
+                            var mc = _allMasterChats.FirstOrDefault(c => string.Equals(c.Id, convId, StringComparison.OrdinalIgnoreCase));
+                            if (mc != null && !string.IsNullOrWhiteSpace(mc.Title) &&
+                                !mc.Title.Equals("Neuer Chat", StringComparison.OrdinalIgnoreCase) &&
+                                !mc.Title.StartsWith("Chat:", StringComparison.OrdinalIgnoreCase))
                             {
-                                var mc = _allMasterChats.FirstOrDefault(c => string.Equals(c.Id, convId, StringComparison.OrdinalIgnoreCase));
-                                if (mc != null && !string.IsNullOrWhiteSpace(mc.Title) &&
-                                    !mc.Title.Equals("Neuer Chat", StringComparison.OrdinalIgnoreCase) &&
-                                    !mc.Title.StartsWith("Chat:", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    realTitle = mc.Title;
-                                }
+                                realTitle = mc.Title;
                             }
+                        }
 
-                            if (!string.IsNullOrEmpty(realTitle) && unlinkedSession.Title != realTitle)
+                        if (!string.IsNullOrEmpty(realTitle) && unlinkedSession.Title != realTitle)
+                        {
+                            unlinkedSession.Title = realTitle;
+                        }
+                        else if (!string.IsNullOrEmpty(oldConvId) || unlinkedSession.Title == "Neuer Chat" || string.IsNullOrWhiteSpace(unlinkedSession.Title))
+                        {
+                            if (!string.IsNullOrWhiteSpace(fallback))
                             {
-                                unlinkedSession.Title = realTitle;
-                                RenderWorkspaceTabs();
+                                unlinkedSession.Title = fallback;
                             }
-                            else if (unlinkedSession.Title == "Neuer Chat" || string.IsNullOrWhiteSpace(unlinkedSession.Title))
-                            {
-                                if (!string.IsNullOrWhiteSpace(fallback))
-                                {
-                                    unlinkedSession.Title = fallback;
-                                    RenderWorkspaceTabs();
-                                }
-                            }
+                        }
+
+                        SetTerminalWorkingState(unlinkedSession.Id, isWorking, nativeState.CompletedStepIdx);
+                        RenderWorkspaceTabs();
                     }
                     else
                     {
@@ -321,7 +354,7 @@ public sealed partial class MainWindow : Window
         return Services.DatabaseService.NormalizePath(Environment.CurrentDirectory);
     }
 
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Timer> _transcriptDebounceTimers = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Timer> _transcriptDebounceTimers = new(StringComparer.OrdinalIgnoreCase);
 
     private void OnBrainTranscriptChanged(object sender, FileSystemEventArgs e)
     {
@@ -340,17 +373,11 @@ public sealed partial class MainWindow : Window
                         {
                             ProcessTranscriptChanged(p);
                         }
-                        finally
-                        {
-                            if (_transcriptDebounceTimers.TryRemove(p, out var finishedTimer))
-                            {
-                                try { finishedTimer.Dispose(); } catch { }
-                            }
-                        }
+                        catch { }
                     }
                 }, path, Timeout.Infinite, Timeout.Infinite));
 
-                timer.Change(150, Timeout.Infinite);
+                try { timer.Change(150, Timeout.Infinite); } catch { }
             }
         }
         TriggerBrainDebounced();
@@ -375,29 +402,27 @@ public sealed partial class MainWindow : Window
             {
                 if (state is string id)
                 {
-                    if (_conversationDebounceTimers.TryRemove(id, out var completedTimer))
-                    {
-                        try { completedTimer.Dispose(); } catch { }
-                    }
-
                     try
                     {
-                        var native = Services.DatabaseService.GetNativeConversationWorkingState(id);
+                        string targetId = Services.DatabaseService.ResolveRootConversationId(id);
+                        long seq = _conversationEvalSeq.AddOrUpdate(targetId, 1, (_, prev) => prev + 1);
+                        var native = Services.DatabaseService.GetNativeConversationWorkingState(targetId);
                         if (native.SchemaError != null)
                         {
                             NotifyNativeSchemaWarning(native.SchemaError);
                         }
 
+                        _ = RefreshTranscriptTokensAsync(ResolveActiveTranscriptPath(targetId));
+
                         if (native.Evaluated)
                         {
                             DispatcherQueue?.TryEnqueue(() =>
                             {
-                                var sess = _terminalSessions.FirstOrDefault(t => string.Equals(t.ConversationId, id, StringComparison.OrdinalIgnoreCase));
-                                if (sess != null && !native.IsWorking && (DateTime.UtcNow - sess.LastPromptDispatchedUtc).TotalMilliseconds <= 3000)
+                                if (_conversationEvalSeq.TryGetValue(targetId, out var latestSeq) && seq < latestSeq)
                                 {
                                     return;
                                 }
-                                SetTerminalWorkingState(id, native.IsWorking);
+                                SetTerminalWorkingState(targetId, native.IsWorking, native.CompletedStepIdx);
                             });
                         }
                     }
@@ -560,8 +585,9 @@ public sealed partial class MainWindow : Window
             {
                 string line = lines[i];
 
-                // Background Task gestartet? (z.B. task-177)
-                if (line.Contains("task-") && (line.Contains("\"RUNNING\"") || line.Contains("background task with task id") || line.Contains("Tool is running as a background task")))
+                // Background Task gestartet? (z.B. task-177, nur echte RUNNING-Steps und keine schedule-Timer)
+                if (line.Contains("task-") && line.Contains("\"status\":\"RUNNING\"") && !line.Contains("Task Description: Timer:") &&
+                    (line.Contains("background task with task id") || line.Contains("Tool is running as a background task")))
                 {
                     var matches = Regex.Matches(line, @"task-(\d+)", RegexOptions.IgnoreCase);
                     foreach (Match m in matches)
@@ -573,11 +599,12 @@ public sealed partial class MainWindow : Window
                 else if (activeTasks.Count > 0 && (
                     (line.Contains("sender=") && line.Contains("task-")) ||
                     line.Contains("finished with result") ||
+                    line.Contains("Status: DONE") ||
                     line.Contains("was canceled") ||
                     line.Contains("was cancelled") ||
                     line.Contains("Tool execution was canceled") ||
-                    (line.Contains("Task \"") && (line.Contains("cancelled") || line.Contains("canceled") || line.Contains("killed"))) ||
-                    (line.Contains("Task id \"") && (line.Contains("finished") || line.Contains("canceled") || line.Contains("cancelled") || line.Contains("killed") || line.Contains("failed")))
+                    ((line.Contains("Task \"") || line.Contains("Task \\\"")) && (line.Contains("cancelled") || line.Contains("canceled") || line.Contains("killed"))) ||
+                    ((line.Contains("Task id \"") || line.Contains("Task id \\\"")) && (line.Contains("finished") || line.Contains("canceled") || line.Contains("cancelled") || line.Contains("killed") || line.Contains("failed")))
                 ))
                 {
                     var matches = Regex.Matches(line, @"task-(\d+)", RegexOptions.IgnoreCase);

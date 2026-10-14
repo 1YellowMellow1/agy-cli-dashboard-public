@@ -20,12 +20,16 @@
             </Grid.RowDefinitions>
 
             <!-- Line 1: Section Title & Project Focus Badge -->
-            <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <TextBlock x:Name="TxtNotesHeader" Style="{StaticResource AgySidebarSectionHeaderStyle}" Text="NOTIZEN" VerticalAlignment="Center" />
-                <Border x:Name="BdrProjectBadge" Background="{StaticResource AgySurfaceSubtle}" BorderBrush="{StaticResource AgyBorderFaint}" BorderThickness="1" CornerRadius="{StaticResource AgyRadiusSm}" Padding="7,2" VerticalAlignment="Center">
-                    <TextBlock x:Name="TxtProjectBadge" Text="Projekt" FontSize="{StaticResource AgyFontSizeMicro}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" TextTrimming="CharacterEllipsis" MaxWidth="150" />
+            <Grid Grid.Row="0" ColumnSpacing="6" VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" x:Name="TxtNotesHeader" Style="{StaticResource AgySidebarSectionHeaderStyle}" Text="NOTIZEN" VerticalAlignment="Center" />
+                <Border Grid.Column="1" x:Name="BdrProjectBadge" Background="{StaticResource AgySurfaceSubtle}" BorderBrush="{StaticResource AgyBorderFaint}" BorderThickness="1" CornerRadius="{StaticResource AgyRadiusSm}" Padding="7,2" VerticalAlignment="Center" HorizontalAlignment="Left">
+                    <TextBlock x:Name="TxtProjectBadge" Text="Projekt" FontSize="{StaticResource AgyFontSizeMicro}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" TextTrimming="CharacterEllipsis" />
                 </Border>
-            </StackPanel>
+            </Grid>
 
             <!-- Line 2: Stats Badge (Left) & Action Toolbar Buttons (Right) -->
             <Grid Grid.Row="1">

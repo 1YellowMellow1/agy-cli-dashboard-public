@@ -819,7 +819,10 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
         bool isWorkaround = IsWorkaroundRule(item);
 
         var spText = new StackPanel { Spacing = 2, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
-        var pnlTitle = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        var pnlTitle = new Grid { ColumnSpacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        pnlTitle.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        pnlTitle.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
         var txtName = new TextBlock
         {
             Text = safeName,
@@ -829,7 +832,11 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center
         };
+        Grid.SetColumn(txtName, 0);
         pnlTitle.Children.Add(txtName);
+
+        var badgesPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(badgesPanel, 1);
 
         if (isAutoSync)
         {
@@ -851,7 +858,7 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
             };
             badgeAuto.Child = txtBadge;
             SetSafeToolTip(badgeAuto, "Wird beim Dashboard-Start automatisch über die OpenRouter-API aktualisiert (schreibgeschützt).");
-            pnlTitle.Children.Add(badgeAuto);
+            badgesPanel.Children.Add(badgeAuto);
         }
 
         if (isWorkaround)
@@ -874,7 +881,12 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
             };
             badgeWorkaround.Child = txtBadgeWorkaround;
             SetSafeToolTip(badgeWorkaround, "Technischer Workaround für aktuelle Antigravity-CLI-Einschränkungen. Bei CLI-Updates prüfen und ggf. deaktivieren.");
-            pnlTitle.Children.Add(badgeWorkaround);
+            badgesPanel.Children.Add(badgeWorkaround);
+        }
+
+        if (badgesPanel.Children.Count > 0)
+        {
+            pnlTitle.Children.Add(badgesPanel);
         }
 
         spText.Children.Add(pnlTitle);

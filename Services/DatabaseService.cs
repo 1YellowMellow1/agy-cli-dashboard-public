@@ -766,6 +766,8 @@ public class DatabaseService : IDatabaseService
         return false;
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _parentConversationIdCache = new(StringComparer.OrdinalIgnoreCase);
+
     public static async Task<HashSet<string>> CollectSubagentIdsAsync(string? brainPath = null)
     {
         var subagentIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -784,10 +786,15 @@ public class DatabaseService : IDatabaseService
                         if (item.IsSubagent && !string.IsNullOrEmpty(item.ConversationId))
                         {
                             subagentIds.Add(item.ConversationId);
+                            if (!string.IsNullOrEmpty(item.ParentId))
+                            {
+                                _parentConversationIdCache[item.ConversationId] = item.ParentId;
+                            }
                         }
                         else if (!string.IsNullOrEmpty(item.ConversationId) && !item.IsSubagent)
                         {
                             knownTopLevelIds.Add(item.ConversationId);
+                            _parentConversationIdCache.TryAdd(item.ConversationId, string.Empty);
                         }
 
                         if (item.SubagentIds != null && item.SubagentIds.Count > 0)
@@ -795,7 +802,13 @@ public class DatabaseService : IDatabaseService
                             foreach (var sId in item.SubagentIds)
                             {
                                 if (!string.IsNullOrEmpty(sId))
+                                {
                                     subagentIds.Add(sId);
+                                    if (!string.IsNullOrEmpty(item.ConversationId))
+                                    {
+                                        _parentConversationIdCache[sId] = item.ConversationId;
+                                    }
+                                }
                             }
                         }
                     }
@@ -828,10 +841,12 @@ public class DatabaseService : IDatabaseService
                             if (!string.IsNullOrWhiteSpace(parent))
                             {
                                 subagentIds.Add(id);
+                                _parentConversationIdCache[id] = parent;
                             }
                             else
                             {
                                 knownTopLevelIds.Add(id);
+                                _parentConversationIdCache[id] = string.Empty;
                             }
                         }
                     }
@@ -1069,6 +1084,7 @@ public class DatabaseService : IDatabaseService
     {
         public bool IsWorking { get; set; }
         public bool Evaluated { get; set; }
+        public int CompletedStepIdx { get; set; } = -1;
         public string? Source { get; set; }
         public string? Details { get; set; }
         public Exception? SchemaError { get; set; }
@@ -1123,6 +1139,343 @@ public class DatabaseService : IDatabaseService
     }
 
     /// <summary>
+    /// Löst für eine (Subagent-)Konversation die oberste Eltern-ConversationId (Wurzel-Tab) auf.
+    /// Falls keine Eltern-Konversation existiert, wird die übergebene conversationId selbst zurückgegeben.
+    /// </summary>
+    public static string ResolveRootConversationId(string conversationId)
+    {
+        if (string.IsNullOrEmpty(conversationId)) return conversationId;
+        string current = conversationId;
+        for (int depth = 0; depth < 4; depth++)
+        {
+            string? parent = TryGetParentConversationId(current);
+            if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.OrdinalIgnoreCase))
+            {
+                break;
+            }
+            current = parent;
+        }
+        return current;
+    }
+
+    public static string? TryGetParentConversationId(string conversationId)
+    {
+        if (string.IsNullOrEmpty(conversationId)) return null;
+        if (_parentConversationIdCache.TryGetValue(conversationId, out string? cachedParent))
+        {
+            return string.IsNullOrEmpty(cachedParent) ? null : cachedParent;
+        }
+
+        if (File.Exists(DbPath))
+        {
+            try
+            {
+                using var conn = new SqliteConnection($"Data Source={DbPath};Mode=ReadOnly;Default Timeout=2;");
+                conn.Open();
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "SELECT parent_conversation_id FROM conversation_summaries WHERE conversation_id = @id LIMIT 1;";
+                cmd.Parameters.AddWithValue("@id", conversationId);
+                using var reader = cmd.ExecuteReader();
+                if (reader.Read())
+                {
+                    string raw = reader.IsDBNull(0) ? string.Empty : (reader.GetString(0) ?? string.Empty);
+                    _parentConversationIdCache[conversationId] = raw;
+                    return string.IsNullOrWhiteSpace(raw) ? null : raw;
+                }
+            }
+            catch { }
+        }
+
+        if (File.Exists(JetboxPbPath))
+        {
+            try
+            {
+                var pbSummaries = JetboxProtoReader.ReadSummaries(JetboxPbPath);
+                if (pbSummaries != null)
+                {
+                    foreach (var item in pbSummaries)
+                    {
+                        if (string.Equals(item.ConversationId, conversationId, StringComparison.OrdinalIgnoreCase))
+                        {
+                            string pId = item.ParentId ?? string.Empty;
+                            _parentConversationIdCache[conversationId] = pId;
+                            return string.IsNullOrWhiteSpace(pId) ? null : pId;
+                        }
+                        if (item.SubagentIds != null && item.SubagentIds.Any(s => string.Equals(s, conversationId, StringComparison.OrdinalIgnoreCase)) && !string.IsNullOrEmpty(item.ConversationId))
+                        {
+                            _parentConversationIdCache[conversationId] = item.ConversationId;
+                            return item.ConversationId;
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Prüft eine einzelne Session-Datenbank conversations/&lt;id&gt;.db auf aktive Schritte (status 2/8, idx &gt; lastCompletedStepIdx oder laufende Background-Task-Steps mit status 2).
+    /// </summary>
+    private static bool TryEvaluateSingleConversationDb(string convId, out bool isWorking, out string details, out int completedStepIdx, out Exception? schemaError)
+    {
+        isWorking = false;
+        details = string.Empty;
+        completedStepIdx = -1;
+        schemaError = null;
+
+        string sessionDbPath = Path.Combine(ConversationsPath, $"{convId}.db");
+        if (!File.Exists(sessionDbPath)) return false;
+
+        string lockFilePath = Path.Combine(PresencePath, $"{convId}.lock");
+        if (File.Exists(lockFilePath) && !IsPresenceLocked(convId))
+        {
+            details = "lock released";
+            return true;
+        }
+
+        try
+        {
+            using var conn = new SqliteConnection($"Data Source={sessionDbPath};Mode=ReadOnly;Default Timeout=2;");
+            conn.Open();
+
+            int idx = -1;
+            int stepType = 0;
+            int status = 0;
+            bool hasStep = false;
+
+            using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "SELECT idx, step_type, status FROM steps ORDER BY idx DESC LIMIT 1;";
+                using var reader = cmd.ExecuteReader();
+                if (reader.Read())
+                {
+                    hasStep = true;
+                    idx = reader.IsDBNull(0) ? 0 : reader.GetInt32(0);
+                    stepType = reader.IsDBNull(1) ? 0 : reader.GetInt32(1);
+                    status = reader.IsDBNull(2) ? 0 : reader.GetInt32(2);
+                }
+            }
+
+            if (!hasStep) return false;
+
+            DateTime lastDbWriteUtc = File.GetLastWriteTimeUtc(sessionDbPath);
+            string walPath = sessionDbPath + "-wal";
+            if (File.Exists(walPath))
+            {
+                DateTime walWriteUtc = File.GetLastWriteTimeUtc(walPath);
+                if (walWriteUtc > lastDbWriteUtc) lastDbWriteUtc = walWriteUtc;
+            }
+
+            bool isRecentStepActivity = (DateTime.UtcNow - lastDbWriteUtc).TotalMinutes < 10;
+            details = $"step={idx}, type={stepType}, status={status}";
+
+            // 1a. Status 2 = Running (Tool), 8 = Streaming (Model) => bei aktueller Aktivität sofort aktiv
+            if ((status == 2 || status == 8) && isRecentStepActivity)
+            {
+                isWorking = true;
+                return true;
+            }
+
+            // 1b. Prüfe executor_metadata auf den letzten abgeschlossenen/abgebrochenen Turn-Index (Protobuf Feld 3):
+            // Solange idx > lastCompletedStepIdx ist, befindet sich die KI mitten im Turn (z. B. Deep-Think-Pause
+            // oder Zwischen-PLANNER_RESPONSE vor Tool-Call), auch wenn step_type == 15 länger als 15s steht!
+            int lastCompletedStepIdx = -1;
+            try
+            {
+                using var execCmd = conn.CreateCommand();
+                execCmd.CommandText = "SELECT substr(data, 1, 24) FROM executor_metadata ORDER BY idx DESC LIMIT 1;";
+                if (execCmd.ExecuteScalar() is byte[] execBytes && execBytes.Length > 0)
+                {
+                    lastCompletedStepIdx = TryParseExecutorLastStepIdx(execBytes);
+                }
+            }
+            catch
+            {
+                // Falls executor_metadata nicht existiert, bleibt lastCompletedStepIdx = -1
+            }
+
+            // Wenn executor_metadata bereits Einträge hat (lastCompletedStepIdx >= 0), beweist idx > lastCompletedStepIdx
+            // eindeutig einen laufenden Turn (da agy.exe bei Turn-Ende sofort lastCompletedStepIdx = idx setzt).
+            // Nur im allerersten Turn (lastCompletedStepIdx < 0) begrenzen wir einen fertigen stepType == 15 (status == 3) auf 15s.
+            bool isActiveTurnStep = (lastCompletedStepIdx >= 0 || stepType != 15 || status != 3)
+                ? isRecentStepActivity
+                : (DateTime.UtcNow - lastDbWriteUtc).TotalSeconds < 15;
+
+            if (status != 6 && status != 4 && status != 5 && status != 7 && !(idx == 0 && stepType == 101))
+            {
+                if (idx > lastCompletedStepIdx && isActiveTurnStep)
+                {
+                    isWorking = true;
+                    details = $"step={idx}, type={stepType}, status={status}, exec_last={lastCompletedStepIdx} (thinking)";
+                    return true;
+                }
+            }
+
+            // 1c. Prüfe, ob ein vorheriger Schritt im aktuellen Turn noch als Hintergrund-Task (status == 2 RUNNING) läuft,
+            // während der Haupt-Agent seinen Vordergrund-Turn (stepType == 15, status == 3, idx == lastCompletedStepIdx) beendet hat.
+            // Sobald der Hintergrund-Task oder Timer endet oder abgebrochen wird, setzt agy.exe dessen status sofort auf 3, 6 oder 7!
+            if (isRecentStepActivity && status == 3)
+            {
+                using var bgCmd = conn.CreateCommand();
+                bgCmd.CommandText = "SELECT idx, step_type FROM steps WHERE idx > @minIdx AND status = 2 ORDER BY idx DESC LIMIT 1;";
+                bgCmd.Parameters.AddWithValue("@minIdx", Math.Max(0, idx - 50));
+                using var bgReader = bgCmd.ExecuteReader();
+                if (bgReader.Read())
+                {
+                    int bgIdx = bgReader.IsDBNull(0) ? 0 : bgReader.GetInt32(0);
+                    int bgType = bgReader.IsDBNull(1) ? 0 : bgReader.GetInt32(1);
+                    isWorking = true;
+                    details = $"bg_step={bgIdx}, type={bgType}, status=2 (running background task)";
+                    return true;
+                }
+            }
+
+            if (idx == 0 && stepType == 101)
+            {
+                completedStepIdx = 0;
+            }
+            else if (idx > 0 && (stepType == 15 || lastCompletedStepIdx >= idx) && status == 3)
+            {
+                completedStepIdx = Math.Max(idx, lastCompletedStepIdx);
+            }
+            else if (lastCompletedStepIdx >= 0)
+            {
+                completedStepIdx = lastCompletedStepIdx;
+            }
+            else
+            {
+                completedStepIdx = 0;
+            }
+
+            isWorking = false;
+            return true;
+        }
+        catch (SqliteException ex)
+        {
+            if (ex.SqliteErrorCode == 1 && (ex.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("no such column", StringComparison.OrdinalIgnoreCase)))
+            {
+                schemaError = ex;
+                TelemetryLogger.Log($"[NativeTrigger SchemaWarning] conversations/{convId}.db: {ex.Message}");
+            }
+            else
+            {
+                TelemetryLogger.Log($"[NativeTrigger SqliteInfo] conversations/{convId}.db: {ex.Message} (Code: {ex.SqliteErrorCode})");
+            }
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[NativeTrigger Error] conversations/{convId}.db: {ex.Message}");
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Prüft das Transkript der Konversation auf frisch gestartete Subagenten im aktuellen Turn,
+    /// falls deren parent_conversation_id noch nicht in conversation_summaries.db synchronisiert wurde,
+    /// und verifiziert deren Arbeitszustand direkt gegen conversations/&lt;subagentId&gt;.db.
+    /// </summary>
+    private static bool HasActiveTranscriptTasksOrSubagents(string conversationId, out string details)
+    {
+        details = string.Empty;
+        try
+        {
+            string transcriptPath = Path.Combine(BrainPath, conversationId, ".system_generated", "logs", "transcript.jsonl");
+            if (!File.Exists(transcriptPath)) return false;
+
+            DateTime lastWriteUtc = File.GetLastWriteTimeUtc(transcriptPath);
+            if ((DateTime.UtcNow - lastWriteUtc).TotalMinutes >= 10) return false;
+
+            using var fs = new FileStream(transcriptPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (fs.Length == 0) return false;
+
+            long readLen = Math.Min(65536, fs.Length);
+            fs.Seek(-readLen, SeekOrigin.End);
+
+            byte[] buf = new byte[readLen];
+            int read = fs.Read(buf, 0, (int)readLen);
+            string tail = System.Text.Encoding.UTF8.GetString(buf, 0, read);
+
+            string[] lines = tail.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            if (lines.Length == 0) return false;
+
+            int lastUserIdx = 0;
+            for (int i = lines.Length - 1; i >= 0; i--)
+            {
+                string line = lines[i];
+                if (line.Contains("\"USER_INPUT\"") || line.Contains("\"USER_EXPLICIT\""))
+                {
+                    lastUserIdx = i;
+                    break;
+                }
+            }
+
+            var activeSubagents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            for (int i = lastUserIdx; i < lines.Length; i++)
+            {
+                string line = lines[i];
+
+                if (line.Contains("\"INTERRUPTED\"") || line.Contains("\"The stream was interrupted") || line.Contains("\"ERROR_MESSAGE\""))
+                {
+                    activeSubagents.Clear();
+                    continue;
+                }
+
+                if (line.Contains("Created the following subagents") || line.Contains("\"name\":\"invoke_subagent\""))
+                {
+                    var matches = Regex.Matches(line, @"(?:conversationId|conversation_id)[`'\""]?\s*[:=]\s*[`'\""]?([a-f0-9\-]{36})", RegexOptions.IgnoreCase);
+                    foreach (Match m in matches)
+                    {
+                        string subId = m.Groups[1].Value;
+                        activeSubagents.Add(subId);
+                        _parentConversationIdCache[subId] = conversationId;
+                    }
+                }
+                else if (activeSubagents.Count > 0 && (
+                    line.Contains("sender=") ||
+                    line.Contains("\"sender\":") ||
+                    (line.Contains("manage_subagents") && (line.Contains("\"kill\"") || line.Contains("'kill'")))
+                ))
+                {
+                    var matches = Regex.Matches(line, @"(?:sender|conversationId|conversation_id)[`'\""]?\s*[:=]\s*[`'\""]?([a-f0-9\-]{36})", RegexOptions.IgnoreCase);
+                    foreach (Match m in matches)
+                    {
+                        activeSubagents.Remove(m.Groups[1].Value);
+                    }
+                }
+
+                if (line.Contains("\"kill_all\"") || line.Contains("'kill_all'"))
+                {
+                    activeSubagents.Clear();
+                }
+            }
+
+            foreach (var subId in activeSubagents)
+            {
+                if (TryEvaluateSingleConversationDb(subId, out bool subWorking, out string subDet, out _, out _))
+                {
+                    if (subWorking)
+                    {
+                        details = $"transcript_subagent={subId} ({subDet})";
+                        return true;
+                    }
+                }
+                else if ((DateTime.UtcNow - lastWriteUtc).TotalSeconds < 15)
+                {
+                    details = $"transcript_subagent={subId} (starting)";
+                    return true;
+                }
+            }
+        }
+        catch { }
+
+        return false;
+    }
+
+    /// <summary>
     /// Liest den nativen Arbeitszustand einer Antigravity-Sitzung direkt aus den Google SQLite-Datenbanken aus.
     /// Liefert SchemaError zurück, falls Google das Schema (Spalten/Tabellen) geändert hat, damit das Dashboard sofort warnen kann.
     /// </summary>
@@ -1147,147 +1500,112 @@ public class DatabaseService : IDatabaseService
         }
 
         // 1. Primär: Session-Transaktions-Datenbank conversations/<id>.db (Tabelle steps)
-        string sessionDbPath = Path.Combine(ConversationsPath, $"{conversationId}.db");
-        if (File.Exists(sessionDbPath))
+        if (TryEvaluateSingleConversationDb(conversationId, out bool selfWorking, out string selfDetails, out int selfCompletedStepIdx, out Exception? selfSchemaErr))
         {
-            try
+            result.Evaluated = true;
+            result.CompletedStepIdx = selfCompletedStepIdx;
+            result.Source = "conversations.steps";
+            result.Details = selfDetails;
+            if (selfSchemaErr != null) result.SchemaError = selfSchemaErr;
+
+            if (selfWorking)
             {
-                using var conn = new SqliteConnection($"Data Source={sessionDbPath};Mode=ReadOnly;Default Timeout=2;");
-                conn.Open();
-
-                int idx = -1;
-                int stepType = 0;
-                int status = 0;
-                bool hasStep = false;
-
-                using (var cmd = conn.CreateCommand())
-                {
-                    cmd.CommandText = "SELECT idx, step_type, status FROM steps ORDER BY idx DESC LIMIT 1;";
-                    using var reader = cmd.ExecuteReader();
-                    if (reader.Read())
-                    {
-                        hasStep = true;
-                        idx = reader.IsDBNull(0) ? 0 : reader.GetInt32(0);
-                        stepType = reader.IsDBNull(1) ? 0 : reader.GetInt32(1);
-                        status = reader.IsDBNull(2) ? 0 : reader.GetInt32(2);
-                    }
-                }
-
-                if (hasStep)
-                {
-                    result.Evaluated = true;
-                    result.Source = "conversations.steps";
-                    result.Details = $"step={idx}, type={stepType}, status={status}";
-
-                    // 1a. Status 2 = Running (Tool), 8 = Streaming (Model) => sofort aktiv
-                    if (status == 2 || status == 8)
-                    {
-                        result.IsWorking = true;
-                        return result;
-                    }
-
-                    // 1b. Prüfe executor_metadata auf den letzten abgeschlossenen/abgebrochenen Turn-Index (Protobuf Feld 3):
-                    // Solange idx > lastCompletedStepIdx ist, befindet sich die KI mitten im Turn (z. B. 10-60s Deep-Think-Pause
-                    // in der Cloud nach User-Input 14, Tool-Aufruf 132 oder Task-Notification 101), auch wenn sich auf der
-                    // Festplatte sekundenlang keine Datei ändert und conversation_summaries.db noch auf IDLE steht!
-                    int lastCompletedStepIdx = -1;
-                    try
-                    {
-                        using var execCmd = conn.CreateCommand();
-                        execCmd.CommandText = "SELECT substr(data, 1, 24) FROM executor_metadata ORDER BY idx DESC LIMIT 1;";
-                        if (execCmd.ExecuteScalar() is byte[] execBytes && execBytes.Length > 0)
-                        {
-                            lastCompletedStepIdx = TryParseExecutorLastStepIdx(execBytes);
-                        }
-                    }
-                    catch
-                    {
-                        // Falls executor_metadata nicht existiert, bleibt lastCompletedStepIdx = -1
-                    }
-
-                    DateTime lastDbWriteUtc = File.GetLastWriteTimeUtc(sessionDbPath);
-                    string walPath = sessionDbPath + "-wal";
-                    if (File.Exists(walPath))
-                    {
-                        DateTime walWriteUtc = File.GetLastWriteTimeUtc(walPath);
-                        if (walWriteUtc > lastDbWriteUtc) lastDbWriteUtc = walWriteUtc;
-                    }
-                    bool isRecentStepActivity = (DateTime.UtcNow - lastDbWriteUtc).TotalMinutes < 10;
-                    bool isActiveTurnStep = stepType != 15
-                        ? isRecentStepActivity
-                        : (DateTime.UtcNow - lastDbWriteUtc).TotalSeconds < 15;
-
-                    if (status != 6 && !(idx == 0 && stepType == 101))
-                    {
-                        if (idx > lastCompletedStepIdx && isActiveTurnStep)
-                        {
-                            result.IsWorking = true;
-                            result.Details = $"step={idx}, type={stepType}, status={status}, exec_last={lastCompletedStepIdx} (thinking)";
-                            return result;
-                        }
-                        else
-                        {
-                            result.IsWorking = false;
-                        }
-                    }
-                    else
-                    {
-                        // status == 6 (Hintergrund/Abbruch) oder initialer leerer Schritt (idx == 0, stepType == 101):
-                        // Vordergrund-Schritt ist fertig; Teil 2 (conversation_summaries) prüft, ob noch Subagents/Tasks laufen.
-                        result.IsWorking = false;
-                    }
-                }
-            }
-            catch (SqliteException ex)
-            {
-                // Echtes Schema-Problem nur, wenn Tabelle oder Spalte fehlt (SqliteErrorCode == 1)
-                if (ex.SqliteErrorCode == 1 && (ex.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("no such column", StringComparison.OrdinalIgnoreCase)))
-                {
-                    result.SchemaError = ex;
-                    TelemetryLogger.Log($"[NativeTrigger SchemaWarning] conversations/{conversationId}.db: {ex.Message}");
-                }
-                else
-                {
-                    TelemetryLogger.Log($"[NativeTrigger SqliteInfo] conversations/{conversationId}.db: {ex.Message} (Code: {ex.SqliteErrorCode})");
-                }
-            }
-            catch (Exception ex)
-            {
-                TelemetryLogger.Log($"[NativeTrigger Error] conversations/{conversationId}.db: {ex.Message}");
+                result.IsWorking = true;
+                result.CompletedStepIdx = -1;
+                return result;
             }
         }
+        else if (selfSchemaErr != null)
+        {
+            result.SchemaError = selfSchemaErr;
+        }
 
-        // 2. Sekundär & Ergänzung: conversation_summaries.db (für not_fully_idle & Subagenten-Erkennung)
+        // 2. Sekundär & Ergänzung: conversation_summaries.db
+        // WICHTIG: Wenn Schritt 1 (conversations/<id>.db) bereits ausgewertet wurde (result.Evaluated == true),
+        // ist die primäre Echtzeit-Transaktionsdatenbank für die Haupt-Konversation autoritativ!
+        // Ein nachhängendes not_fully_idle=1 in conversation_summaries.db darf ein abgeschlossenes Turn-Ende (selfWorking == false)
+        // NIEMALS wieder mit IsWorking = true überschreiben (sonst erlischt HasUnreadCompletion nach 1 Sekunde wieder).
         if (File.Exists(DbPath))
         {
             try
             {
                 using var conn = new SqliteConnection($"Data Source={DbPath};Mode=ReadOnly;Default Timeout=2;");
                 conn.Open();
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = "SELECT not_fully_idle, status FROM conversation_summaries WHERE conversation_id = @id LIMIT 1;";
-                cmd.Parameters.AddWithValue("@id", conversationId);
-                using var reader = cmd.ExecuteReader();
-                if (reader.Read())
-                {
-                    int notFullyIdle = reader.IsDBNull(0) ? 0 : reader.GetInt32(0);
-                    string status = reader.IsDBNull(1) ? "" : reader.GetString(1);
 
-                    // not_fully_idle == 1 bedeutet: Subagenten oder Hintergrund-Tasks laufen noch!
-                    if (notFullyIdle == 1 || string.Equals(status, "CASCADE_RUN_STATUS_RUNNING", StringComparison.OrdinalIgnoreCase))
+                if (!result.Evaluated)
+                {
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = "SELECT not_fully_idle, status FROM conversation_summaries WHERE conversation_id = @id LIMIT 1;";
+                    cmd.Parameters.AddWithValue("@id", conversationId);
+                    using var reader = cmd.ExecuteReader();
+                    if (reader.Read())
+                    {
+                        int notFullyIdle = reader.IsDBNull(0) ? 0 : reader.GetInt32(0);
+                        string status = reader.IsDBNull(1) ? "" : reader.GetString(1);
+
+                        bool isSummaryRunning = string.Equals(status, "CASCADE_RUN_STATUS_RUNNING", StringComparison.OrdinalIgnoreCase) ||
+                                                (notFullyIdle == 1 && !status.EndsWith("_IDLE", StringComparison.OrdinalIgnoreCase));
+
+                        result.Evaluated = true;
+                        result.IsWorking = isSummaryRunning;
+                        result.Source = "conversation_summaries";
+                        result.Details = $"not_fully_idle={notFullyIdle}, status={status}";
+                        if (isSummaryRunning)
+                        {
+                            return result;
+                        }
+                    }
+                }
+
+                // 2b. Prüfe alle Kind-Konversationen (Subagenten mit parent_conversation_id = @id):
+                // Wenn der Haupt-Agent seinen Vordergrund-Turn beendet hat (um auf Subagenten zu warten),
+                // arbeiten die Subagenten in ihren eigenen conversations/<childId>.db weiter!
+                var childIds = new List<(string Id, int NotFullyIdle, string Status)>();
+                using (var childCmd = conn.CreateCommand())
+                {
+                    childCmd.CommandText = "SELECT conversation_id, not_fully_idle, status FROM conversation_summaries WHERE parent_conversation_id = @id;";
+                    childCmd.Parameters.AddWithValue("@id", conversationId);
+                    using var childReader = childCmd.ExecuteReader();
+                    while (childReader.Read())
+                    {
+                        if (!childReader.IsDBNull(0))
+                        {
+                            string cId = childReader.GetString(0);
+                            int cNfi = childReader.IsDBNull(1) ? 0 : childReader.GetInt32(1);
+                            string cStat = childReader.IsDBNull(2) ? "" : childReader.GetString(2);
+                            if (!string.IsNullOrWhiteSpace(cId))
+                            {
+                                _parentConversationIdCache[cId] = conversationId;
+                                childIds.Add((cId, cNfi, cStat));
+                            }
+                        }
+                    }
+                }
+
+                foreach (var child in childIds)
+                {
+                    // Primär die echte conversations/<childId>.db prüfen, damit kein veraltetes child.NotFullyIdle=1
+                    // einen bereits fertigen Subagenten dauerhaft als aktiv meldet!
+                    if (TryEvaluateSingleConversationDb(child.Id, out bool childWorking, out string childDetails, out _, out _))
+                    {
+                        if (childWorking)
+                        {
+                            result.Evaluated = true;
+                            result.IsWorking = true;
+                            result.CompletedStepIdx = -1;
+                            result.Source = "subagent_steps";
+                            result.Details = $"subagent={child.Id} ({childDetails})";
+                            return result;
+                        }
+                    }
+                    else if (string.Equals(child.Status, "CASCADE_RUN_STATUS_RUNNING", StringComparison.OrdinalIgnoreCase) ||
+                             (child.NotFullyIdle == 1 && !child.Status.EndsWith("_IDLE", StringComparison.OrdinalIgnoreCase)))
                     {
                         result.Evaluated = true;
                         result.IsWorking = true;
-                        result.Source = "conversation_summaries";
-                        result.Details = $"not_fully_idle={notFullyIdle}, status={status}";
-                        return result;
-                    }
-                    else if (!result.Evaluated)
-                    {
-                        result.Evaluated = true;
-                        result.IsWorking = false;
-                        result.Source = "conversation_summaries";
-                        result.Details = $"not_fully_idle={notFullyIdle}, status={status}";
+                        result.CompletedStepIdx = -1;
+                        result.Source = "subagent_summary";
+                        result.Details = $"subagent={child.Id}, not_fully_idle={child.NotFullyIdle}, status={child.Status}";
                         return result;
                     }
                 }
@@ -1308,6 +1626,17 @@ public class DatabaseService : IDatabaseService
             {
                 TelemetryLogger.Log($"[NativeTrigger Error] conversation_summaries.db: {ex.Message}");
             }
+        }
+
+        // 3. Prüfe noch laufende asynchrone Background-Tasks (z. B. run_command mit task-ID) oder frisch gestartete Subagenten im aktuellen Turn:
+        if (!result.IsWorking && HasActiveTranscriptTasksOrSubagents(conversationId, out string asyncDetails))
+        {
+            result.Evaluated = true;
+            result.IsWorking = true;
+            result.CompletedStepIdx = -1;
+            result.Source = "transcript_async";
+            result.Details = asyncDetails;
+            return result;
         }
 
         return result;
@@ -2033,4 +2362,752 @@ public class DatabaseService : IDatabaseService
         }
         return seconds + (nanos * 1e-9);
     }
+
+    public sealed class NativeContextBreakdown
+    {
+        public int TotalTokens { get; set; }
+        public int EstimatedTokensUsed { get; set; }
+        public int ServerInputTokens { get; set; }
+        public int ServerCachedInputTokens { get; set; }
+        public int ServerOutputTokens { get; set; }
+        public int ServerThinkingTokens { get; set; }
+        public int UserMessagesTokens { get; set; }
+        public int AgentResponsesTokens { get; set; }
+        public int ToolCallsTokens { get; set; }
+        public int SystemPromptTokens { get; set; }
+        public int SystemToolsTokens { get; set; }
+        public int SystemOverheadTokens { get; set; }
+        public int RulesTokens { get; set; }
+        public int SkillsTokens { get; set; }
+        public int SubagentsTokens { get; set; }
+        public int WorkflowsTokens { get; set; }
+        public int PluginsTokens { get; set; }
+        public int McpToolsTokens { get; set; }
+        public int SystemMessagesTokens { get; set; }
+        public string? ModelName { get; set; }
+        public bool HasTokenBreakdown { get; set; }
+        public bool IsAwaitingGeneration { get; set; }
+        public bool IsAfterCompaction { get; set; }
+        public int MaxChatMessagesStepIdx { get; set; } = -1;
+    }
+
+    public static bool TryGetConversationDbWatermark(string conversationId, out long combinedLength, out DateTime maxLastWriteUtc)
+    {
+        combinedLength = 0;
+        maxLastWriteUtc = DateTime.MinValue;
+        if (string.IsNullOrWhiteSpace(conversationId)) return false;
+
+        string dbPath = Path.Combine(ConversationsPath, $"{conversationId}.db");
+        if (!File.Exists(dbPath)) return false;
+
+        try
+        {
+            var fiDb = new FileInfo(dbPath);
+            combinedLength = fiDb.Length;
+            maxLastWriteUtc = fiDb.LastWriteTimeUtc;
+
+            string walPath = dbPath + "-wal";
+            if (File.Exists(walPath))
+            {
+                var fiWal = new FileInfo(walPath);
+                combinedLength += fiWal.Length;
+                if (fiWal.LastWriteTimeUtc > maxLastWriteUtc)
+                {
+                    maxLastWriteUtc = fiWal.LastWriteTimeUtc;
+                }
+            }
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Liest die exakten Echtzeit-Kontextdaten (analog zum /context TUI-Fenster in agy.exe: ContextModel.collectStats)
+    /// direkt aus der lokalen SQLite-Datenbank conversations/&lt;id&gt;.db (Tabelle gen_metadata + neueste steps) aus.
+    /// </summary>
+    public static NativeContextBreakdown? TryGetNativeContextBreakdown(string conversationId, out Exception? schemaError)
+    {
+        schemaError = null;
+        if (string.IsNullOrWhiteSpace(conversationId)) return null;
+
+        string sessionDbPath = Path.Combine(ConversationsPath, $"{conversationId}.db");
+        if (!File.Exists(sessionDbPath)) return null;
+
+        try
+        {
+            using var conn = new SqliteConnection($"Data Source={sessionDbPath};Mode=ReadOnly;Default Timeout=2;");
+            conn.Open();
+
+            byte[]? latestGenBytes = null;
+            using (var genCmd = conn.CreateCommand())
+            {
+                genCmd.CommandText = "SELECT data FROM gen_metadata ORDER BY idx DESC LIMIT 1;";
+                if (genCmd.ExecuteScalar() is byte[] raw && raw.Length > 0)
+                {
+                    latestGenBytes = raw;
+                }
+            }
+
+            var result = new NativeContextBreakdown();
+            int maxGenStepIdx = -1;
+
+            if (latestGenBytes != null)
+            {
+                ParseGenMetadataForContext(latestGenBytes, result, out maxGenStepIdx);
+            }
+
+            // Nur falls der allerletzte Eintrag kein TokenBreakdown enthält (z.B. reiner Zwischen-Eintrag),
+            // suche rückwärts den neuesten Eintrag mit einem validen TokenBreakdown, ohne dessen Step-Baseline zu überschreiben.
+            if (!result.HasTokenBreakdown)
+            {
+                using var fullCmd = conn.CreateCommand();
+                fullCmd.CommandText = "SELECT data FROM gen_metadata WHERE length(data) >= 500 ORDER BY idx DESC LIMIT 5;";
+                using var fallbackReader = fullCmd.ExecuteReader();
+                while (fallbackReader.Read())
+                {
+                    if (!fallbackReader.IsDBNull(0) && fallbackReader.GetValue(0) is byte[] rawCandidate && rawCandidate.Length > 0)
+                    {
+                        var candidate = new NativeContextBreakdown();
+                        ParseGenMetadataForContext(rawCandidate, candidate, out int candidateMaxStepIdx);
+                        if (candidate.HasTokenBreakdown)
+                        {
+                            if (result.ServerInputTokens + result.ServerCachedInputTokens > 0)
+                            {
+                                candidate.ServerInputTokens = result.ServerInputTokens;
+                                candidate.ServerCachedInputTokens = result.ServerCachedInputTokens;
+                                candidate.ServerOutputTokens = result.ServerOutputTokens;
+                                candidate.ServerThinkingTokens = result.ServerThinkingTokens;
+                            }
+                            if (!string.IsNullOrEmpty(result.ModelName))
+                            {
+                                candidate.ModelName = result.ModelName;
+                            }
+                            result = candidate;
+                            maxGenStepIdx = candidateMaxStepIdx;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            int baselineStepIdx = (result.HasTokenBreakdown && result.MaxChatMessagesStepIdx >= 0)
+                ? result.MaxChatMessagesStepIdx
+                : maxGenStepIdx;
+
+            // Prüfe auf neuere Schritte in steps (inkl. der im letzten Turn erzeugten PLANNER_RESPONSE, /compact Checkpoint oder laufendem Turn)
+            using (var stepCmd = conn.CreateCommand())
+            {
+                stepCmd.CommandText = @"
+                    SELECT idx, step_type, status, metadata, length(step_payload)
+                    FROM steps
+                    WHERE idx > @maxGenIdx
+                    ORDER BY idx ASC;";
+                stepCmd.Parameters.AddWithValue("@maxGenIdx", baselineStepIdx);
+
+                using var reader = stepCmd.ExecuteReader();
+                while (reader.Read())
+                {
+                    int idx = reader.IsDBNull(0) ? 0 : reader.GetInt32(0);
+                    int stepType = reader.IsDBNull(1) ? 0 : reader.GetInt32(1);
+                    int status = reader.IsDBNull(2) ? 0 : reader.GetInt32(2);
+                    byte[]? metaBytes = !reader.IsDBNull(3) ? (byte[])reader.GetValue(3) : null;
+                    int payloadLen = reader.IsDBNull(4) ? 0 : reader.GetInt32(4);
+
+                    // Abgeschlossener CHECKPOINT (step_type == 23, status == 3) neuer als letzte Generation -> /compact!
+                    if (stepType == 23 && status == 3)
+                    {
+                        result.IsAfterCompaction = true;
+                        result.UserMessagesTokens = 0;
+                        result.AgentResponsesTokens = 0;
+                        result.ToolCallsTokens = 0;
+                        result.SystemMessagesTokens = 0;
+                    }
+
+                    ParseCortexStepMetadata(
+                        metaBytes,
+                        out _,
+                        out _,
+                        out _,
+                        out _,
+                        out _,
+                        out int stepOutTokens,
+                        out int stepThinkTokens);
+
+                    int stepEstTokens = (stepOutTokens > 0)
+                        ? stepOutTokens
+                        : Math.Max(1, payloadLen / 4);
+
+                    if (stepType == 14) // USER_INPUT
+                    {
+                        result.UserMessagesTokens += stepEstTokens;
+                        result.IsAwaitingGeneration = true;
+                    }
+                    else if (stepType == 15 || stepType == 23) // PLANNER_RESPONSE or CHECKPOINT
+                    {
+                        result.AgentResponsesTokens += stepEstTokens;
+                        if (stepThinkTokens > 0)
+                        {
+                            result.ServerThinkingTokens += stepThinkTokens;
+                        }
+                    }
+                    else if (stepType == 101) // SYSTEM_MESSAGE
+                    {
+                        result.SystemMessagesTokens += stepEstTokens;
+                    }
+                    else if (stepType == 132) // GENERIC (Tool Call)
+                    {
+                        result.ToolCallsTokens += stepEstTokens;
+                    }
+                }
+            }
+
+            // Berechne System-Overhead, falls Server-Input-Tokens höher liegen als der geschätzte Breakdown (exakt wie ContextModel.collectStats)
+            int sumCategories =
+                result.UserMessagesTokens +
+                result.AgentResponsesTokens +
+                result.ToolCallsTokens +
+                result.SystemMessagesTokens +
+                result.SystemPromptTokens +
+                result.SystemToolsTokens +
+                result.SystemOverheadTokens +
+                result.RulesTokens +
+                result.SkillsTokens +
+                result.SubagentsTokens +
+                result.WorkflowsTokens +
+                result.PluginsTokens +
+                result.McpToolsTokens;
+
+            if (result.HasTokenBreakdown || sumCategories > 0)
+            {
+                result.TotalTokens = sumCategories;
+            }
+            else if (result.EstimatedTokensUsed > 0)
+            {
+                result.TotalTokens = result.EstimatedTokensUsed;
+            }
+            else
+            {
+                int srvTotal = result.ServerInputTokens + result.ServerCachedInputTokens + result.ServerOutputTokens;
+                result.TotalTokens = srvTotal;
+            }
+
+            return result.TotalTokens > 0 ? result : null;
+        }
+        catch (SqliteException ex)
+        {
+            if (ex.SqliteErrorCode == 1 && (ex.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("no such column", StringComparison.OrdinalIgnoreCase)))
+            {
+                schemaError = ex;
+                TelemetryLogger.Log($"[NativeContextBreakdown SchemaWarning] {sessionDbPath}: {ex.Message}");
+            }
+            return null;
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[NativeContextBreakdown Error] {sessionDbPath}: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static void ParseGenMetadataForContext(ReadOnlySpan<byte> buf, NativeContextBreakdown target, out int maxStepIdx)
+    {
+        maxStepIdx = -1;
+        int pos = 0;
+        while (pos < buf.Length)
+        {
+            if (!TryReadProtobufVarint(buf, ref pos, out ulong tag)) break;
+            int fieldNum = (int)(tag >> 3);
+            int wireType = (int)(tag & 0x07);
+
+            if (wireType == 0)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong val)) break;
+                if (fieldNum == 2 && (int)val > maxStepIdx)
+                {
+                    maxStepIdx = (int)val;
+                }
+            }
+            else if (wireType == 2)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong len)) break;
+                if (len > (ulong)(buf.Length - pos)) break;
+                var sub = buf.Slice(pos, (int)len);
+                pos += (int)len;
+
+                if (fieldNum == 1) // chat_model (ChatModelMetadata)
+                {
+                    ParseChatModelMetadataForContext(sub, target);
+                }
+                else if (fieldNum == 2) // step_indices (packed repeated uint32)
+                {
+                    int p2 = 0;
+                    while (p2 < sub.Length)
+                    {
+                        if (!TryReadProtobufVarint(sub, ref p2, out ulong sIdx)) break;
+                        if ((int)sIdx > maxStepIdx) maxStepIdx = (int)sIdx;
+                    }
+                }
+                else if (fieldNum == 3) // planner_config (CascadePlannerConfig)
+                {
+                    string? cfgModel = TryExtractStringField(sub, 28);
+                    if (!string.IsNullOrWhiteSpace(cfgModel))
+                    {
+                        target.ModelName = cfgModel;
+                    }
+                }
+            }
+            else if (wireType == 1) { if (pos + 8 > buf.Length) break; pos += 8; }
+            else if (wireType == 5) { if (pos + 4 > buf.Length) break; pos += 4; }
+            else break;
+        }
+    }
+
+    private static void ParseChatModelMetadataForContext(ReadOnlySpan<byte> buf, NativeContextBreakdown target)
+    {
+        int pos = 0;
+        while (pos < buf.Length)
+        {
+            if (!TryReadProtobufVarint(buf, ref pos, out ulong tag)) break;
+            int fieldNum = (int)(tag >> 3);
+            int wireType = (int)(tag & 0x07);
+
+            if (wireType == 0)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out _)) break;
+            }
+            else if (wireType == 2)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong len)) break;
+                if (len > (ulong)(buf.Length - pos)) break;
+                var sub = buf.Slice(pos, (int)len);
+                pos += (int)len;
+
+                if (fieldNum == 4) // usage (ModelUsageStats)
+                {
+                    ParseFullModelUsageStats(
+                        sub,
+                        out int inTok,
+                        out int cacheTok,
+                        out int outTok,
+                        out int thinkTok);
+                    target.ServerInputTokens = inTok;
+                    target.ServerCachedInputTokens = cacheTok;
+                    target.ServerOutputTokens = outTok;
+                    target.ServerThinkingTokens = thinkTok;
+                }
+                else if (fieldNum == 9) // chat_start_metadata (ChatStartMetadata)
+                {
+                    ParseChatStartMetadataForContext(sub, target);
+                }
+                else if (fieldNum == 19 && string.IsNullOrWhiteSpace(target.ModelName) && sub.Length > 0) // response_model
+                {
+                    try { target.ModelName = System.Text.Encoding.UTF8.GetString(sub).Trim(); } catch { }
+                }
+            }
+            else if (wireType == 1) { if (pos + 8 > buf.Length) break; pos += 8; }
+            else if (wireType == 5) { if (pos + 4 > buf.Length) break; pos += 4; }
+            else break;
+        }
+    }
+
+    private static void ParseFullModelUsageStats(
+        ReadOnlySpan<byte> buf,
+        out int inputTokens,
+        out int cachedInputTokens,
+        out int outputTokens,
+        out int thinkingTokens)
+    {
+        inputTokens = 0;
+        cachedInputTokens = 0;
+        outputTokens = 0;
+        thinkingTokens = 0;
+
+        int pos = 0;
+        while (pos < buf.Length)
+        {
+            if (!TryReadProtobufVarint(buf, ref pos, out ulong tag)) break;
+            int fieldNum = (int)(tag >> 3);
+            int wireType = (int)(tag & 0x07);
+
+            if (wireType == 0)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong val)) break;
+                switch (fieldNum)
+                {
+                    case 2: inputTokens = (int)val; break;
+                    case 3: outputTokens = (int)val; break;
+                    case 5: cachedInputTokens = (int)val; break;
+                    case 10: thinkingTokens = (int)val; break;
+                }
+            }
+            else if (wireType == 2)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong len)) break;
+                if (len > (ulong)(buf.Length - pos)) break;
+                pos += (int)len;
+            }
+            else if (wireType == 1) { if (pos + 8 > buf.Length) break; pos += 8; }
+            else if (wireType == 5) { if (pos + 4 > buf.Length) break; pos += 4; }
+            else break;
+        }
+    }
+
+    private static void ParseChatStartMetadataForContext(ReadOnlySpan<byte> buf, NativeContextBreakdown target)
+    {
+        int pos = 0;
+        while (pos < buf.Length)
+        {
+            if (!TryReadProtobufVarint(buf, ref pos, out ulong tag)) break;
+            int fieldNum = (int)(tag >> 3);
+            int wireType = (int)(tag & 0x07);
+
+            if (wireType == 0)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out _)) break;
+            }
+            else if (wireType == 2)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong len)) break;
+                if (len > (ulong)(buf.Length - pos)) break;
+                var sub = buf.Slice(pos, (int)len);
+                pos += (int)len;
+
+                if (fieldNum == 10) // context_window_metadata (ContextWindowMetadata)
+                {
+                    ParseContextWindowMetadata(sub, target);
+                }
+            }
+            else if (wireType == 1) { if (pos + 8 > buf.Length) break; pos += 8; }
+            else if (wireType == 5) { if (pos + 4 > buf.Length) break; pos += 4; }
+            else break;
+        }
+    }
+
+    private static void ParseContextWindowMetadata(ReadOnlySpan<byte> buf, NativeContextBreakdown target)
+    {
+        int pos = 0;
+        while (pos < buf.Length)
+        {
+            if (!TryReadProtobufVarint(buf, ref pos, out ulong tag)) break;
+            int fieldNum = (int)(tag >> 3);
+            int wireType = (int)(tag & 0x07);
+
+            if (wireType == 0)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong val)) break;
+                if (fieldNum == 1) // estimated_tokens_used
+                {
+                    target.EstimatedTokensUsed = (int)val;
+                }
+            }
+            else if (wireType == 2)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong len)) break;
+                if (len > (ulong)(buf.Length - pos)) break;
+                var sub = buf.Slice(pos, (int)len);
+                pos += (int)len;
+
+                if (fieldNum == 3 && sub.Length > 0) // token_breakdown (TokenBreakdown)
+                {
+                    ParseTokenBreakdown(sub, target);
+                }
+            }
+            else if (wireType == 1) { if (pos + 8 > buf.Length) break; pos += 8; }
+            else if (wireType == 5) { if (pos + 4 > buf.Length) break; pos += 4; }
+            else break;
+        }
+    }
+
+    private static void ParseTokenBreakdown(ReadOnlySpan<byte> buf, NativeContextBreakdown target)
+    {
+        int pos = 0;
+        while (pos < buf.Length)
+        {
+            if (!TryReadProtobufVarint(buf, ref pos, out ulong tag)) break;
+            int fieldNum = (int)(tag >> 3);
+            int wireType = (int)(tag & 0x07);
+
+            if (wireType == 0)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong val)) break;
+                if (fieldNum == 2 && target.EstimatedTokensUsed == 0) // total_tokens
+                {
+                    target.EstimatedTokensUsed = (int)val;
+                }
+            }
+            else if (wireType == 2)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong len)) break;
+                if (len > (ulong)(buf.Length - pos)) break;
+                var sub = buf.Slice(pos, (int)len);
+                pos += (int)len;
+
+                if (fieldNum == 1) // groups (TopLevelTokenGroup)
+                {
+                    ParseTopLevelTokenGroup(sub, target);
+                    target.HasTokenBreakdown = true;
+                }
+            }
+            else if (wireType == 1) { if (pos + 8 > buf.Length) break; pos += 8; }
+            else if (wireType == 5) { if (pos + 4 > buf.Length) break; pos += 4; }
+            else break;
+        }
+    }
+
+    private static void ParseTopLevelTokenGroup(ReadOnlySpan<byte> buf, NativeContextBreakdown target)
+    {
+        int tokenType = 0;
+        int groupTokens = 0;
+
+        // First pass: read group type and num_tokens
+        int pos = 0;
+        while (pos < buf.Length)
+        {
+            if (!TryReadProtobufVarint(buf, ref pos, out ulong tag)) break;
+            int fieldNum = (int)(tag >> 3);
+            int wireType = (int)(tag & 0x07);
+
+            if (wireType == 0)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong val)) break;
+                if (fieldNum == 2) tokenType = (int)val;
+                else if (fieldNum == 4) groupTokens = (int)val;
+            }
+            else if (wireType == 2)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong len)) break;
+                if (len > (ulong)(buf.Length - pos)) break;
+                pos += (int)len;
+            }
+            else if (wireType == 1) { if (pos + 8 > buf.Length) break; pos += 8; }
+            else if (wireType == 5) { if (pos + 4 > buf.Length) break; pos += 4; }
+            else break;
+        }
+
+        // Second pass: process children where applicable (TOKEN_TYPE_SYSTEM_PROMPT = 1, TOKEN_TYPE_CHAT_MESSAGES = 7)
+        if (tokenType == 1) // TOKEN_TYPE_SYSTEM_PROMPT
+        {
+            int extractedFromSysPrompt = 0;
+            pos = 0;
+            while (pos < buf.Length)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong tag)) break;
+                int fieldNum = (int)(tag >> 3);
+                int wireType = (int)(tag & 0x07);
+
+                if (wireType == 0)
+                {
+                    if (!TryReadProtobufVarint(buf, ref pos, out _)) break;
+                }
+                else if (wireType == 2)
+                {
+                    if (!TryReadProtobufVarint(buf, ref pos, out ulong len)) break;
+                    if (len > (ulong)(buf.Length - pos)) break;
+                    var sub = buf.Slice(pos, (int)len);
+                    pos += (int)len;
+
+                    if (fieldNum == 5) // children (TokenGroup)
+                    {
+                        ParseTokenGroupChild(sub, out string childName, out int childTokens);
+                        if (string.Equals(childName, "skills", StringComparison.OrdinalIgnoreCase))
+                        {
+                            target.SkillsTokens += childTokens;
+                            extractedFromSysPrompt += childTokens;
+                        }
+                        else if (string.Equals(childName, "subagents", StringComparison.OrdinalIgnoreCase))
+                        {
+                            target.SubagentsTokens += childTokens;
+                            extractedFromSysPrompt += childTokens;
+                        }
+                        else if (string.Equals(childName, "flows", StringComparison.OrdinalIgnoreCase))
+                        {
+                            target.WorkflowsTokens += childTokens;
+                            extractedFromSysPrompt += childTokens;
+                        }
+                    }
+                }
+                else if (wireType == 1) { if (pos + 8 > buf.Length) break; pos += 8; }
+                else if (wireType == 5) { if (pos + 4 > buf.Length) break; pos += 4; }
+                else break;
+            }
+
+            target.SystemPromptTokens += Math.Max(0, groupTokens - extractedFromSysPrompt);
+        }
+        else if (tokenType == 2) // TOKEN_TYPE_TOOLS
+        {
+            target.SystemToolsTokens += groupTokens;
+        }
+        else if (tokenType == 3) // TOKEN_TYPE_RULES
+        {
+            target.RulesTokens += groupTokens;
+        }
+        else if (tokenType == 4) // TOKEN_TYPE_MCP_TOOLS
+        {
+            target.McpToolsTokens += groupTokens;
+        }
+        else if (tokenType == 5) // TOKEN_TYPE_SKILLS
+        {
+            target.SkillsTokens += groupTokens;
+        }
+        else if (tokenType == 6) // TOKEN_TYPE_SUBAGENTS
+        {
+            target.SubagentsTokens += groupTokens;
+        }
+        else if (tokenType == 7) // TOKEN_TYPE_CHAT_MESSAGES (chatTokensByCategory)
+        {
+            int userTok = 0;
+            int agentTok = 0;
+            int toolTok = 0;
+            int sysMsgTok = 0;
+            bool hasChildren = false;
+
+            pos = 0;
+            while (pos < buf.Length)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong tag)) break;
+                int fieldNum = (int)(tag >> 3);
+                int wireType = (int)(tag & 0x07);
+
+                if (wireType == 0)
+                {
+                    if (!TryReadProtobufVarint(buf, ref pos, out _)) break;
+                }
+                else if (wireType == 2)
+                {
+                    if (!TryReadProtobufVarint(buf, ref pos, out ulong len)) break;
+                    if (len > (ulong)(buf.Length - pos)) break;
+                    var sub = buf.Slice(pos, (int)len);
+                    pos += (int)len;
+
+                    if (fieldNum == 5) // children (TokenGroup: "<idx>: <STEP_TYPE>")
+                    {
+                        hasChildren = true;
+                        ParseTokenGroupChild(sub, out string childName, out int childTokens);
+                        int colonIdx = childName.IndexOf(": ", StringComparison.Ordinal);
+                        if (colonIdx > 0 && int.TryParse(childName.AsSpan(0, colonIdx), out int childStepIdx) && childStepIdx > target.MaxChatMessagesStepIdx)
+                        {
+                            target.MaxChatMessagesStepIdx = childStepIdx;
+                        }
+                        string stepTypeName = colonIdx >= 0 ? childName.Substring(colonIdx + 2) : childName;
+
+                        if (string.Equals(stepTypeName, "USER_INPUT", StringComparison.OrdinalIgnoreCase))
+                        {
+                            userTok += childTokens;
+                        }
+                        else if (string.Equals(stepTypeName, "PLANNER_RESPONSE", StringComparison.OrdinalIgnoreCase) ||
+                                 string.Equals(stepTypeName, "CHECKPOINT", StringComparison.OrdinalIgnoreCase))
+                        {
+                            agentTok += childTokens;
+                        }
+                        else if (string.Equals(stepTypeName, "SYSTEM_MESSAGE", StringComparison.OrdinalIgnoreCase))
+                        {
+                            sysMsgTok += childTokens;
+                        }
+                        else
+                        {
+                            toolTok += childTokens;
+                        }
+                    }
+                }
+                else if (wireType == 1) { if (pos + 8 > buf.Length) break; pos += 8; }
+                else if (wireType == 5) { if (pos + 4 > buf.Length) break; pos += 4; }
+                else break;
+            }
+
+            if (hasChildren)
+            {
+                target.UserMessagesTokens += userTok;
+                target.AgentResponsesTokens += agentTok;
+                target.ToolCallsTokens += toolTok;
+                target.SystemMessagesTokens += sysMsgTok;
+            }
+            else
+            {
+                target.AgentResponsesTokens += groupTokens;
+            }
+        }
+        else if (tokenType == 8 || tokenType == 10) // TOKEN_TYPE_WORKFLOWS or TOKEN_TYPE_FLOWS
+        {
+            target.WorkflowsTokens += groupTokens;
+        }
+        else if (tokenType == 9) // TOKEN_TYPE_PLUGINS
+        {
+            target.PluginsTokens += groupTokens;
+        }
+        else // TOKEN_TYPE_UNSPECIFIED (0)
+        {
+            target.SystemOverheadTokens += groupTokens;
+        }
+    }
+
+    private static void ParseTokenGroupChild(ReadOnlySpan<byte> buf, out string name, out int numTokens)
+    {
+        name = string.Empty;
+        numTokens = 0;
+
+        int pos = 0;
+        while (pos < buf.Length)
+        {
+            if (!TryReadProtobufVarint(buf, ref pos, out ulong tag)) break;
+            int fieldNum = (int)(tag >> 3);
+            int wireType = (int)(tag & 0x07);
+
+            if (wireType == 0)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong val)) break;
+                if (fieldNum == 3) numTokens = (int)val;
+            }
+            else if (wireType == 2)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong len)) break;
+                if (len > (ulong)(buf.Length - pos)) break;
+                var sub = buf.Slice(pos, (int)len);
+                pos += (int)len;
+
+                if (fieldNum == 1 && sub.Length > 0)
+                {
+                    try { name = System.Text.Encoding.UTF8.GetString(sub); } catch { }
+                }
+            }
+            else if (wireType == 1) { if (pos + 8 > buf.Length) break; pos += 8; }
+            else if (wireType == 5) { if (pos + 4 > buf.Length) break; pos += 4; }
+            else break;
+        }
+    }
+
+    private static string? TryExtractStringField(ReadOnlySpan<byte> buf, int targetFieldNum)
+    {
+        int pos = 0;
+        while (pos < buf.Length)
+        {
+            if (!TryReadProtobufVarint(buf, ref pos, out ulong tag)) break;
+            int fieldNum = (int)(tag >> 3);
+            int wireType = (int)(tag & 0x07);
+
+            if (wireType == 0)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out _)) break;
+            }
+            else if (wireType == 2)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong len)) break;
+                if (len > (ulong)(buf.Length - pos)) break;
+                var sub = buf.Slice(pos, (int)len);
+                pos += (int)len;
+
+                if (fieldNum == targetFieldNum && sub.Length > 0)
+                {
+                    try { return System.Text.Encoding.UTF8.GetString(sub).Trim(); } catch { return null; }
+                }
+            }
+            else if (wireType == 1) { if (pos + 8 > buf.Length) break; pos += 8; }
+            else if (wireType == 5) { if (pos + 4 > buf.Length) break; pos += 4; }
+            else break;
+        }
+        return null;
+    }
 }
+

@@ -149,13 +149,17 @@
                                  </Grid.RowDefinitions>
 
                                  <!-- Title Row -->
-                                 <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                     <Viewbox Width="13" Height="13" VerticalAlignment="Center">
+                                 <Grid Grid.Row="0" ColumnSpacing="6" VerticalAlignment="Center">
+                                     <Grid.ColumnDefinitions>
+                                         <ColumnDefinition Width="Auto" />
+                                         <ColumnDefinition Width="*" />
+                                     </Grid.ColumnDefinitions>
+                                     <Viewbox Grid.Column="0" Width="13" Height="13" VerticalAlignment="Center">
                                          <Path Data="M12 2C10.5 2 9 5 7.5 9C6 13 4 19 3 22H8C8.5 20 9.5 17 10.5 14C11 13 11.5 12.5 12 12.5C12.5 12.5 13 13 13.5 14C14.5 17 15.5 20 16 22H21C20 19 18 13 16.5 9C15 5 13.5 2 12 2Z"
                                                Fill="{StaticResource AgyLogoGradientBrush}" Stretch="Uniform" />
                                      </Viewbox>
-                                     <TextBlock Text="{x:Bind Title, Mode=OneWay}" FontSize="{StaticResource AgyFontSizeBodyLarge}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind Title, Mode=OneWay}" />
-                                 </StackPanel>
+                                     <TextBlock Grid.Column="1" Text="{x:Bind Title, Mode=OneWay}" FontSize="{StaticResource AgyFontSizeBodyLarge}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" ToolTipService.ToolTip="{x:Bind Title, Mode=OneWay}" />
+                                 </Grid>
 
                                  <!-- Footer Row: Action Pair (Pin + Trash) + Date/Steps -->
                                  <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="-3,0,0,0">

@@ -281,7 +281,11 @@ public sealed partial class MainWindow : Window
             if (System.Threading.Interlocked.CompareExchange(ref _isWorkingStateWatchdogRunning, 1, 0) != 0)
                 return;
 
-            var sessions = _terminalSessions.ToArray();
+            // ConPTYTerm ist eine WinUI 3 DependencyProperty auf EasyTerminalControl und MUSS zwingend
+            // auf dem UI-Thread ausgelesen werden (sonst COMException 0x8001010E RPC_E_WRONG_THREAD im Background-Task).
+            var sessionSnapshots = _terminalSessions
+                .Select(ts => (Session: ts, ConPty: ts.Control?.ConPTYTerm))
+                .ToArray();
             string? activeTermId = _activeTerminalId;
             bool canRefreshBadge = _lastApiSuccess && !_isHealthCheckRunning;
             bool lastRenderedRunning = _lastRenderedTurnRunning;
@@ -290,13 +294,13 @@ public sealed partial class MainWindow : Window
             {
                 try
                 {
-                    var stateUpdates = new List<(string Id, bool IsWorking, string? LogMsg)>();
+                    var stateUpdates = new List<(string Id, bool IsWorking, int CompletedStepIdx, bool ForceReset, string? LogMsg)>();
                     Exception? schemaWarning = null;
                     bool anyChangedToWorking = false;
 
-                    foreach (var ts in sessions)
+                    foreach (var (ts, conPty) in sessionSnapshots)
                     {
-                        if (ts.Control?.ConPTYTerm == null || !ts.IsUsed) continue;
+                        if (conPty == null || !ts.IsUsed) continue;
 
                         // 1. Wenn eine ConversationId vorhanden ist: Native SQLite-Prüfung als Single Source of Truth
                         if (!string.IsNullOrEmpty(ts.ConversationId))
@@ -312,19 +316,20 @@ public sealed partial class MainWindow : Window
                                 // Sofortiger Zero-CPU Presence-Lock Notanker: Wenn Lock-Datei existiert, aber entsperrt ist, ist der CLI-Prozess tot
                                 if (ts.IsWorking && Services.DatabaseService.HasPresenceLockFile(ts.ConversationId) && !Services.DatabaseService.IsPresenceLocked(ts.ConversationId))
                                 {
-                                    stateUpdates.Add((ts.Id, false, $"[WorkingStateWatchdog] Immediate Presence-Lock release detected for session {ts.Id} ('{ts.Title}'). Resetting to idle."));
+                                    stateUpdates.Add((ts.Id, false, native.CompletedStepIdx, true, $"[WorkingStateWatchdog] Immediate Presence-Lock release detected for session {ts.Id} ('{ts.Title}'). Resetting to idle."));
                                     continue;
                                 }
 
                                 // Karenzzeit direkt nach dem Absenden eines Prompts (bevor agy.exe den neuen Schritt in SQLite persistiert):
-                                if (!native.IsWorking && (DateTime.UtcNow - ts.LastPromptDispatchedUtc).TotalMilliseconds <= 3000)
+                                if (!native.IsWorking && ShouldIgnoreIdleDuringDispatchGrace(ts, native.CompletedStepIdx))
                                 {
                                     continue;
                                 }
 
-                                if (ts.IsWorking != native.IsWorking)
+                                bool hasNewCompletedStep = !native.IsWorking && native.CompletedStepIdx >= 0 && native.CompletedStepIdx != ts.LastSeenCompletedStepIdx;
+                                if (ts.IsWorking != native.IsWorking || (!native.IsWorking && ts.HasPendingTurn) || hasNewCompletedStep)
                                 {
-                                    stateUpdates.Add((ts.Id, native.IsWorking, $"[WorkingStateWatchdog] Native sync for session {ts.Id} ('{ts.Title}'): IsWorking -> {native.IsWorking} ({native.Details})"));
+                                    stateUpdates.Add((ts.Id, native.IsWorking, native.CompletedStepIdx, false, $"[WorkingStateWatchdog] Native sync for session {ts.Id} ('{ts.Title}'): IsWorking -> {native.IsWorking} ({native.Details})"));
                                     if (native.IsWorking) anyChangedToWorking = true;
                                 }
 
@@ -342,7 +347,7 @@ public sealed partial class MainWindow : Window
                             {
                                 if (!ts.IsWorking)
                                 {
-                                    stateUpdates.Add((ts.Id, true, $"[WorkingStateWatchdog] Protobuf fallback sync (active children) for session {ts.Id} ('{ts.Title}'): IsWorking -> true"));
+                                    stateUpdates.Add((ts.Id, true, -1, false, $"[WorkingStateWatchdog] Protobuf fallback sync (active children) for session {ts.Id} ('{ts.Title}'): IsWorking -> true"));
                                     anyChangedToWorking = true;
                                 }
                                 continue; // Verhindert vorzeitiges Abwürgen durch den nachfolgenden ConPTY-Idle-Check
@@ -353,11 +358,11 @@ public sealed partial class MainWindow : Window
                         bool isRecentlyDispatched = (DateTime.UtcNow - ts.LastPromptDispatchedUtc).TotalMilliseconds <= 5000;
                         if (isRecentlyDispatched) continue;
 
-                        bool isAtIdle = Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(ts.Control.ConPTYTerm);
+                        bool isAtIdle = Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(conPty);
 
                         if (ts.IsWorking && isAtIdle && (DateTime.UtcNow - ts.LastWorkingStateChangedUtc).TotalMilliseconds > 4000)
                         {
-                            stateUpdates.Add((ts.Id, false, $"[WorkingStateWatchdog] Detected idle prompt (Fallback) for session {ts.Id} ('{ts.Title}'). Resetting IsWorking to false."));
+                            stateUpdates.Add((ts.Id, false, -1, false, $"[WorkingStateWatchdog] Detected idle prompt (Fallback) for session {ts.Id} ('{ts.Title}'). Resetting IsWorking to false."));
                         }
                     }
 
@@ -366,7 +371,7 @@ public sealed partial class MainWindow : Window
                     if (canRefreshBadge)
                     {
                         var activeSession = !string.IsNullOrEmpty(activeTermId)
-                            ? sessions.FirstOrDefault(t => t.Id == activeTermId)
+                            ? sessionSnapshots.FirstOrDefault(x => x.Session.Id == activeTermId).Session
                             : null;
                         bool isActiveWorking = (activeSession?.IsWorking == true) || anyChangedToWorking || stateUpdates.Any(u => u.Id == activeTermId);
                         if (isActiveWorking || lastRenderedRunning)
@@ -414,7 +419,7 @@ public sealed partial class MainWindow : Window
                                     {
                                         TelemetryLogger.Log(upd.LogMsg);
                                     }
-                                    SetTerminalWorkingState(upd.Id, upd.IsWorking);
+                                    SetTerminalWorkingState(upd.Id, upd.IsWorking, upd.CompletedStepIdx, upd.ForceReset);
                                     if (!upd.IsWorking)
                                     {
                                         anyFinishedWorking = true;

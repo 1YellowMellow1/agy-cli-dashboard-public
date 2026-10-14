@@ -219,24 +219,37 @@
                         <!-- Active Project Git Info & Push Button -->
                         <Border Background="{StaticResource AgySurfaceBg}" BorderBrush="{StaticResource AgyBorderDefault}" BorderThickness="1" CornerRadius="{StaticResource AgyRadiusXl}" Padding="10">
                             <StackPanel Spacing="6">
-                                <Grid>
-                                    <Button x:Name="BtnProjectHeaderLink" AllowFocusOnInteraction="False" Click="BtnProjectHeaderLink_Click" Background="Transparent" BorderThickness="0" Padding="0" HorizontalAlignment="Left" VerticalAlignment="Center" ToolTipService.ToolTip="Repository im Browser öffnen (oder Remote verknüpfen)">
-                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" x:Name="BtnProjectHeaderLink" AllowFocusOnInteraction="False" Click="BtnProjectHeaderLink_Click" Background="Transparent" BorderThickness="0" Padding="0" HorizontalAlignment="Left" HorizontalContentAlignment="Left" VerticalAlignment="Center" ToolTipService.ToolTip="Repository im Browser öffnen (oder Remote verknüpfen)">
+                                        <Grid ColumnSpacing="6" VerticalAlignment="Center">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
                                             <!-- GitHub Logo -->
-                                            <ImageIcon Source="ms-appx:///Assets/Icons/github.svg" Width="13" Height="13" />
-                                            <TextBlock x:Name="TxtActiveProject" Text="Projekt" FontSize="{StaticResource AgyFontSizeSubtitle}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" />
-                                            <Ellipse x:Name="DotGitRemote" Width="6" Height="6" Fill="{StaticResource AgyStatusSuccess}" VerticalAlignment="Center" ToolTipService.ToolTip="Git Remote Status" />
-                                        </StackPanel>
+                                            <ImageIcon Grid.Column="0" Source="ms-appx:///Assets/Icons/github.svg" Width="13" Height="13" />
+                                            <TextBlock Grid.Column="1" x:Name="TxtActiveProject" Text="Projekt" FontSize="{StaticResource AgyFontSizeSubtitle}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" TextTrimming="CharacterEllipsis" />
+                                            <Ellipse Grid.Column="2" x:Name="DotGitRemote" Width="6" Height="6" Fill="{StaticResource AgyStatusSuccess}" VerticalAlignment="Center" ToolTipService.ToolTip="Git Remote Status" />
+                                        </Grid>
                                     </Button>
-                                    <Button x:Name="BtnEditRemote" AllowFocusOnInteraction="False" Click="BtnEditRemote_Click" Tag="Repository Link Bearbeiten" HorizontalAlignment="Right" Width="24" Height="24" Padding="0" Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="Repository-Link hinzufügen / bearbeiten">
+                                    <Button Grid.Column="1" x:Name="BtnEditRemote" AllowFocusOnInteraction="False" Click="BtnEditRemote_Click" Tag="Repository Link Bearbeiten" HorizontalAlignment="Right" Width="24" Height="24" Padding="0" Background="Transparent" BorderThickness="0" ToolTipService.ToolTip="Repository-Link hinzufügen / bearbeiten">
                                         <!-- Lucide edit-3 -->
                                         <ImageIcon Source="ms-appx:///Assets/Icons/edit-3.svg" Width="12" Height="12" />
                                     </Button>
                                 </Grid>
 
-                                <Grid>
-                                    <TextBlock x:Name="TxtActiveProjectLastUpdate" Text="Update: --" FontSize="{StaticResource AgyFontSizeMicro}" Foreground="{StaticResource AgyTextSubtle}" FontFamily="Consolas" VerticalAlignment="Center" />
-                                    <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Right">
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" x:Name="TxtActiveProjectLastUpdate" Text="Update: --" FontSize="{StaticResource AgyFontSizeMicro}" Foreground="{StaticResource AgyTextSubtle}" FontFamily="Consolas" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" HorizontalAlignment="Right">
                                         <Button Style="{StaticResource AgySurfaceButtonStyle}" x:Name="BtnAutoPush" Click="BtnAutoPush_Click" Tag="Auto Push" Height="24" Padding="6,0" CornerRadius="{StaticResource AgyRadiusSm}" ToolTipService.ToolTip="Auto-Backup: Erstellt alle 30 Min. automatisch einen Git-Commit und pusht zu Remote">
                                             <StackPanel Orientation="Horizontal" Spacing="4">
                                                 <Ellipse x:Name="DotAutoPush" Width="5" Height="5" Fill="{StaticResource AgyStatusSuccess}" VerticalAlignment="Center" />
@@ -373,7 +386,7 @@
 
                         <!-- Header Bar with Back Button & Refresh -->
                         <Border Grid.Row="0" Background="{StaticResource AgyHeaderBg}" BorderBrush="{StaticResource AgyBorderDefault}" BorderThickness="0,0,0,1" Padding="12,10">
-                            <Grid>
+                            <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
@@ -381,17 +394,21 @@
                                 </Grid.ColumnDefinitions>
 
                                 <!-- Back Button -->
-                                <Button Style="{StaticResource AgySubtleAccentButtonStyle}" Click="BtnCloseSystemCheckPanel_Click" Height="30" Padding="8,0" ToolTipService.ToolTip="Zurück zur Sidebar">
+                                <Button Grid.Column="0" Style="{StaticResource AgySubtleAccentButtonStyle}" Click="BtnCloseSystemCheckPanel_Click" Height="30" Padding="8,0" ToolTipService.ToolTip="Zurück zur Sidebar">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <TextBlock Text="← Zurück" FontSize="{StaticResource AgyFontSizeSubtitle}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextPrimary}" />
                                     </StackPanel>
                                 </Button>
 
                                 <!-- Panel Title -->
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                    <ImageIcon Source="ms-appx:///Assets/Icons/shield-check.svg" Width="16" Height="16" UseLayoutRounding="True" />
-                                    <TextBlock Text="SYSTEM VORAUSSETZUNGEN" FontSize="{StaticResource AgyFontSizeSubtitle}" FontWeight="Bold" Foreground="{StaticResource AgyTextSecondary}" CharacterSpacing="20" />
-                                </StackPanel>
+                                <Grid Grid.Column="1" ColumnSpacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <ImageIcon Grid.Column="0" Source="ms-appx:///Assets/Icons/shield-check.svg" Width="16" Height="16" UseLayoutRounding="True" />
+                                    <TextBlock Grid.Column="1" Text="SYSTEM VORAUSSETZUNGEN" FontSize="{StaticResource AgyFontSizeSubtitle}" FontWeight="Bold" Foreground="{StaticResource AgyTextSecondary}" CharacterSpacing="20" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                </Grid>
 
                                 <!-- Refresh Button -->
                                 <Button Style="{StaticResource AgySubtleAccentButtonStyle}" x:Name="BtnRefreshSystemCheck" Grid.Column="2" Click="BtnRefreshSystemCheck_Click" Width="30" Height="30" ToolTipService.ToolTip="Prüfung erneut ausführen">
@@ -418,14 +435,14 @@
 
                         <!-- Header Bar with Back Button -->
                         <Border Grid.Row="0" Background="{StaticResource AgyHeaderBg}" BorderBrush="{StaticResource AgyBorderDefault}" BorderThickness="0,0,0,1" Padding="12,10">
-                            <Grid>
+                            <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
 
                                 <!-- Navigation & Actions (Back + New Chat) -->
-                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <Button Style="{StaticResource AgySubtleAccentButtonStyle}" x:Name="BtnCloseCustomPromptPanel" Click="BtnCloseCustomPromptPanel_Click" Height="30" Padding="8,0" ToolTipService.ToolTip="Zurück zur Sidebar">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <TextBlock Text="← Zurück" FontSize="{StaticResource AgyFontSizeSubtitle}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextPrimary}" />
@@ -437,15 +454,20 @@
                                 </StackPanel>
 
                                 <!-- Panel Title, Project Badge & Info -->
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <Button Style="{StaticResource AgyGhostButtonStyle}" Width="20" Height="20" CornerRadius="10" ToolTipService.ToolTip="Bedienung:&#x0a;• Linksklick auf Karte: Prompt direkt ausführen oder an Chattext anhängen&#x0a;• Stift-Icon: Button bearbeiten&#x0a;• Papierkorb-Icon: Button löschen&#x0a;• Toolbar-Stern: Führt immer den 1. Prompt aus">
+                                <Grid Grid.Column="1" ColumnSpacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0" Style="{StaticResource AgyGhostButtonStyle}" Width="20" Height="20" CornerRadius="10" ToolTipService.ToolTip="Bedienung:&#x0a;• Linksklick auf Karte: Prompt direkt ausführen oder an Chattext anhängen&#x0a;• Stift-Icon: Button bearbeiten&#x0a;• Papierkorb-Icon: Button löschen&#x0a;• Toolbar-Stern: Führt immer den 1. Prompt aus">
                                         <TextBlock Text="?" FontSize="{StaticResource AgyFontSizeMicro}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextMuted}" VerticalAlignment="Center" HorizontalAlignment="Center" />
                                     </Button>
-                                    <TextBlock x:Name="TxtCustomPromptPanelTitle" Text="CUSTOM PROMPTS" FontSize="{StaticResource AgyFontSizeSubtitle}" FontWeight="Bold" Foreground="{StaticResource AgyTextSecondary}" CharacterSpacing="6" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                    <Border Background="{StaticResource AgyAccentSubtle}" BorderBrush="{StaticResource AgyBorderDefault}" BorderThickness="1" CornerRadius="{StaticResource AgyRadiusSm}" Padding="6,2" VerticalAlignment="Center">
-                                        <TextBlock x:Name="TxtCustomPromptProjectBadge" Text="Projekt" FontSize="{StaticResource AgyFontSizeCaption}" FontFamily="Consolas" FontWeight="SemiBold" Foreground="{StaticResource AgyAccentLight}" />
+                                    <TextBlock Grid.Column="1" x:Name="TxtCustomPromptPanelTitle" Text="CUSTOM PROMPTS" FontSize="{StaticResource AgyFontSizeSubtitle}" FontWeight="Bold" Foreground="{StaticResource AgyTextSecondary}" CharacterSpacing="6" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                    <Border Grid.Column="2" Background="{StaticResource AgyAccentSubtle}" BorderBrush="{StaticResource AgyBorderDefault}" BorderThickness="1" CornerRadius="{StaticResource AgyRadiusSm}" Padding="6,2" VerticalAlignment="Center" MaxWidth="130">
+                                        <TextBlock x:Name="TxtCustomPromptProjectBadge" Text="Projekt" FontSize="{StaticResource AgyFontSizeCaption}" FontFamily="Consolas" FontWeight="SemiBold" Foreground="{StaticResource AgyAccentLight}" TextTrimming="CharacterEllipsis" />
                                     </Border>
-                                </StackPanel>
+                                </Grid>
                             </Grid>
                         </Border>
 
@@ -458,18 +480,18 @@
 
                             <!-- Top Actions Bar -->
                             <Border Grid.Row="0" Padding="14,12,14,8" Background="Transparent">
-                                <Grid>
+                                <Grid ColumnSpacing="10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
 
-                                    <StackPanel VerticalAlignment="Center">
-                                        <TextBlock Text="Schnellstart-Buttons:" FontSize="{StaticResource AgyFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextStrong}" />
-                                        <TextBlock Text="Klicke auf einen Button, um ihn sofort auszuführen." FontSize="{StaticResource AgyFontSizeMicro}" Foreground="{StaticResource AgyTextMuted}" />
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                                        <TextBlock Text="Schnellstart-Buttons:" FontSize="{StaticResource AgyFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextStrong}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="Klicke auf einen Button, um ihn sofort auszuführen." FontSize="{StaticResource AgyFontSizeMicro}" Foreground="{StaticResource AgyTextMuted}" TextWrapping="Wrap" />
                                     </StackPanel>
 
-                                    <Button Style="{StaticResource AgyPrimaryButtonStyle}" x:Name="BtnAddCustomPrompt" Grid.Column="1" Click="BtnAddCustomPrompt_Click" Padding="10,6" ToolTipService.ToolTip="Neuen Custom Button anlegen">
+                                    <Button Style="{StaticResource AgyPrimaryButtonStyle}" x:Name="BtnAddCustomPrompt" Grid.Column="1" Click="BtnAddCustomPrompt_Click" Padding="10,6" VerticalAlignment="Center" ToolTipService.ToolTip="Neuen Custom Button anlegen">
                                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                             <TextBlock Text="+" FontSize="{StaticResource AgyFontSizeBodyLarge}" FontWeight="Bold" Foreground="White" />
                                             <TextBlock Text="Neuer Button" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="SemiBold" Foreground="White" />
@@ -488,8 +510,8 @@
                                     <!-- Getrennte Kategorie: Seltene Tiefen-Audits & Spezial-Analysen -->
                                     <Border Height="1" Background="{StaticResource AgyBorderDefault}" Margin="0,6,0,2" />
                                     <StackPanel Spacing="2" Margin="0,2,0,2">
-                                        <TextBlock Text="Tiefen-Audits &amp; Spezial-Analysen:" FontSize="{StaticResource AgyFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextStrong}" />
-                                        <TextBlock Text="Seltene Groß-Audits – Klick zum sofortigen Starten oder Anhängen." FontSize="{StaticResource AgyFontSizeMicro}" Foreground="{StaticResource AgyTextMuted}" />
+                                        <TextBlock Text="Tiefen-Audits &amp; Spezial-Analysen:" FontSize="{StaticResource AgyFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextStrong}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="Seltene Groß-Audits – Klick zum sofortigen Starten oder Anhängen." FontSize="{StaticResource AgyFontSizeMicro}" Foreground="{StaticResource AgyTextMuted}" TextWrapping="Wrap" />
                                     </StackPanel>
                                     <StackPanel x:Name="PnlRareAuditCardsList" Spacing="8">
                                         <!-- Dynamically generated rare audit cards -->
@@ -925,15 +947,19 @@
                                     <Border Padding="16,14">
                                         <StackPanel Spacing="10">
                                             <!-- Header: Model Info & Status Badge -->
-                                            <Grid>
+                                            <Grid ColumnSpacing="8">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
-                                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                    <TextBlock Text="⚡" FontSize="{StaticResource AgyFontSizeBodyLarge}" VerticalAlignment="Center" />
-                                                    <TextBlock x:Name="TxtTokenFlyoutModelName" Text="Modell-Kontext" FontWeight="SemiBold" FontSize="{StaticResource AgyFontSizeBodyLarge}" Foreground="{StaticResource AgyTextPrimary}" VerticalAlignment="Center" />
-                                                </StackPanel>
+                                                <Grid Grid.Column="0" ColumnSpacing="8" VerticalAlignment="Center">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" Text="⚡" FontSize="{StaticResource AgyFontSizeBodyLarge}" VerticalAlignment="Center" />
+                                                    <TextBlock Grid.Column="1" x:Name="TxtTokenFlyoutModelName" Text="Modell-Kontext" FontWeight="SemiBold" FontSize="{StaticResource AgyFontSizeBodyLarge}" Foreground="{StaticResource AgyTextPrimary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                </Grid>
                                                 <Border Grid.Column="1" x:Name="BdrTokenFlyoutStatusBadge" Background="#1A10B981" CornerRadius="{StaticResource AgyRadiusSm}" Padding="8,3" VerticalAlignment="Center">
                                                     <TextBlock x:Name="TxtTokenFlyoutStatusLevel" Text="Optimal" FontSize="{StaticResource AgyFontSizeMicro}" FontWeight="SemiBold" Foreground="{StaticResource AgyStatusSuccess}" />
                                                 </Border>
@@ -941,9 +967,13 @@
 
                                             <!-- Token Meter Numbers & Progress Bar -->
                                             <StackPanel Spacing="5">
-                                                <Grid>
-                                                    <TextBlock x:Name="TxtTokenFlyoutUsageNumbers" Text="0 / 1.048.576 Tokens" FontSize="{StaticResource AgyFontSizeCaption}" Foreground="{StaticResource AgyTextSecondary}" FontFamily="Consolas" />
-                                                    <TextBlock x:Name="TxtTokenFlyoutRatio" Text="0.0%" HorizontalAlignment="Right" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextPrimary}" FontFamily="Consolas" />
+                                                <Grid ColumnSpacing="8">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Grid.Column="0" x:Name="TxtTokenFlyoutUsageNumbers" Text="0 / 1.048.576 Tokens" FontSize="{StaticResource AgyFontSizeCaption}" Foreground="{StaticResource AgyTextSecondary}" FontFamily="Consolas" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Grid.Column="1" x:Name="TxtTokenFlyoutRatio" Text="0.0%" HorizontalAlignment="Right" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextPrimary}" FontFamily="Consolas" />
                                                 </Grid>
                                                 <ProgressBar x:Name="PrgTokenFlyoutRatio" Height="5" Minimum="0" Maximum="100" Value="0" Foreground="{StaticResource AgyStatusSuccess}" Background="{StaticResource AgySurfaceBg}" CornerRadius="2" />
                                             </StackPanel>

@@ -24,6 +24,9 @@ public class TerminalTabSession
     public bool IsDocumentViewActive { get; set; } = false;
     public bool IsWorking { get; set; } = false;
     public bool HasUnreadCompletion { get; set; } = false;
+    public bool HasPendingTurn { get; set; } = false;
+    public int LastSeenCompletedStepIdx { get; set; } = -1;
+    public int DispatchedAtStepIdx { get; set; } = -1;
     public DateTime LastWorkingStateChangedUtc { get; set; } = DateTime.MinValue;
     public DateTime LastPromptDispatchedUtc { get; set; } = DateTime.MinValue;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

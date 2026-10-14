@@ -309,7 +309,7 @@ public sealed partial class MainWindow : Window
             {
                 if (sessionRef != null)
                 {
-                    SetTerminalWorkingState(sessionRef.Id, false);
+                    SetTerminalWorkingState(sessionRef.Id, false, forceReset: true);
                 }
             }
             else if (isCtrlDown && (e.Key == VirtualKey.C || e.Key == VirtualKey.Insert))
@@ -323,7 +323,7 @@ public sealed partial class MainWindow : Window
                     // Kein Text markiert -> STRG+C dient dem Abbruch des laufenden Vorgangs
                     if (sessionRef != null)
                     {
-                        SetTerminalWorkingState(sessionRef.Id, false);
+                        SetTerminalWorkingState(sessionRef.Id, false, forceReset: true);
                     }
                 }
             }
@@ -332,6 +332,10 @@ public sealed partial class MainWindow : Window
                 if (sessionRef != null)
                 {
                     sessionRef.IsUsed = true;
+                    if (e.Key == VirtualKey.Enter)
+                    {
+                        MarkTerminalPromptDispatched(sessionRef);
+                    }
                     if (sessionRef.Id == _initialTerminalId)
                     {
                         _initialTerminalId = null;
@@ -608,6 +612,43 @@ public sealed partial class MainWindow : Window
         return false;
     }
 
+    private bool IsTerminalSessionCurrentlyVisible(TerminalTabSession? session)
+    {
+        if (session == null || !string.Equals(_activeTerminalId, session.Id, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        return string.IsNullOrEmpty(_currentEditingFilePath) || session.IsDocumentViewActive;
+    }
+
+    public static bool ShouldIgnoreIdleDuringDispatchGrace(TerminalTabSession? session, int completedStepIdx = -1)
+    {
+        if (session == null) return false;
+        double elapsedMs = (DateTime.UtcNow - session.LastPromptDispatchedUtc).TotalMilliseconds;
+        if (elapsedMs > 4500) return false;
+
+        if (completedStepIdx > 0 && session.DispatchedAtStepIdx >= 0 && completedStepIdx > session.DispatchedAtStepIdx)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    public void MarkTerminalPromptDispatched(TerminalTabSession? session)
+    {
+        if (session == null) return;
+        session.IsUsed = true;
+        session.HasPromptBeenDispatched = true;
+        session.LastPromptDispatchedUtc = DateTime.UtcNow;
+        session.DispatchedAtStepIdx = string.IsNullOrEmpty(session.ConversationId) ? 0 : session.LastSeenCompletedStepIdx;
+        session.HasPendingTurn = true;
+        if (session.Id == _initialTerminalId)
+        {
+            _initialTerminalId = null;
+        }
+        SetTerminalWorkingState(session.Id, true);
+    }
+
     private void RenderWorkspaceTabs(bool force = false)
     {
         if (DispatcherQueue != null && !DispatcherQueue.HasThreadAccess)
@@ -621,9 +662,9 @@ public sealed partial class MainWindow : Window
         var sb = new System.Text.StringBuilder();
         foreach (var ts in _terminalSessions)
         {
-            bool isActive = string.IsNullOrEmpty(_currentEditingFilePath) && _activeTerminalId == ts.Id;
+            bool isActive = IsTerminalSessionCurrentlyVisible(ts);
             bool isCloseable = _terminalSessions.Count > 1;
-            sb.Append($"term:{ts.Id}:{ts.Title}:{isActive}:{isCloseable}:{ts.IsWorking}:{ts.HasUnreadCompletion};");
+            sb.Append($"term:{ts.Id}:{ts.Title}:{isActive}:{ts.IsDocumentViewActive}:{isCloseable}:{ts.IsWorking}:{ts.HasUnreadCompletion};");
         }
         foreach (var path in _openTabFilePaths)
         {
@@ -643,7 +684,7 @@ public sealed partial class MainWindow : Window
         Border? activeBorder = null;
         foreach (var ts in _terminalSessions)
         {
-            bool isTerminalActive = _activeTerminalId == ts.Id && (string.IsNullOrEmpty(_currentEditingFilePath) || ts.IsDocumentViewActive);
+            bool isTerminalActive = IsTerminalSessionCurrentlyVisible(ts);
             bool isCloseable = _terminalSessions.Count > 1;
             var termBorder = CreateWorkspaceTabBorder(ts.Title, isTerminalActive, isCloseable, tag: "terminal:" + ts.Id, agentType: ts.AgentType, isDocActive: ts.IsDocumentViewActive && isTerminalActive, isWorking: ts.IsWorking, hasUnreadCompletion: ts.HasUnreadCompletion);
             PnlWorkspaceTabs.Children.Add(termBorder);
@@ -677,13 +718,13 @@ public sealed partial class MainWindow : Window
         UpdateWorkspaceTabScrollButtons();
     }
 
-    public void SetTerminalWorkingState(string? idOrConvId, bool isWorking)
+    public void SetTerminalWorkingState(string? idOrConvId, bool isWorking, int completedStepIdx = -1, bool forceReset = false)
     {
         if (string.IsNullOrEmpty(idOrConvId)) return;
 
         if (DispatcherQueue != null && !DispatcherQueue.HasThreadAccess)
         {
-            DispatcherQueue.TryEnqueue(() => SetTerminalWorkingState(idOrConvId, isWorking));
+            DispatcherQueue.TryEnqueue(() => SetTerminalWorkingState(idOrConvId, isWorking, completedStepIdx, forceReset));
             return;
         }
 
@@ -693,33 +734,91 @@ public sealed partial class MainWindow : Window
 
         if (session == null) return;
 
-        bool isCurrentlyVisibleTerminalTab = string.IsNullOrEmpty(_currentEditingFilePath) &&
-                                             string.Equals(_activeTerminalId, session.Id, StringComparison.OrdinalIgnoreCase);
-
-        bool wasWorking = session.IsWorking;
-        if (wasWorking == isWorking)
+        if (!isWorking && !forceReset && ShouldIgnoreIdleDuringDispatchGrace(session, completedStepIdx))
         {
-            if (isCurrentlyVisibleTerminalTab && session.HasUnreadCompletion)
-            {
-                session.HasUnreadCompletion = false;
-                RenderWorkspaceTabs();
-            }
             return;
         }
 
-        session.IsWorking = isWorking;
-        session.LastWorkingStateChangedUtc = DateTime.UtcNow;
+        bool isCurrentlyVisibleTerminalTab = IsTerminalSessionCurrentlyVisible(session);
+        bool wasWorking = session.IsWorking;
+        bool prevUnread = session.HasUnreadCompletion;
 
-        if (isCurrentlyVisibleTerminalTab)
+        if (isWorking)
         {
-            session.HasUnreadCompletion = false;
+            session.IsWorking = true;
+            session.HasPendingTurn = true;
+            if (!wasWorking)
+            {
+                session.LastWorkingStateChangedUtc = DateTime.UtcNow;
+            }
+            if (isCurrentlyVisibleTerminalTab && session.HasUnreadCompletion)
+            {
+                session.HasUnreadCompletion = false;
+            }
         }
-        else if (!isWorking && wasWorking)
+        else
         {
-            session.HasUnreadCompletion = true;
+            if (forceReset)
+            {
+                session.IsWorking = false;
+                session.HasPendingTurn = false;
+                if (wasWorking)
+                {
+                    session.LastWorkingStateChangedUtc = DateTime.UtcNow;
+                }
+                if (completedStepIdx >= 0)
+                {
+                    session.LastSeenCompletedStepIdx = Math.Max(session.LastSeenCompletedStepIdx, completedStepIdx);
+                }
+                if (isCurrentlyVisibleTerminalTab)
+                {
+                    session.HasUnreadCompletion = false;
+                }
+            }
+            else
+            {
+                bool hasNewCompletedStep = completedStepIdx > 0 &&
+                                           session.LastSeenCompletedStepIdx >= 0 &&
+                                           completedStepIdx > session.LastSeenCompletedStepIdx;
+
+                bool noStepExecutedSinceDispatch = completedStepIdx >= 0 &&
+                                                   session.DispatchedAtStepIdx > 0 &&
+                                                   completedStepIdx <= session.DispatchedAtStepIdx &&
+                                                   (DateTime.UtcNow - session.LastPromptDispatchedUtc).TotalSeconds < 15;
+
+                bool turnJustCompleted = (wasWorking || session.HasPendingTurn || hasNewCompletedStep) && !noStepExecutedSinceDispatch;
+
+                session.IsWorking = false;
+                session.HasPendingTurn = false;
+                if (wasWorking)
+                {
+                    session.LastWorkingStateChangedUtc = DateTime.UtcNow;
+                }
+
+                if (completedStepIdx >= 0)
+                {
+                    session.LastSeenCompletedStepIdx = Math.Max(session.LastSeenCompletedStepIdx, completedStepIdx);
+                }
+                else if (wasWorking && isCurrentlyVisibleTerminalTab)
+                {
+                    session.LastSeenCompletedStepIdx = -1;
+                }
+
+                if (isCurrentlyVisibleTerminalTab)
+                {
+                    session.HasUnreadCompletion = false;
+                }
+                else if (turnJustCompleted)
+                {
+                    session.HasUnreadCompletion = true;
+                }
+            }
         }
 
-        RenderWorkspaceTabs();
+        if (wasWorking != session.IsWorking || prevUnread != session.HasUnreadCompletion)
+        {
+            RenderWorkspaceTabs();
+        }
     }
 
     private Border CreateWorkspaceTabBorder(string title, bool isActive, bool isCloseable, string tag, string agentType = "agy", bool isDocActive = false, bool isWorking = false, bool hasUnreadCompletion = false)
@@ -797,8 +896,12 @@ public sealed partial class MainWindow : Window
 
             var pulseStoryboard = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
             pulseStoryboard.Children.Add(anim);
-            pulseStoryboard.Begin();
+            border.Loaded += (s, e) => { try { pulseStoryboard.Begin(); } catch { } };
             border.Unloaded += (s, e) => { try { pulseStoryboard.Stop(); } catch { } };
+            if (border.IsLoaded)
+            {
+                try { pulseStoryboard.Begin(); } catch { }
+            }
         }
 
         string displayTitle = title ?? "Unbenannt";
@@ -1146,7 +1249,7 @@ public sealed partial class MainWindow : Window
         {
             foreach (var ts in _terminalSessions)
             {
-                bool isActive = string.IsNullOrEmpty(_currentEditingFilePath) && _activeTerminalId == ts.Id;
+                bool isActive = IsTerminalSessionCurrentlyVisible(ts);
                 bool hasUnread = ts.HasUnreadCompletion && !isActive && !ts.IsWorking;
                 string iconPath = string.Equals(ts.AgentType, "clawcode", StringComparison.OrdinalIgnoreCase)
                     ? "ms-appx:///Assets/Icons/clawcode-logo.svg"
@@ -1406,6 +1509,7 @@ public sealed partial class MainWindow : Window
         _currentEditingFilePath = filePath;
         foreach (var ts in _terminalSessions)
         {
+            ts.IsDocumentViewActive = false;
             ts.Control.Visibility = Visibility.Collapsed;
             ts.Control.Width = 0;
             ts.Control.Height = 0;
@@ -1419,6 +1523,7 @@ public sealed partial class MainWindow : Window
         if (TerminalContainer != null) TerminalContainer.Visibility = Visibility.Collapsed;
         if (EditorContainer != null) EditorContainer.Visibility = Visibility.Visible;
         if (UcEditor != null) UcEditor.Visibility = Visibility.Visible;
+        UpdateWorkspaceModeButton(isDocumentMode: false);
         RenderWorkspaceTabs();
     }
 

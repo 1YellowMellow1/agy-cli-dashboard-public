@@ -73,7 +73,7 @@ public sealed partial class MainWindow : Window
     private static readonly SolidColorBrush TokenGreenBadgeBgBrush = new(Windows.UI.Color.FromArgb(30, 16, 185, 129));
     private static readonly SolidColorBrush TokenAmberBadgeBgBrush = new(Windows.UI.Color.FromArgb(30, 245, 158, 11));
     private static readonly SolidColorBrush TokenRedBadgeBgBrush = new(Windows.UI.Color.FromArgb(30, 239, 68, 68));
-    private readonly ConcurrentDictionary<string, (long Length, DateTime LastWriteUtc, int Tokens, bool IsExactServerUsage, int UserTokens, int AgentTokens, int ToolTokens)> _transcriptTokensCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, (long Length, DateTime LastWriteUtc, long DbLength, DateTime DbLastWriteUtc, int Tokens, bool IsExactServerUsage, int UserTokens, int AgentTokens, int ToolTokens, Services.DatabaseService.NativeContextBreakdown? NativeBreakdown)> _transcriptTokensCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _transcriptRefreshGates = new(StringComparer.OrdinalIgnoreCase);
     private int _cachedStagedAttachmentTokens = 0;
 
@@ -580,9 +580,12 @@ public sealed partial class MainWindow : Window
             var targetSession = _terminalSessions.FirstOrDefault(t => t.Id == targetSessionId);
             if (targetSession != null)
             {
-                targetSession.LastPromptDispatchedUtc = DateTime.UtcNow;
+                MarkTerminalPromptDispatched(targetSession);
             }
-            SetTerminalWorkingState(targetSessionId, true);
+            else
+            {
+                SetTerminalWorkingState(targetSessionId, true);
+            }
         }
 
         // Fokus nur zurückgeben, wenn der Benutzer noch auf demselben Tab ist
@@ -698,15 +701,12 @@ public sealed partial class MainWindow : Window
             _initialTerminalId = null;
             if (activeSession != null)
             {
-                activeSession.IsUsed = true;
-                activeSession.HasPromptBeenDispatched = true;
-                activeSession.LastPromptDispatchedUtc = DateTime.UtcNow;
                 if (!string.IsNullOrEmpty(tabTitle) && (activeSession.Title == "Neuer Chat" || string.IsNullOrWhiteSpace(activeSession.Title)))
                 {
                     activeSession.Title = tabTitle;
                     RenderWorkspaceTabs();
                 }
-                SetTerminalWorkingState(activeSession.Id, true);
+                MarkTerminalPromptDispatched(activeSession);
             }
             _lastPromptSendTime = DateTime.Now;
             return true;
@@ -2008,6 +2008,7 @@ public sealed partial class MainWindow : Window
             int cachedUserTokens = 0;
             int cachedAgentTokens = 0;
             int cachedToolTokens = 0;
+            Services.DatabaseService.NativeContextBreakdown? cachedNativeBreakdown = null;
             if (activeSession != null && !string.IsNullOrEmpty(activeSession.ConversationId))
             {
                 string brainPath = ResolveActiveTranscriptPath(activeSession.ConversationId);
@@ -2018,8 +2019,9 @@ public sealed partial class MainWindow : Window
                     cachedUserTokens = cached.UserTokens;
                     cachedAgentTokens = cached.AgentTokens;
                     cachedToolTokens = cached.ToolTokens;
+                    cachedNativeBreakdown = cached.NativeBreakdown;
                 }
-                else if (File.Exists(brainPath))
+                else
                 {
                     // Asynchronously load history tokens in background without blocking UI thread
                     _ = RefreshTranscriptTokensAsync(brainPath);
@@ -2066,7 +2068,7 @@ public sealed partial class MainWindow : Window
             int promptTextTokens = string.IsNullOrWhiteSpace(sbPrompt.ToString()) ? 0 : (int)Math.Ceiling(sbPrompt.Length / 3.6);
             int promptTokens = promptTextTokens + _cachedStagedAttachmentTokens;
             
-            // If exact server usage was returned, historyTokens already contains the base system prompt & tool declarations
+            // If exact server usage / native breakdown was returned, historyTokens already contains the base system prompt & tool declarations
             int totalTokens = (isExactServerUsage && historyTokens > 0)
                 ? historyTokens + promptTokens
                 : SystemBaseTokens + historyTokens + promptTokens;
@@ -2139,7 +2141,7 @@ public sealed partial class MainWindow : Window
                 TokenPeakHoldMarker.Margin = new Thickness(0, 0, 0, Math.Max(0, _peakHoldHeight - 1));
             }
 
-            // 6. Flyout Daten aktualisieren (Kalibriert nach Antigravity CLI /context Metriken)
+            // 6. Flyout Daten aktualisieren (Echtzeit-Daten aus Antigravity SQLite /context bzw. Fallback)
             if (FlyoutTokenDetails?.IsOpen == true || isSending)
             {
                 string statusLevel = totalTokens switch
@@ -2170,17 +2172,65 @@ public sealed partial class MainWindow : Window
                         PrgTokenFlyoutRatio.Foreground = targetFgBrush;
                 }
 
-                int baseSys = isExactServerUsage ? 21400 : SystemBaseTokens;
                 var sbDetails = new StringBuilder();
-                sbDetails.Append("Kategorien (nach Antigravity /context):");
-                sbDetails.Append($"\n• System & Tools: ~{baseSys:N0} Tokens (Baseline)");
-                if (cachedAgentTokens > 0) sbDetails.Append($"\n• Agent responses: ~{cachedAgentTokens:N0} Tokens");
-                if (cachedToolTokens > 0) sbDetails.Append($"\n• Tool calls & Output: ~{cachedToolTokens:N0} Tokens");
-                if (cachedUserTokens > 0) sbDetails.Append($"\n• User messages: ~{cachedUserTokens:N0} Tokens");
-                if (promptTokens > 0) sbDetails.Append($"\n• Prompt-Entwurf: ~{promptTokens:N0} Tokens");
+                if (cachedNativeBreakdown != null && cachedNativeBreakdown.HasTokenBreakdown)
+                {
+                    var nb = cachedNativeBreakdown;
+                    if (nb.IsAfterCompaction)
+                        sbDetails.Append("Token usage by category (nach /compact):");
+                    else if (nb.IsAwaitingGeneration)
+                        sbDetails.Append("Token usage by category (Echtzeit + laufend):");
+                    else
+                        sbDetails.Append("Token usage by category (Echtzeit /context):");
 
-                double freeSpace = Math.Max(0, maxTokens - totalTokens);
-                sbDetails.Append($"\n• Free space: ~{freeSpace:N0} Tokens ({(freeSpace / maxTokens):P1})");
+                    sbDetails.Append($"\n🔵 User messages: {nb.UserMessagesTokens:N0} Tokens ({(nb.UserMessagesTokens / maxTokens):P1})");
+                    sbDetails.Append($"\n🟢 Agent responses: {nb.AgentResponsesTokens:N0} Tokens ({(nb.AgentResponsesTokens / maxTokens):P1})");
+                    sbDetails.Append($"\n🟠 Tool calls: {nb.ToolCallsTokens:N0} Tokens ({(nb.ToolCallsTokens / maxTokens):P1})");
+                    sbDetails.Append($"\n🗄️ System prompt: {nb.SystemPromptTokens:N0} Tokens ({(nb.SystemPromptTokens / maxTokens):P1})");
+                    sbDetails.Append($"\n🗄️ System tools: {nb.SystemToolsTokens:N0} Tokens ({(nb.SystemToolsTokens / maxTokens):P1})");
+                    if (nb.SystemOverheadTokens > 0)
+                        sbDetails.Append($"\n🗄️ System overhead: {nb.SystemOverheadTokens:N0} Tokens ({(nb.SystemOverheadTokens / maxTokens):P1})");
+                    if (nb.RulesTokens > 0)
+                        sbDetails.Append($"\n🗄️ Rules: {nb.RulesTokens:N0} Tokens ({(nb.RulesTokens / maxTokens):P1})");
+                    if (nb.SkillsTokens > 0)
+                        sbDetails.Append($"\n🗄️ Skills: {nb.SkillsTokens:N0} Tokens ({(nb.SkillsTokens / maxTokens):P1})");
+                    if (nb.SubagentsTokens > 0)
+                        sbDetails.Append($"\n🗄️ Subagents: {nb.SubagentsTokens:N0} Tokens ({(nb.SubagentsTokens / maxTokens):P1})");
+                    if (nb.WorkflowsTokens > 0)
+                        sbDetails.Append($"\n🗄️ Workflows: {nb.WorkflowsTokens:N0} Tokens ({(nb.WorkflowsTokens / maxTokens):P1})");
+                    if (nb.PluginsTokens > 0)
+                        sbDetails.Append($"\n🗄️ Plugins: {nb.PluginsTokens:N0} Tokens ({(nb.PluginsTokens / maxTokens):P1})");
+                    if (nb.McpToolsTokens > 0)
+                        sbDetails.Append($"\n🗄️ MCP tools: {nb.McpToolsTokens:N0} Tokens ({(nb.McpToolsTokens / maxTokens):P1})");
+                    if (nb.SystemMessagesTokens > 0)
+                        sbDetails.Append($"\n🔴 System messages: {nb.SystemMessagesTokens:N0} Tokens ({(nb.SystemMessagesTokens / maxTokens):P1})");
+                    if (promptTokens > 0)
+                        sbDetails.Append($"\n✏️ Prompt-Entwurf: ~{promptTokens:N0} Tokens ({(promptTokens / maxTokens):P1})");
+
+                    double freeSpace = Math.Max(0, maxTokens - totalTokens);
+                    sbDetails.Append($"\n▫ Free space: {freeSpace:N0} Tokens ({(freeSpace / maxTokens):P1})");
+
+                    int totalServerPrompt = nb.ServerInputTokens + nb.ServerCachedInputTokens;
+                    if (totalServerPrompt > 0 && nb.ServerCachedInputTokens > 0)
+                    {
+                        double cacheRatio = (double)nb.ServerCachedInputTokens / totalServerPrompt;
+                        sbDetails.Append($"\n⚡ Context-Cache: {nb.ServerCachedInputTokens:N0} / {totalServerPrompt:N0} Tokens ({cacheRatio:P1})");
+                    }
+                }
+                else
+                {
+                    int baseSys = isExactServerUsage ? 21400 : SystemBaseTokens;
+                    sbDetails.Append("Kategorien (Fallback-Schätzung):");
+                    sbDetails.Append($"\n• System & Tools: ~{baseSys:N0} Tokens (Baseline)");
+                    if (cachedAgentTokens > 0) sbDetails.Append($"\n• Agent responses: ~{cachedAgentTokens:N0} Tokens");
+                    if (cachedToolTokens > 0) sbDetails.Append($"\n• Tool calls & Output: ~{cachedToolTokens:N0} Tokens");
+                    if (cachedUserTokens > 0) sbDetails.Append($"\n• User messages: ~{cachedUserTokens:N0} Tokens");
+                    if (promptTokens > 0) sbDetails.Append($"\n• Prompt-Entwurf: ~{promptTokens:N0} Tokens");
+
+                    double freeSpace = Math.Max(0, maxTokens - totalTokens);
+                    sbDetails.Append($"\n• Free space: ~{freeSpace:N0} Tokens ({(freeSpace / maxTokens):P1})");
+                }
+
                 sbDetails.Append($"\n• Attention-Zonen: Optimal ≤ {greenThreshold / 1000:N0}k · Erweitert ≤ {yellowThreshold / 1000:N0}k · Kritisch > {yellowThreshold / 1000:N0}k");
                 if (!string.IsNullOrWhiteSpace(outputLimitHint))
                 {
@@ -2212,9 +2262,28 @@ public sealed partial class MainWindow : Window
         sb.Begin();
     }
 
+    private static string? ExtractConversationIdFromBrainPath(string brainPath)
+    {
+        if (string.IsNullOrEmpty(brainPath)) return null;
+        var parts = brainPath.Replace('/', '\\').Split('\\');
+        for (int i = parts.Length - 2; i >= 0; i--)
+        {
+            if (parts[i].Equals("brain", StringComparison.OrdinalIgnoreCase) && i + 1 < parts.Length)
+            {
+                return parts[i + 1];
+            }
+        }
+        return null;
+    }
+
     public async Task RefreshTranscriptTokensAsync(string brainPath)
     {
-        if (string.IsNullOrEmpty(brainPath) || !File.Exists(brainPath)) return;
+        if (string.IsNullOrEmpty(brainPath)) return;
+
+        string? convId = ExtractConversationIdFromBrainPath(brainPath);
+        bool hasBrainFile = File.Exists(brainPath);
+        bool hasDbFile = !string.IsNullOrEmpty(convId) && Services.DatabaseService.TryGetConversationDbWatermark(convId, out _, out _);
+        if (!hasBrainFile && !hasDbFile) return;
 
         var gate = _transcriptRefreshGates.GetOrAdd(brainPath, _ => new SemaphoreSlim(1, 1));
         if (!await gate.WaitAsync(0))
@@ -2226,27 +2295,86 @@ public sealed partial class MainWindow : Window
         try
         {
             bool hasChanged = false;
+            Exception? schemaWarning = null;
             await Task.Run(() =>
             {
                 try
                 {
-                    var fi = new FileInfo(brainPath);
+                    long fiLength = 0;
+                    DateTime fiLastWrite = DateTime.MinValue;
+                    if (File.Exists(brainPath))
+                    {
+                        var fi = new FileInfo(brainPath);
+                        fiLength = fi.Length;
+                        fiLastWrite = fi.LastWriteTimeUtc;
+                    }
+
+                    long dbLen = 0;
+                    DateTime dbWriteUtc = DateTime.MinValue;
+                    if (!string.IsNullOrEmpty(convId))
+                    {
+                        Services.DatabaseService.TryGetConversationDbWatermark(convId, out dbLen, out dbWriteUtc);
+                    }
+
                     if (_transcriptTokensCache.TryGetValue(brainPath, out var cached) &&
-                        cached.Length == fi.Length &&
-                        cached.LastWriteUtc == fi.LastWriteTimeUtc)
+                        cached.Length == fiLength &&
+                        cached.LastWriteUtc == fiLastWrite &&
+                        cached.DbLength == dbLen &&
+                        cached.DbLastWriteUtc == dbWriteUtc)
                     {
                         return;
                     }
 
-                    var (tokens, isExact, userTokens, agentTokens, toolTokens) = ParseHistoryTokensFromDisk(brainPath);
-                    _transcriptTokensCache[brainPath] = (fi.Length, fi.LastWriteTimeUtc, tokens, isExact, userTokens, agentTokens, toolTokens);
-                    hasChanged = true;
+                    // 1. Primär: Direkte Echtzeit-Auslese aus conversations/<convId>.db (gen_metadata TokenBreakdown + steps)
+                    if (!string.IsNullOrEmpty(convId))
+                    {
+                        var native = Services.DatabaseService.TryGetNativeContextBreakdown(convId, out schemaWarning);
+                        if (native != null && native.TotalTokens > 0)
+                        {
+                            _transcriptTokensCache[brainPath] = (
+                                fiLength,
+                                fiLastWrite,
+                                dbLen,
+                                dbWriteUtc,
+                                native.TotalTokens,
+                                true,
+                                native.UserMessagesTokens,
+                                native.AgentResponsesTokens,
+                                native.ToolCallsTokens,
+                                native);
+                            hasChanged = true;
+                            return;
+                        }
+                    }
+
+                    // 2. Fallback: Textbasiertes JSONL-Transkript parsen
+                    if (fiLength > 0)
+                    {
+                        var (tokens, isExact, userTokens, agentTokens, toolTokens) = ParseHistoryTokensFromDisk(brainPath);
+                        _transcriptTokensCache[brainPath] = (
+                            fiLength,
+                            fiLastWrite,
+                            dbLen,
+                            dbWriteUtc,
+                            tokens,
+                            isExact,
+                            userTokens,
+                            agentTokens,
+                            toolTokens,
+                            null);
+                        hasChanged = true;
+                    }
                 }
                 catch (Exception ex)
                 {
                     TelemetryLogger.Log($"[RefreshTranscriptTokensAsync Task.Run ERROR] {ex.Message}");
                 }
             });
+
+            if (schemaWarning != null)
+            {
+                NotifyNativeSchemaWarning(schemaWarning);
+            }
 
             if (hasChanged)
             {
@@ -2306,7 +2434,15 @@ public sealed partial class MainWindow : Window
             model = LoadAgyModelFromSettings();
             if (string.IsNullOrWhiteSpace(model) && activeSession != null && !string.IsNullOrEmpty(activeSession.ConversationId))
             {
-                model = LoadChatModel(activeSession.ConversationId);
+                string brainPath = ResolveActiveTranscriptPath(activeSession.ConversationId);
+                if (_transcriptTokensCache.TryGetValue(brainPath, out var cached) && !string.IsNullOrWhiteSpace(cached.NativeBreakdown?.ModelName))
+                {
+                    model = cached.NativeBreakdown.ModelName!;
+                }
+                else
+                {
+                    model = LoadChatModel(activeSession.ConversationId);
+                }
             }
         }
 

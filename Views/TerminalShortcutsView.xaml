@@ -16,16 +16,20 @@
 
         <!-- Header Bar -->
         <Border Grid.Row="0" Background="{StaticResource AgyHeaderBg}" BorderBrush="{StaticResource AgyBorderFaint}" BorderThickness="0,0,0,1" Padding="16,10">
-            <Grid>
+            <Grid ColumnSpacing="8">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <ImageIcon Source="ms-appx:///Assets/Icons/keyboard.svg" Width="18" Height="18" VerticalAlignment="Center" />
-                    <TextBlock Text="Terminal Tastenkombinationen (Shortcuts)" FontSize="{StaticResource AgyFontSizeSubtitle}" FontWeight="Bold" Foreground="{StaticResource AgyTextPrimary}" VerticalAlignment="Center" />
-                </StackPanel>
+                <Grid Grid.Column="0" ColumnSpacing="10" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <ImageIcon Grid.Column="0" Source="ms-appx:///Assets/Icons/keyboard.svg" Width="18" Height="18" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="Terminal Tastenkombinationen (Shortcuts)" FontSize="{StaticResource AgyFontSizeSubtitle}" FontWeight="Bold" Foreground="{StaticResource AgyTextPrimary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                </Grid>
 
                 <Button Style="{StaticResource AgyGhostButtonStyle}" Grid.Column="1" Click="BtnCloseShortcuts_Click" Width="30" Height="30" BorderThickness="0" ToolTipService.ToolTip="Schließen (Esc)">
                     <ImageIcon Source="ms-appx:///Assets/Icons/x.svg" Width="14" Height="14" />
@@ -35,16 +39,11 @@
 
         <!-- Subtitle & Quick Search -->
         <Border Grid.Row="1" Background="{StaticResource AgySurfaceBg}" BorderBrush="{StaticResource AgyBorderFaint}" BorderThickness="0,0,0,1" Padding="16,10">
-            <Grid ColumnSpacing="12">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="260" />
-                </Grid.ColumnDefinitions>
+            <StackPanel Spacing="8">
+                <TextBlock Text="Die wichtigsten Tastenkombinationen für das Terminal helfen beim schnellen Navigieren, Suchen und Steuern von Befehlen." FontSize="{StaticResource AgyFontSizeBody}" Foreground="{StaticResource AgyTextMuted}" TextWrapping="Wrap" />
 
-                <TextBlock Grid.Column="0" Text="Die wichtigsten Tastenkombinationen für das Terminal helfen beim schnellen Navigieren, Suchen und Steuern von Befehlen." FontSize="{StaticResource AgyFontSizeBody}" Foreground="{StaticResource AgyTextMuted}" TextWrapping="Wrap" VerticalAlignment="Center" />
-
-                <TextBox Grid.Column="1" x:Name="TxtShortcutSearch" TextChanged="TxtShortcutSearch_TextChanged" PlaceholderText="Shortcuts suchen..." FontSize="{StaticResource AgyFontSizeBody}" Background="{StaticResource AgyInputBg}" Foreground="{StaticResource AgyTextPrimary}" BorderBrush="{StaticResource AgyBorderDefault}" CornerRadius="{StaticResource AgyRadiusMd}" Padding="8,4" VerticalAlignment="Center" />
-            </Grid>
+                <TextBox x:Name="TxtShortcutSearch" TextChanged="TxtShortcutSearch_TextChanged" PlaceholderText="Shortcuts suchen..." FontSize="{StaticResource AgyFontSizeBody}" Background="{StaticResource AgyInputBg}" Foreground="{StaticResource AgyTextPrimary}" BorderBrush="{StaticResource AgyBorderDefault}" CornerRadius="{StaticResource AgyRadiusMd}" Padding="8,4" HorizontalAlignment="Stretch" />
+            </StackPanel>
         </Border>
 
         <!-- Scrollable Content Area -->
@@ -279,15 +278,15 @@
 
         <!-- Footer Banner & Ask Gemini Action -->
         <Border Grid.Row="3" Background="{StaticResource AgyHeaderBg}" BorderBrush="{StaticResource AgyBorderFaint}" BorderThickness="0,1,0,0" Padding="16,10">
-            <Grid>
+            <Grid ColumnSpacing="10">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <TextBlock Grid.Column="0" Text="Möchtest du Shortcuts für eine bestimmte Shell (Bash, Zsh, PowerShell) oder OS anpassen?" FontSize="{StaticResource AgyFontSizeCaption}" Foreground="{StaticResource AgyTextMuted}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="0" Text="Möchtest du Shortcuts für eine bestimmte Shell (Bash, Zsh, PowerShell) oder OS anpassen?" FontSize="{StaticResource AgyFontSizeCaption}" Foreground="{StaticResource AgyTextMuted}" VerticalAlignment="Center" TextWrapping="Wrap" />
 
-                <Button Style="{StaticResource AgySubtleAccentButtonStyle}" Grid.Column="1" Click="BtnAskShellShortcuts_Click" Height="30" Padding="12,0" ToolTipService.ToolTip="Shell-spezifische Shortcuts im Chat erfragen">
+                <Button Style="{StaticResource AgySubtleAccentButtonStyle}" Grid.Column="1" Click="BtnAskShellShortcuts_Click" Height="30" Padding="12,0" VerticalAlignment="Center" ToolTipService.ToolTip="Shell-spezifische Shortcuts im Chat erfragen">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                         <ImageIcon Source="ms-appx:///Assets/Icons/message-square.svg" Width="12" Height="12" />
                         <TextBlock Text="Shell-Shortcuts im Chat fragen" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextPrimary}" VerticalAlignment="Center" />
