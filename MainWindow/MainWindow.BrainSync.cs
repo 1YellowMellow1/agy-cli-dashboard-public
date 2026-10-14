@@ -192,7 +192,6 @@ public sealed partial class MainWindow : Window
                         {
                             _initialTerminalId = null;
                         }
-                        _activeUiChatIds[convId] = 1;
                         SaveChatAutoReflexion(convId, unlinkedSession.IsAutoReflexionEnabled);
 
                         if (!string.IsNullOrEmpty(normChatProjDir) && Directory.Exists(normChatProjDir) &&

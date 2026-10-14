@@ -58,7 +58,7 @@ public sealed partial class MainWindow : Window
     {
         TelemetryLogger.Log($"[Click Trace] {nameof(BtnCloseEditorFile_Click)} triggered.");
         var activeSession = _terminalSessions.FirstOrDefault(t => t.Id == _activeTerminalId);
-        if (activeSession?.IsDocumentViewActive == true || _isResponseSplitOpen)
+        if (activeSession?.IsDocumentViewActive == true)
         {
             ToggleTerminalDocumentMode(forceState: false);
             return;
@@ -426,13 +426,6 @@ public sealed partial class MainWindow : Window
         OpenLastResponseInEditor();
     }
 
-    private void BtnOpenLastResponse_RightTapped(object sender, RightTappedRoutedEventArgs e)
-    {
-        TelemetryLogger.Log($"[RightTapped Trace] {nameof(BtnOpenLastResponse_RightTapped)} triggered.");
-        e.Handled = true;
-        OpenFullChatInEditor();
-    }
-
     private void BtnOpenFullChat_Click(object sender, RoutedEventArgs e)
     {
         TelemetryLogger.Log($"[Click Trace] {nameof(BtnOpenFullChat_Click)} triggered.");
@@ -536,7 +529,6 @@ public sealed partial class MainWindow : Window
         return null;
     }
 
-    private bool _isResponseSplitOpen = false;
     private bool _isEditorSplitterDragging = false;
     private double _editorSplitterStartX;
     private double _editorSplitterStartWidth;
@@ -778,7 +770,6 @@ public sealed partial class MainWindow : Window
                 }
 
                 activeSession.IsDocumentViewActive = true;
-                _isResponseSplitOpen = false;
                 _currentEditingFilePath = tempFile;
 
                 // Vollbild-Verwandlung: HWND-Terminal ausblenden, Editor auf volle 100% Breite
@@ -826,7 +817,6 @@ public sealed partial class MainWindow : Window
             else
             {
                 activeSession.IsDocumentViewActive = false;
-                _isResponseSplitOpen = false;
                 if (!string.IsNullOrEmpty(_currentEditingFilePath) && 
                     (_currentEditingFilePath.EndsWith("letzte_antwort.rtf", StringComparison.OrdinalIgnoreCase) ||
                      _currentEditingFilePath.EndsWith("chat_verlauf.rtf", StringComparison.OrdinalIgnoreCase)))
@@ -950,16 +940,6 @@ public sealed partial class MainWindow : Window
         ToggleTerminalDocumentMode();
     }
 
-    public void ToggleLastResponseSplitView()
-    {
-        ToggleTerminalDocumentMode();
-    }
-
-    public void CloseResponseSplit()
-    {
-        ToggleTerminalDocumentMode(forceState: false);
-    }
-
     public void OpenLastResponseInEditor()
     {
         ToggleTerminalDocumentMode(forceState: true);
@@ -1038,73 +1018,7 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            var sb = new StringBuilder();
-            sb.AppendLine($"# Chatverlauf: {activeSession?.Title ?? convId}");
-            sb.AppendLine();
-
-            using (var fs = new FileStream(targetFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-            using (var reader = new StreamReader(fs, Encoding.UTF8))
-            {
-                string? line;
-                while ((line = reader.ReadLine()) != null)
-                {
-                    if (string.IsNullOrWhiteSpace(line)) continue;
-                    try
-                    {
-                        using var doc = JsonDocument.Parse(line);
-                        var root = doc.RootElement;
-                        string source = root.TryGetProperty("source", out var s) ? s.GetString() ?? "" : "";
-                        string type = root.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "";
-
-                        if (root.TryGetProperty("content", out var c))
-                        {
-                            string text = c.GetString() ?? "";
-                            if (string.IsNullOrWhiteSpace(text)) continue;
-
-                            if (string.Equals(source, "USER_INPUT", StringComparison.OrdinalIgnoreCase) ||
-                                string.Equals(source, "USER_EXPLICIT", StringComparison.OrdinalIgnoreCase) ||
-                                string.Equals(type, "USER_INPUT", StringComparison.OrdinalIgnoreCase))
-                            {
-                                var match = Regex.Match(text, @"<USER_REQUEST>\s*(.*?)\s*</USER_REQUEST>", RegexOptions.Singleline);
-                                string cleanUser = match.Success ? match.Groups[1].Value.Trim() : text.Trim();
-                                sb.AppendLine("----------------------------------------");
-                                sb.AppendLine("👤 Benutzer:");
-                                sb.AppendLine();
-                                sb.AppendLine(cleanUser);
-                                sb.AppendLine();
-                            }
-                            else if (string.Equals(source, "MODEL", StringComparison.OrdinalIgnoreCase))
-                            {
-                                if (string.Equals(type, "GENERIC", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    continue; // Interne Tool-Konsolenausgaben überspringen!
-                                }
-
-                                string trimmed = text.Trim();
-                                if (trimmed.StartsWith("Created At:", StringComparison.OrdinalIgnoreCase) ||
-                                    trimmed.StartsWith("Completed At:", StringComparison.OrdinalIgnoreCase) ||
-                                    trimmed.StartsWith("The command exited", StringComparison.OrdinalIgnoreCase) ||
-                                    trimmed.StartsWith("File Path:", StringComparison.OrdinalIgnoreCase))
-                                {
-                                    continue;
-                                }
-
-                                sb.AppendLine("----------------------------------------");
-                                sb.AppendLine("🤖 KI:");
-                                sb.AppendLine();
-                                sb.AppendLine(trimmed);
-                                sb.AppendLine();
-                            }
-                        }
-                    }
-                    catch
-                    {
-                        // JSON Parsing-Toleranz bei Zeilen-Fragmenten
-                    }
-                }
-            }
-
-            string rawChat = sb.ToString();
+            var (rawChat, _) = GetFullChatHistoryMarkdown(activeSession);
             string tempDir = Path.Combine(userProfile, ".gemini", "antigravity-cli", "temp");
             Directory.CreateDirectory(tempDir);
             string tempFile = Path.Combine(tempDir, "chat_verlauf.rtf");

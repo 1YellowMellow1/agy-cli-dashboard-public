@@ -1010,7 +1010,7 @@ public sealed partial class MainWindow : Window
                 var psiLog = new ProcessStartInfo
                 {
                     FileName = "git",
-                    Arguments = "log -n 15 --format=\"%h%x1f%s%x1f%cd%x1f%an\" --date=format:\"%d.%m.%Y %H:%M\"",
+                    Arguments = "log -n 15 --format=\"%h%x1f%s%x1f%cd\" --date=format:\"%d.%m.%Y %H:%M\"",
                     WorkingDirectory = projectPath
                 };
 
@@ -1025,7 +1025,6 @@ public sealed partial class MainWindow : Window
                         string hash = parts.Length > 0 ? parts[0] : "";
                         string subject = parts.Length > 1 ? parts[1] : line;
                         string time = parts.Length > 2 ? parts[2] : "";
-                        string author = parts.Length > 3 ? parts[3] : "";
 
                         var card = CreateGitCommitCard(hash, subject, time);
                         GitPanel.Children.Add(card);

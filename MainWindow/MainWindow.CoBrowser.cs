@@ -93,10 +93,6 @@ public sealed partial class MainWindow : Window
         if (UcHeader?.BtnCoBrowserToggle != null)
         {
             UcHeader.BtnCoBrowserToggle.Background = (SolidColorBrush)Application.Current.Resources["AgyAccent"];
-            if (UcHeader.TxtCoBrowserHeader != null)
-            {
-                UcHeader.TxtCoBrowserHeader.Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextPrimary"];
-            }
         }
 
         // Chat-Verknüpfung bestimmen:
@@ -132,10 +128,6 @@ public sealed partial class MainWindow : Window
         if (UcHeader?.BtnCoBrowserToggle != null)
         {
             UcHeader.BtnCoBrowserToggle.Background = (SolidColorBrush)Application.Current.Resources["AgyAccentSubtle"];
-            if (UcHeader.TxtCoBrowserHeader != null)
-            {
-                UcHeader.TxtCoBrowserHeader.Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextSecondary"];
-            }
         }
     }
 

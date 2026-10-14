@@ -86,7 +86,6 @@ public sealed partial class MainWindow : Window
                                 {
                                     _initialTerminalId = null;
                                 }
-                                _activeUiChatIds[chat.Id] = 1;
                                 TelemetryLogger.Log($"LoadChatsAsync: Bound unlinked session {existingSession.Id} to convId '{chat.Id}'.");
                                 SaveUiStates();
                             }

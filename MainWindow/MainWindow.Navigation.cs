@@ -15,7 +15,6 @@ public sealed partial class MainWindow : Window
     private bool _isSidebarVisible = true;
     private static readonly SolidColorBrush NavHoverBgBrush = new(Windows.UI.Color.FromArgb(20, 255, 255, 255));
     private static readonly SolidColorBrush NavTransparentBrush = new(Microsoft.UI.Colors.Transparent);
-    private static readonly SolidColorBrush NavActiveFgBrush = new(Microsoft.UI.Colors.White);
 
     private void BtnToggleSidebar_Click(object sender, RoutedEventArgs e)
     {

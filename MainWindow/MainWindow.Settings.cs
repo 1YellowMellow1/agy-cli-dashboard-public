@@ -231,6 +231,7 @@ public sealed partial class MainWindow : Window
         try
         {
             _uiStates.LastSelectedProject = GetSelectedProjectName();
+            _uiStates.IsSidebarVisible = _isSidebarVisible;
 
             if (_isSessionsRestored)
             {
@@ -344,7 +345,6 @@ public sealed partial class MainWindow : Window
             {
                 Name = "Alle Projekte (Global)",
                 DisplayName = "Alle Projekte (Global)",
-                IsGlobal = true,
                 IsBoss = false
             }
         };
@@ -361,8 +361,7 @@ public sealed partial class MainWindow : Window
             {
                 Name = proj.Name,
                 DisplayName = proj.Name,
-                IsBoss = isBoss,
-                IsGlobal = false
+                IsBoss = isBoss
             });
         }
 
@@ -453,7 +452,7 @@ public sealed partial class MainWindow : Window
             }
             if (BtnLanguageToggle != null)
             {
-                ToolTipService.SetToolTip(BtnLanguageToggle, Loc.Tr("Settings.LanguageLabel", "Sprache wechseln (DE / EN)"));
+                ToolTipService.SetToolTip(BtnLanguageToggle, Loc.Tr("Toolbar.LanguageToggleTooltip", "Sprache wechseln (DE / EN)"));
             }
 
             if (TxtSettingsTitle != null) TxtSettingsTitle.Text = Loc.Tr("Settings.Title", "Projekteinstellungen");

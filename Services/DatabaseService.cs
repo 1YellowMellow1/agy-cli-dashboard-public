@@ -23,7 +23,6 @@ public class DatabaseService : IDatabaseService
     public class TranscriptCacheItem
     {
         public long LastWriteTicks { get; set; }
-        public List<string> SubagentIds { get; set; } = new();
         public string? FallbackTitle { get; set; }
         public int StepCount { get; set; }
         public DateTime? CreatedAtUtc { get; set; }
@@ -78,7 +77,6 @@ public class DatabaseService : IDatabaseService
                     dict[kvp.Key] = new TranscriptCacheItem
                     {
                         LastWriteTicks = kvp.Value.LastWriteTicks,
-                        SubagentIds = kvp.Value.SubagentIds.ToList(),
                         StepCount = kvp.Value.StepCount,
                         FallbackTitle = kvp.Value.FallbackTitle,
                         CreatedAtUtc = kvp.Value.CreatedAtUtc
@@ -103,136 +101,10 @@ public class DatabaseService : IDatabaseService
         }
     }
 
-    private static async Task<TranscriptCacheItem> ParseTranscriptFastAsync(string transcriptFilePath, string convId, long writeTicks)
-    {
-        var item = new TranscriptCacheItem
-        {
-            LastWriteTicks = writeTicks
-        };
-
-        try
-        {
-            using var fs = new FileStream(transcriptFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 8192, useAsync: true);
-            using var reader = new StreamReader(fs);
-            string? line;
-            int maxStep = 0;
-            bool hasUserInput = false;
-
-            while ((line = await reader.ReadLineAsync()) != null)
-            {
-                if (string.IsNullOrWhiteSpace(line)) continue;
-
-                // 1. Subagents detection
-                if (line.Contains("Created the following subagents:", StringComparison.OrdinalIgnoreCase) ||
-                    line.Contains("active subagent(s):", StringComparison.OrdinalIgnoreCase))
-                {
-                    var matches = SubagentConvIdRegex.Matches(line);
-                    foreach (Match m in matches)
-                    {
-                        string foundId = m.Groups[1].Value;
-                        if (!string.IsNullOrEmpty(foundId) && !string.Equals(foundId, convId, StringComparison.OrdinalIgnoreCase))
-                        {
-                            if (!item.SubagentIds.Contains(foundId, StringComparer.OrdinalIgnoreCase))
-                                item.SubagentIds.Add(foundId);
-                        }
-                    }
-                }
-                else if (line.Contains("\"name\":\"manage_subagents\"", StringComparison.OrdinalIgnoreCase) ||
-                         line.Contains("\\\"name\\\":\\\"manage_subagents\\\"", StringComparison.OrdinalIgnoreCase))
-                {
-                    var matches = SubagentManageRegex.Matches(line);
-                    foreach (Match m in matches)
-                    {
-                        string foundId = m.Groups[1].Value;
-                        if (!string.IsNullOrEmpty(foundId) && !string.Equals(foundId, convId, StringComparison.OrdinalIgnoreCase))
-                        {
-                            if (!item.SubagentIds.Contains(foundId, StringComparer.OrdinalIgnoreCase))
-                                item.SubagentIds.Add(foundId);
-                        }
-                    }
-                }
-                else if (line.Contains("\"name\":\"schedule\"", StringComparison.OrdinalIgnoreCase) ||
-                         line.Contains("\\\"name\\\":\\\"schedule\\\"", StringComparison.OrdinalIgnoreCase))
-                {
-                    var matches = SubagentTimerRegex.Matches(line);
-                    foreach (Match m in matches)
-                    {
-                        string foundId = m.Groups[1].Value;
-                        if (!string.IsNullOrEmpty(foundId) && !string.Equals(foundId, convId, StringComparison.OrdinalIgnoreCase))
-                        {
-                            if (!item.SubagentIds.Contains(foundId, StringComparer.OrdinalIgnoreCase))
-                                item.SubagentIds.Add(foundId);
-                        }
-                    }
-                }
-
-                // 2. Step index tracking & Fallback title
-                if (line.Contains("\"step_index\"", StringComparison.Ordinal) || line.Contains("\"USER_INPUT\"", StringComparison.Ordinal) || line.Contains("\"USER_EXPLICIT\"", StringComparison.Ordinal))
-                {
-                    try
-                    {
-                        using var doc = JsonDocument.Parse(line);
-                        var root = doc.RootElement;
-                        if (root.TryGetProperty("step_index", out var stepProp) && stepProp.TryGetInt32(out int s))
-                        {
-                            if (s > maxStep) maxStep = s;
-                        }
-
-                        if (!hasUserInput)
-                        {
-                            bool isUserStep = (root.TryGetProperty("type", out var typeProp) && typeProp.GetString() == "USER_INPUT") ||
-                                              (root.TryGetProperty("source", out var srcProp) && srcProp.GetString() == "USER_EXPLICIT");
-                            if (isUserStep)
-                            {
-                                if (root.TryGetProperty("created_at", out var catProp))
-                                {
-                                    if (DateTimeOffset.TryParse(catProp.GetString(), out var dto))
-                                    {
-                                        item.CreatedAtUtc = dto.UtcDateTime;
-                                    }
-                                }
-                                if (root.TryGetProperty("content", out var contentProp))
-                                {
-                                    string raw = contentProp.GetString() ?? "";
-                                    string clean = CleanUserInputToTitle(raw);
-                                    if (!string.IsNullOrWhiteSpace(clean))
-                                    {
-                                        item.FallbackTitle = clean;
-                                        hasUserInput = true;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    catch { }
-                }
-            }
-
-            item.StepCount = maxStep > 0 ? maxStep + 1 : 1;
-            if (item.CreatedAtUtc == null)
-            {
-                try { item.CreatedAtUtc = File.GetCreationTimeUtc(transcriptFilePath); } catch { }
-            }
-        }
-        catch (Exception ex)
-        {
-            TelemetryLogger.Log($"[DatabaseService] ParseTranscriptFastAsync error for {convId}: {ex.Message}");
-        }
-
-        return item;
-    }
-
     private static readonly Regex WorkspaceUriRegex = new(@"[A-Za-z]:\\[^""\n\r<\]]+|[A-Za-z]:\/[^""\n\r<\]]+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private static readonly Regex WorkspaceCleanRegex = new(@"(\.\\n|\\n- |\\n1\. | an:\\n|`.*$|' and .*$| im Detail\..*$|^s:\\n.*$|^e:\\n.*$).*", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    public static readonly Regex GuidRegex = new(
-        @"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
     public static readonly Regex SubagentConvIdRegex = new(
         @"(?:\\""|"")conversationId(?:\\""|"")\s*:\s*(?:\\""|"")([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?:\\""|"")",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    [Obsolete("send_message Recipient is often a parent conversation ID and should not be used to detect subagents.")]
-    public static readonly Regex SubagentRecipientRegex = new(
-        @"(?:\\""|"")Recipient(?:\\""|"")\s*:\s*(?:\\""|"")([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?:\\""|"")",
         RegexOptions.Compiled | RegexOptions.IgnoreCase);
     public static readonly Regex SubagentTimerRegex = new(
         @"(?:\\""|"")TimerCondition(?:\\""|"")\s*:\s*(?:\\""|"")([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?:\\""|"")",
@@ -1041,6 +913,7 @@ public class DatabaseService : IDatabaseService
         string? foundTitle = null;
         DateTime? foundCreatedAtUtc = null;
         DateTime? lastInputUtc = null;
+        int lineCount = 0;
 
         try
         {
@@ -1049,6 +922,7 @@ public class DatabaseService : IDatabaseService
             string? line;
             while ((line = reader.ReadLine()) != null)
             {
+                if (!string.IsNullOrWhiteSpace(line)) lineCount++;
                 if (!line.Contains("\"USER_INPUT\"", StringComparison.Ordinal) && !line.Contains("\"USER_EXPLICIT\"", StringComparison.Ordinal)) continue;
 
                 try
@@ -1110,7 +984,8 @@ public class DatabaseService : IDatabaseService
             var entry = _transcriptCache.GetOrAdd(convId, _ => new TranscriptCacheItem());
             if (!string.IsNullOrWhiteSpace(foundTitle)) entry.FallbackTitle = foundTitle;
             if (foundCreatedAtUtc != null) entry.CreatedAtUtc = foundCreatedAtUtc;
-            if (entry.StepCount > 0) entry.LastWriteTicks = writeTicks;
+            if (lineCount > 0) entry.StepCount = lineCount;
+            entry.LastWriteTicks = writeTicks;
             SaveTranscriptCache();
         }
 
@@ -1353,10 +1228,13 @@ public class DatabaseService : IDatabaseService
                         if (walWriteUtc > lastDbWriteUtc) lastDbWriteUtc = walWriteUtc;
                     }
                     bool isRecentStepActivity = (DateTime.UtcNow - lastDbWriteUtc).TotalMinutes < 10;
+                    bool isActiveTurnStep = stepType != 15
+                        ? isRecentStepActivity
+                        : (DateTime.UtcNow - lastDbWriteUtc).TotalSeconds < 15;
 
-                    if (stepType != 15 && status != 6 && !(idx == 0 && stepType == 101))
+                    if (status != 6 && !(idx == 0 && stepType == 101))
                     {
-                        if (idx > lastCompletedStepIdx && isRecentStepActivity)
+                        if (idx > lastCompletedStepIdx && isActiveTurnStep)
                         {
                             result.IsWorking = true;
                             result.Details = $"step={idx}, type={stepType}, status={status}, exec_last={lastCompletedStepIdx} (thinking)";
@@ -1369,7 +1247,7 @@ public class DatabaseService : IDatabaseService
                     }
                     else
                     {
-                        // stepType == 15 (Model-Response abgeschlossen) oder status == 6 (Hintergrund/Abbruch):
+                        // status == 6 (Hintergrund/Abbruch) oder initialer leerer Schritt (idx == 0, stepType == 101):
                         // Vordergrund-Schritt ist fertig; Teil 2 (conversation_summaries) prüft, ob noch Subagents/Tasks laufen.
                         result.IsWorking = false;
                     }

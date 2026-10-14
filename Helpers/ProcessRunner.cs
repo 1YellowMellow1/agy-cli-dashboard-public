@@ -85,18 +85,4 @@ public static class ProcessRunner
             return new ProcessResult(-1, string.Empty, ex.Message, false);
         }
     }
-
-    public static async Task<ProcessResult> RunAsync(string fileName, string arguments, string? workingDirectory, TimeSpan timeout, CancellationToken cancellationToken = default)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = fileName,
-            Arguments = arguments
-        };
-        if (!string.IsNullOrEmpty(workingDirectory))
-        {
-            psi.WorkingDirectory = workingDirectory;
-        }
-        return await RunAsync(psi, timeout, cancellationToken);
-    }
 }

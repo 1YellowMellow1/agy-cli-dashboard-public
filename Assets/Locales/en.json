@@ -1,16 +1,9 @@
 {
   "Nav": {
-    "Chats": "Chats",
     "ChatsTooltip": "Chats & Sessions (Ctrl+1 · New Chat, History & Subagents)",
-    "Prompts": "Prompts",
     "PromptsTooltip": "Prompt Templates (Ctrl+2 · Quick Commands & Automations)",
-    "Files": "Files",
-    "FilesTab": "Files",
     "FilesTooltip": "Project Files & Context (Ctrl+3 · Browse & Stage Files)",
-    "Docs": "Docs",
-    "DocsTab": "Docs",
     "DocsTooltip": "Project Knowledge & MCP (Ctrl+4 · Rules, Skills & Docs)",
-    "Git": "Git",
     "GitTooltip": "Git Repository & Commits (Ctrl+5 · Diff Viewer & History)"
   },
   "Chat": {
@@ -60,7 +53,6 @@
       "SelectAllTooltip": "Select all displayed chats: Selects all chat sessions in the list for batch actions.",
       "SelectNone": "None",
       "SelectNoneTooltip": "Clear selection: Clears all currently selected chat sessions.",
-      "DeleteBatch": "Delete ({0})",
       "DeleteBatchTooltip": "Delete selected chats: Opens confirmation to permanently delete all selected chats.",
       "CancelSelectTooltip": "Exit selection mode (Esc): Closes multi-select and clears all selections.",
       "SingleDeleteTitle": "Permanently delete chat?",
@@ -92,7 +84,6 @@
     },
     "Prompts": {
       "Header": "PROMPT TEMPLATES",
-      "ActiveChat": "Active Chat",
       "SearchPlaceholder": "Search prompts...",
       "RefreshTooltip": "Reload prompts"
     },
@@ -124,9 +115,7 @@
     "SortPriceAsc": "Cheapest ($ ↑)",
     "SortPriceDesc": "Most expensive ($ ↓)",
     "SortCtxDesc": "Max Context (Large → Small)",
-    "ScoreTooltip": "Toggle cost display: Relative score (0-100) vs. exact price ($ per 1M tokens)",
-    "StarTooltip": "Toggle favorite",
-    "Active": "Active"
+    "ScoreTooltip": "Toggle cost display: Relative score (0-100) vs. exact price ($ per 1M tokens)"
   },
   "Settings": {
     "Title": "Project Settings",
@@ -141,10 +130,6 @@
     "Done": "Done"
   },
   "Common": {
-    "Ready": "Ready",
-    "Copied": "Copied",
-    "Active": "Active",
-    "Inactive": "Inactive",
-    "CommunityEdition": "AGY CLI Dashboard • Community Edition"
+    "Active": "Active"
   }
 }

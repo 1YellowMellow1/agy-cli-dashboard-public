@@ -138,8 +138,7 @@ public class SystemCheckService
             Category = "C# / .NET",
             Id = "dotnet",
             Name = ".NET SDK & Desktop Runtime",
-            Description = "Nativ benötigte Laufzeitumgebung für das WinUI 3 Dashboard",
-            IconSource = "ms-appx:///Assets/Icons/cpu.svg"
+            Description = "Nativ benötigte Laufzeitumgebung für das WinUI 3 Dashboard"
         };
         ApplyVersionStatus(item, isInstalled, ver, latest,
             "Bitte installiere das .NET SDK 10.0 und die Desktop Runtime auf meinem System.",
@@ -177,8 +176,7 @@ public class SystemCheckService
             Category = "Basics",
             Id = "git",
             Name = "Git for Windows",
-            Description = "Benötigt für Git-Status, Commits, Diffing & Ripgrep-Suche",
-            IconSource = "ms-appx:///Assets/Icons/git-icon-black.svg"
+            Description = "Benötigt für Git-Status, Commits, Diffing & Ripgrep-Suche"
         };
         ApplyVersionStatus(item, isInstalled, ver, latest,
             "Bitte installiere Git for Windows auf meinem System.",
@@ -205,8 +203,7 @@ public class SystemCheckService
         {
             Id = "powershell",
             Name = "PowerShell & ExecutionPolicy",
-            Description = "Benötigt für Skripte und Build-Validierung (Validate-XamlResources)",
-            IconSource = "ms-appx:///Assets/Icons/terminal.svg"
+            Description = "Benötigt für Skripte und Build-Validierung (Validate-XamlResources)"
         };
 
         if (!hasPwsh7)
@@ -245,8 +242,7 @@ public class SystemCheckService
         {
             Id = "agy",
             Name = "Antigravity CLI (agy)",
-            Description = "Core Backend Engine für KI-Chats, Modelle & Chat-Verläufe",
-            IconSource = "ms-appx:///Assets/Icons/antigravity-logo.svg"
+            Description = "Core Backend Engine für KI-Chats, Modelle & Chat-Verläufe"
         };
 
         string agyPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy", "bin", "agy.exe");
@@ -311,8 +307,7 @@ public class SystemCheckService
             Category = "JavaScript / Node.js",
             Id = "nodejs",
             Name = "Node.js & npm / npx",
-            Description = "JavaScript/TypeScript Runtime für Web-Apps & Vite-Projekte",
-            IconSource = "ms-appx:///Assets/Icons/globe.svg"
+            Description = "JavaScript/TypeScript Runtime für Web-Apps & Vite-Projekte"
         };
         ApplyVersionStatus(item, isInstalled, ver, latest,
             "Bitte installiere Node.js (LTS) und npm auf meinem Windows-System.",
@@ -342,8 +337,7 @@ public class SystemCheckService
             Category = "Python",
             Id = "python",
             Name = "Python & pip Package Manager",
-            Description = "Python Runtime für KI-Skripte, SDKs & Datenverarbeitung",
-            IconSource = "ms-appx:///Assets/Icons/cpu.svg"
+            Description = "Python Runtime für KI-Skripte, SDKs & Datenverarbeitung"
         };
         ApplyVersionStatus(item, isInstalled, ver, latest,
             "Bitte installiere Python 3.13 und pip auf meinem Windows-System.",
@@ -370,8 +364,7 @@ public class SystemCheckService
         {
             Id = "github_cli",
             Name = "GitHub CLI (gh)",
-            Description = "Kommandozeilen-Tool für Pull Requests, Issues & Releases",
-            IconSource = "ms-appx:///Assets/Icons/git-icon-black.svg"
+            Description = "Kommandozeilen-Tool für Pull Requests, Issues & Releases"
         };
         ApplyVersionStatus(item, isInstalled, ver, latest,
             "Bitte installiere die GitHub CLI (gh) auf meinem Windows-System.",
@@ -389,8 +382,7 @@ public class SystemCheckService
             Name = "Internet-Verbindung & API Latenz",
             Description = "Live-Verbindungstest zu GitHub & OpenRouter APIs",
             LeftLabel = "STATUS",
-            RightLabel = "API LATENZ",
-            IconSource = "ms-appx:///Assets/Icons/globe.svg"
+            RightLabel = "API LATENZ"
         };
 
         try
@@ -440,8 +432,7 @@ public class SystemCheckService
         {
             Id = "gcloud",
             Name = "Google Cloud SDK (gcloud)",
-            Description = "Kommandozeilen-Tool für Google Cloud Auth & Vertex AI",
-            IconSource = "ms-appx:///Assets/Icons/globe.svg"
+            Description = "Kommandozeilen-Tool für Google Cloud Auth & Vertex AI"
         };
         ApplyVersionStatus(item, isInstalled, ver, "v578.0.0",
             "Bitte installiere das Google Cloud SDK (gcloud) auf meinem System.",
@@ -474,8 +465,7 @@ public class SystemCheckService
             LatestVersion = latestVersionDisplay,
             IsUpToDate = hasConPty,
             StatusText = hasConPty ? "Installiert" : "Update verfügbar",
-            StatusColorHex = hasConPty ? "#10B981" : "#EF4444",
-            IconSource = "ms-appx:///Assets/Icons/shield-check.svg"
+            StatusColorHex = hasConPty ? "#10B981" : "#EF4444"
         };
 
         if (!hasConPty)
@@ -507,8 +497,7 @@ public class SystemCheckService
             LatestVersion = ver,
             IsUpToDate = true,
             StatusText = "Installiert",
-            StatusColorHex = "#10B981",
-            IconSource = "ms-appx:///Assets/Icons/terminal.svg"
+            StatusColorHex = "#10B981"
         };
     }
 
@@ -533,8 +522,7 @@ public class SystemCheckService
             LatestVersion = ver,
             IsUpToDate = true,
             StatusText = "Installiert",
-            StatusColorHex = "#10B981",
-            IconSource = "ms-appx:///Assets/Icons/cpu-indigo.svg"
+            StatusColorHex = "#10B981"
         };
     }
 
@@ -565,8 +553,7 @@ public class SystemCheckService
         {
             Id = "ripgrep",
             Name = "Ripgrep Engine (rg.exe)",
-            Description = "Ultraschnelle Volltext-Code-Suche in Projektdateien",
-            IconSource = "ms-appx:///Assets/Icons/search.svg"
+            Description = "Ultraschnelle Volltext-Code-Suche in Projektdateien"
         };
         ApplyVersionStatus(item, isInstalled, ver, latest,
             "Bitte installiere Ripgrep (rg.exe) auf meinem System: winget install BurntSushi.ripgrep.MSVC",
@@ -593,8 +580,7 @@ public class SystemCheckService
         {
             Id = "fd_find",
             Name = "fd Directory Search (AGY Tool)",
-            Description = "Benötigt von AGY für ultraschnelle Dateisuche in großen Repositories",
-            IconSource = "ms-appx:///Assets/Icons/search.svg"
+            Description = "Benötigt von AGY für ultraschnelle Dateisuche in großen Repositories"
         };
         ApplyVersionStatus(item, isInstalled, ver, latest,
             "Bitte installiere fd-find (fd.exe) für noch schnellere Dateisuchen.",
@@ -639,7 +625,6 @@ public class SystemCheckService
             IsUpToDate = hasKey,
             StatusText = hasKey ? "Installiert" : "Fehlt",
             StatusColorHex = hasKey ? "#10B981" : "#F59E0B",
-            IconSource = "ms-appx:///Assets/Icons/globe.svg",
             ActionButtonText = hasKey ? string.Empty : "Konfigurieren",
             InstallPrompt = hasKey ? string.Empty : "Bitte unterstütze mich beim Konfigurieren meines OpenRouter API Keys in den Einstellungen."
         };
@@ -686,8 +671,7 @@ public class SystemCheckService
             LatestVersion = "WAL-Modus",
             IsUpToDate = !dbExists || isWal,
             StatusText = dbExists ? (isWal ? "Installiert" : "Aktiv") : "Installiert",
-            StatusColorHex = isWal || !dbExists ? "#10B981" : "#F59E0B",
-            IconSource = "ms-appx:///Assets/Icons/database.svg"
+            StatusColorHex = isWal || !dbExists ? "#10B981" : "#F59E0B"
         };
     }
 
@@ -698,8 +682,7 @@ public class SystemCheckService
             Category = "Co-Browser",
             Id = "webview2",
             Name = "Microsoft Edge WebView2 Runtime",
-            Description = "Benötigt für den integrierten KI-Co-Browser & Web-Vorschau",
-            IconSource = "ms-appx:///Assets/Icons/globe.svg"
+            Description = "Benötigt für den integrierten KI-Co-Browser & Web-Vorschau"
         };
 
         try

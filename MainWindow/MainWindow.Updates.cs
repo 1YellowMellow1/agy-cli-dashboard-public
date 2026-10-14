@@ -16,10 +16,8 @@ namespace AgyCliDashboard;
 
 public sealed partial class MainWindow : Window
 {
-    private bool _isCliUpdatePending = false;
     private string _latestCliVersion = "";
     private string _currentLocalCliVersion = "";
-    private DateTime _lastAgyExeWriteTimeUtc = DateTime.MinValue;
     private DateTime _lastCliUpdateCheckTime = DateTime.MinValue;
     private static readonly TimeSpan CliCheckCacheDuration = TimeSpan.FromMinutes(10);
     private static readonly Regex SemVerRegex = new(@"\b\d+\.\d+\.\d+\b", RegexOptions.Compiled);
@@ -47,10 +45,6 @@ public sealed partial class MainWindow : Window
         try
         {
             string agyExe = GetAgyExePath();
-            if (File.Exists(agyExe))
-            {
-                _lastAgyExeWriteTimeUtc = File.GetLastWriteTimeUtc(agyExe);
-            }
 
             string? dir = Path.GetDirectoryName(agyExe);
             if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
@@ -187,10 +181,6 @@ public sealed partial class MainWindow : Window
         try
         {
             string agyExe = GetAgyExePath();
-            if (File.Exists(agyExe))
-            {
-                _lastAgyExeWriteTimeUtc = File.GetLastWriteTimeUtc(agyExe);
-            }
 
             var psi = new ProcessStartInfo(agyExe, "--version");
             var res = await ProcessRunner.RunAsync(psi, TimeSpan.FromSeconds(3));
@@ -253,35 +243,28 @@ public sealed partial class MainWindow : Window
         return false;
     }
 
-    private void UpdateCliBadgeTooltip(string localVersion, string latestVersion, bool isUpdateAvailable, string? releaseNotes = null)
+    private void UpdateCliBadgeTooltip(string localVersion, string latestVersion, bool isUpdateAvailable)
     {
         if (BtnCheckUpdate == null) return;
 
         DispatcherQueue.TryEnqueue(() =>
         {
             string tooltipText;
-            if (!string.IsNullOrEmpty(releaseNotes))
+            if (string.IsNullOrEmpty(localVersion))
             {
-                tooltipText = $"Aktuelle Version: v{localVersion}\n\n{releaseNotes}";
+                tooltipText = "Antigravity CLI ('agy') fehlt im PATH\n\nKlicke, um den System-Check zu öffnen und die CLI zu installieren (Rechtsklick: Neu prüfen)";
             }
             else
             {
-                if (string.IsNullOrEmpty(localVersion))
-                {
-                    tooltipText = "Antigravity CLI ('agy') fehlt im PATH\n\nKlicke, um den System-Check zu öffnen und die CLI zu installieren (Rechtsklick: Neu prüfen)";
-                }
-                else
-                {
-                    string actionHint = isUpdateAvailable
-                        ? "Klicke für CLI-Changelog & Release-Notes des Updates (Rechtsklick: Neu prüfen)"
-                        : "Klicke für CLI-Changelog & Release-Notes (Rechtsklick: Version & Updates sofort prüfen)";
+                string actionHint = isUpdateAvailable
+                    ? "Klicke für CLI-Changelog & Release-Notes des Updates (Rechtsklick: Neu prüfen)"
+                    : "Klicke für CLI-Changelog & Release-Notes (Rechtsklick: Version & Updates sofort prüfen)";
 
-                    string versionHeader = isUpdateAvailable
-                        ? $"Update verfügbar: v{latestVersion} (Installiert: v{localVersion})"
-                        : $"Aktuelle Version: v{localVersion}";
+                string versionHeader = isUpdateAvailable
+                    ? $"Update verfügbar: v{latestVersion} (Installiert: v{localVersion})"
+                    : $"Aktuelle Version: v{localVersion}";
 
-                    tooltipText = $"{versionHeader}\n\n{actionHint}";
-                }
+                tooltipText = $"{versionHeader}\n\n{actionHint}";
             }
 
             var tooltipContent = new TextBlock
@@ -315,7 +298,6 @@ public sealed partial class MainWindow : Window
         }
 
         bool isUpdateAvailable = !string.IsNullOrEmpty(_latestCliVersion) && !string.IsNullOrEmpty(localVersion) && IsVersionNewer(localVersion, _latestCliVersion);
-        _isCliUpdatePending = isUpdateAvailable;
 
         DispatcherQueue.TryEnqueue(() =>
         {
@@ -380,7 +362,6 @@ public sealed partial class MainWindow : Window
 
             string localVersion = await GetLocalAgyVersionAsync();
             string latestVersion = "";
-            string releaseBody = "";
 
             try
             {
@@ -393,7 +374,6 @@ public sealed partial class MainWindow : Window
                 var tag = doc.RootElement.GetProperty("tag_name").GetString();
                 if (tag != null && tag.StartsWith("v", StringComparison.OrdinalIgnoreCase)) tag = tag.Substring(1);
                 latestVersion = tag?.Trim() ?? "";
-                releaseBody = doc.RootElement.TryGetProperty("body", out var b) ? (b.GetString() ?? "") : "";
             }
             catch (Exception ex)
             {
@@ -401,7 +381,6 @@ public sealed partial class MainWindow : Window
             }
 
             bool isUpdateAvailable = !string.IsNullOrEmpty(latestVersion) && !string.IsNullOrEmpty(localVersion) && IsVersionNewer(localVersion, latestVersion);
-            _isCliUpdatePending = isUpdateAvailable;
             _latestCliVersion = !string.IsNullOrEmpty(latestVersion) ? latestVersion : localVersion;
 
             DispatcherQueue.TryEnqueue(() =>

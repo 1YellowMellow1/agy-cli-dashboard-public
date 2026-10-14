@@ -48,7 +48,6 @@ public sealed class ConsoleMessageEntry
     public int LineNumber { get; set; } = 0;
     public int ColumnNumber { get; set; } = 0;
     public string Timestamp { get; set; } = "";
-    public string? StackTrace { get; set; } = null;
 }
 
 /// <summary>
@@ -92,7 +91,6 @@ public sealed class CoBrowserHttpServer : IDisposable
     private readonly Func<double>? _getZoomFunc;
     private readonly Action<double>? _setZoomAction;
     private CancellationTokenSource? _cts;
-    private Task? _listenerTask;
 
     private readonly object _networkLock = new();
     private readonly List<NetworkRequestEntry> _networkEntries = new();
@@ -340,7 +338,7 @@ public sealed class CoBrowserHttpServer : IDisposable
             // Port-Discovery Datei für CLI-Tools schreiben
             SaveEndpointDiscovery();
 
-            _listenerTask = Task.Run(() => ListenLoopAsync(_cts.Token));
+            _ = Task.Run(() => ListenLoopAsync(_cts.Token));
             System.Diagnostics.Debug.WriteLine($"[CoBrowserHttpServer] Läuft auf http://127.0.0.1:{Port}/");
         }
         catch (Exception ex)

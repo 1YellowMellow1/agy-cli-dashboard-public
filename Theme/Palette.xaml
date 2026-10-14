@@ -39,7 +39,6 @@
     <Color x:Key="AgyColorTextSubtle">#64748B</Color>
     <Color x:Key="AgyColorTextDisabled">#475569</Color>
     <Color x:Key="AgyColorTextOnAccent">#FFFFFF</Color>
-    <Color x:Key="AgyColorTextOnPaper">#0F172A</Color>
 
     <!-- Akzent (Blau) -->
     <Color x:Key="AgyColorAccent">#3B82F6</Color>
@@ -91,9 +90,6 @@
     <SolidColorBrush x:Key="AgyTextSecondary" Color="{StaticResource AgyColorTextSecondary}" />
     <SolidColorBrush x:Key="AgyTextMuted" Color="{StaticResource AgyColorTextMuted}" />
     <SolidColorBrush x:Key="AgyTextSubtle" Color="{StaticResource AgyColorTextSubtle}" />
-    <SolidColorBrush x:Key="AgyTextDisabled" Color="{StaticResource AgyColorTextDisabled}" />
-    <SolidColorBrush x:Key="AgyTextOnAccent" Color="{StaticResource AgyColorTextOnAccent}" />
-    <SolidColorBrush x:Key="AgyTextOnPaper" Color="{StaticResource AgyColorTextOnPaper}" />
 
     <!-- Akzent -->
     <SolidColorBrush x:Key="AgyAccent" Color="{StaticResource AgyColorAccent}" />

@@ -22,11 +22,6 @@ namespace AgyCliDashboard;
 
 public sealed partial class MainWindow : Window
 {
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool AllowSetForegroundWindow(uint dwProcessId);
-
-    private const uint ASFW_ANY = unchecked((uint)-1);
-
     [DllImport("user32.dll", CharSet = CharSet.Auto)]
     private static extern IntPtr LoadImage(IntPtr hInst, string name, uint type, int cx, int cy, uint fuLoad);
 
@@ -201,7 +196,6 @@ public sealed partial class MainWindow : Window
 
     // Multi-Terminal Sessions Management
     private readonly ObservableCollection<TerminalTabSession> _terminalSessions = new();
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _activeUiChatIds = new();
     private string _activeTerminalId = string.Empty;
     private string? _initialTerminalId = null;
 
@@ -215,45 +209,28 @@ public sealed partial class MainWindow : Window
     public ScrollViewer GitPanelScrollViewer => UcGitSidebar.GitPanelScrollViewer;
     public StackPanel GitPanel => UcGitSidebar.GitPanel;
     public ScrollViewer DocsPanelScrollViewer => UcDocsSidebar.DocsPanelScrollViewer;
-    public StackPanel DocsPanel => UcDocsSidebar.DocsPanel;
 
     public Border PnlAddInjectionDialog => UcDocsSidebar.PnlAddInjectionDialog;
     public TextBlock TxtAddInjectionTitle => UcDocsSidebar.TxtAddInjectionTitle;
     public TextBox TxtNewInjectionName => UcDocsSidebar.TxtNewInjectionName;
     public TextBox TxtNewInjectionContent => UcDocsSidebar.TxtNewInjectionContent;
-    public Button BtnToggleProjectResourcesCard => UcDocsSidebar.BtnToggleProjectResourcesCard;
     public TextBlock TxtProjectDocsHeader => UcDocsSidebar.TxtProjectDocsHeader;
     public TextBlock TxtChevronProjectResources => UcDocsSidebar.TxtChevronProjectResources;
     public StackPanel PnlProjectResourcesContent => UcDocsSidebar.PnlProjectResourcesContent;
-    public Button BtnAddProjectDoc => UcDocsSidebar.BtnAddProjectDoc;
     public StackPanel PnlProjectDocsList => UcDocsSidebar.PnlProjectDocsList;
-    public Button BtnAddProjectRuleFile => UcDocsSidebar.BtnAddProjectRuleFile;
-    public StackPanel PnlProjectRulesFilesList => UcDocsSidebar.PnlProjectRulesFilesList;
-    public Button BtnOpenProjectProtocol => UcDocsSidebar.BtnOpenProjectProtocol;
-    public Button BtnToggleGlobalResourcesCard => UcDocsSidebar.BtnToggleGlobalResourcesCard;
 
     public TextBlock TxtChevronGlobalResources => UcDocsSidebar.TxtChevronGlobalResources;
     public StackPanel PnlGlobalResourcesContent => UcDocsSidebar.PnlGlobalResourcesContent;
-    public StackPanel PnlGlobalDocsList => UcDocsSidebar.PnlGlobalDocsList;
-    public Button BtnAddGlobalKnowledge => UcDocsSidebar.BtnAddGlobalKnowledge;
-    public Button BtnImportGlobalKnowledge => UcDocsSidebar.BtnImportGlobalKnowledge;
-    public Button BtnExportGlobalKnowledge => UcDocsSidebar.BtnExportGlobalKnowledge;
     public StackPanel PnlGlobalKnowledgeList => UcDocsSidebar.PnlGlobalKnowledgeList;
     public StackPanel PnlGlobalSkillsList => UcDocsSidebar.PnlGlobalSkillsList;
-    public Button BtnAddGlobalRuleFile => UcDocsSidebar.BtnAddGlobalRuleFile;
-    public StackPanel PnlGlobalRulesFilesList => UcDocsSidebar.PnlGlobalRulesFilesList;
     public StackPanel PnlGlobalSettingsList => UcDocsSidebar.PnlGlobalSettingsList;
-    public Button BtnToggleGlobalInjectionsCard => UcDocsSidebar.BtnToggleGlobalInjectionsCard;
     public TextBlock TxtChevronGlobalInjections => UcDocsSidebar.TxtChevronGlobalInjections;
     public StackPanel PnlGlobalInjectionsCardContent => UcDocsSidebar.PnlGlobalInjectionsCardContent;
     public StackPanel PnlGlobalInjectionsList => UcDocsSidebar.PnlGlobalInjectionsList;
-    public Button BtnAddGlobalInjection => UcDocsSidebar.BtnAddGlobalInjection;
-    public Button BtnToggleProjectInjectionsCard => UcDocsSidebar.BtnToggleProjectInjectionsCard;
     public TextBlock TxtProjectInjectionHeader => UcDocsSidebar.TxtProjectInjectionHeader;
     public TextBlock TxtChevronProjectInjections => UcDocsSidebar.TxtChevronProjectInjections;
     public StackPanel PnlProjectInjectionsCardContent => UcDocsSidebar.PnlProjectInjectionsCardContent;
     public StackPanel PnlProjectInjectionsList => UcDocsSidebar.PnlProjectInjectionsList;
-    public Button BtnAddProjectInjection => UcDocsSidebar.BtnAddProjectInjection;
 
     public Grid PnlModelPicker => UcModelPicker.PnlModelPicker;
     public TextBlock TxtModelCount => UcModelPicker.TxtModelCount;
@@ -261,14 +238,9 @@ public sealed partial class MainWindow : Window
     public ComboBox CboModelProvider => UcModelPicker.CboModelProvider;
     public ComboBox CboModelSort => UcModelPicker.CboModelSort;
     public ToggleButton BtnTogglePriceScore => UcModelPicker.BtnTogglePriceScore;
-    public ListView ListModels => UcModelPicker.ListModels;
     public ObservableCollection<ModelPickerListItemViewModel> VisibleModels => UcModelPicker.VisibleModels;
 
-    public Border AppHeaderBorder => UcHeader.AppHeaderBorder;
     public FrameworkElement? AppTitleBar => (FrameworkElement?)UcHeader?.TitleBarDragArea ?? UcHeader?.AppTitleBar;
-    public Border BdrConnectionStatus => UcHeader.BdrConnectionStatus;
-    public Microsoft.UI.Xaml.Shapes.Path IconConnectionStatus => UcHeader.IconConnectionStatus;
-    public TextBlock TxtConnectionStatus => UcHeader.TxtConnectionStatus;
     public Border BdrApiLoadStatus => UcHeader.BdrApiLoadStatus;
     public Microsoft.UI.Xaml.Shapes.Ellipse DotApiLoadStatus => UcHeader.DotApiLoadStatus;
     public ProgressRing SpinnerApiLoadStatus => UcHeader.SpinnerApiLoadStatus;
@@ -285,15 +257,12 @@ public sealed partial class MainWindow : Window
     public TextBlock TxtHeaderNoticeMessage => UcHeader.TxtHeaderNoticeMessage;
     public Button BtnGeminiModelStatus => UcHeader.BtnGeminiModelStatus;
     public TextBlock TxtGeminiModelStatus => UcHeader.TxtGeminiModelStatus;
-    public StackPanel RightTitleBarArea => UcHeader.RightTitleBarArea;
 
     public Grid EditorContainer => UcEditor.EditorContainer;
     public TextBlock TxtEditorTitle => UcEditor.TxtEditorTitle;
     public TextBlock TxtEditorPath => UcEditor.TxtEditorPath;
-    public Button BtnSaveEditorFile => UcEditor.BtnSaveEditorFile;
     public RichEditBox TxtFileEditor => UcEditor.TxtFileEditor;
     public RichEditBox RichFileEditor => UcEditor.RichFileEditor;
-    public Button BtnOpenExternalWordPad => UcEditor.BtnOpenExternalWordPad;
 
     public EasyWindowsTerminalControl.EasyTerminalControl? ActiveTerminal
     {
@@ -385,13 +354,11 @@ public sealed partial class MainWindow : Window
             UcDocsSidebar.SaveNewInjectionClick += BtnSaveNewInjection_Click;
             UcDocsSidebar.ToggleProjectResourcesCardClick += BtnToggleProjectResourcesCard_Click;
             UcDocsSidebar.AddProjectDocClick += BtnAddProjectDoc_Click;
-            UcDocsSidebar.AddProjectRuleFileClick += BtnAddProjectRuleFile_Click;
             UcDocsSidebar.OpenProjectProtocolClick += BtnOpenProjectProtocol_Click;
             UcDocsSidebar.ToggleGlobalResourcesCardClick += BtnToggleGlobalResourcesCard_Click;
             UcDocsSidebar.AddGlobalKnowledgeClick += BtnAddGlobalKnowledge_Click;
             UcDocsSidebar.ImportGlobalKnowledgeClick += BtnImportGlobalKnowledge_Click;
             UcDocsSidebar.ExportGlobalKnowledgeClick += BtnExportGlobalKnowledge_Click;
-            UcDocsSidebar.AddGlobalRuleFileClick += BtnAddGlobalRuleFile_Click;
             UcDocsSidebar.ToggleGlobalInjectionsCardClick += BtnToggleGlobalInjectionsCard_Click;
             UcDocsSidebar.AddGlobalInjectionClick += BtnAddGlobalInjection_Click;
             UcDocsSidebar.ToggleProjectInjectionsCardClick += BtnToggleProjectInjectionsCard_Click;
@@ -660,13 +627,11 @@ public sealed partial class MainWindow : Window
             UcDocsSidebar.SaveNewInjectionClick -= BtnSaveNewInjection_Click;
             UcDocsSidebar.ToggleProjectResourcesCardClick -= BtnToggleProjectResourcesCard_Click;
             UcDocsSidebar.AddProjectDocClick -= BtnAddProjectDoc_Click;
-            UcDocsSidebar.AddProjectRuleFileClick -= BtnAddProjectRuleFile_Click;
             UcDocsSidebar.OpenProjectProtocolClick -= BtnOpenProjectProtocol_Click;
             UcDocsSidebar.ToggleGlobalResourcesCardClick -= BtnToggleGlobalResourcesCard_Click;
             UcDocsSidebar.AddGlobalKnowledgeClick -= BtnAddGlobalKnowledge_Click;
             UcDocsSidebar.ImportGlobalKnowledgeClick -= BtnImportGlobalKnowledge_Click;
             UcDocsSidebar.ExportGlobalKnowledgeClick -= BtnExportGlobalKnowledge_Click;
-            UcDocsSidebar.AddGlobalRuleFileClick -= BtnAddGlobalRuleFile_Click;
             UcDocsSidebar.ToggleGlobalInjectionsCardClick -= BtnToggleGlobalInjectionsCard_Click;
             UcDocsSidebar.AddGlobalInjectionClick -= BtnAddGlobalInjection_Click;
             UcDocsSidebar.ToggleProjectInjectionsCardClick -= BtnToggleProjectInjectionsCard_Click;
@@ -721,6 +686,7 @@ public sealed partial class MainWindow : Window
 
         // Timer stoppen & disposen
         try { _statusHealthTimer?.Stop(); _statusHealthTimer = null; } catch { }
+        try { _workingStateWatchdogTimer?.Stop(); _workingStateWatchdogTimer = null; } catch { }
         try { StopAutoPushTimer(); } catch { }
         try { _progressAnimationTimer?.Stop(); _progressAnimationTimer = null; } catch { }
         try { _longPressTimer?.Stop(); _longPressTimer = null; } catch { }

@@ -50,7 +50,6 @@ public sealed partial class CoBrowserView : UserControl, IDisposable
     private static int s_sharedCdpPort = 9222;
 
     private string _currentStatusText = "Bereit";
-    public string CurrentStatusText => _currentStatusText;
 
     public bool IsPopOutMode
     {
@@ -85,7 +84,6 @@ public sealed partial class CoBrowserView : UserControl, IDisposable
     }
 
     public int CdpPort { get; private set; } = 9222;
-    public int ApiPort => _httpServer?.Port ?? 9223;
     public bool IsInitialized => _isInitialized;
 
     public const double DefaultZoomFactor = 0.85; // 85% Baseline für normale responsive Seiten

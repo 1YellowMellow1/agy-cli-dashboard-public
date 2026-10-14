@@ -364,8 +364,6 @@ public sealed partial class MainWindow : Window
             {
                 DispatcherQueue?.TryEnqueue(() =>
                 {
-                    if (IconConnectionStatus != null) IconConnectionStatus.Stroke = HealthRedBrush;
-                    if (TxtConnectionStatus != null) { TxtConnectionStatus.Text = "Offline"; TxtConnectionStatus.Visibility = Visibility.Visible; }
                     if (DotApiLoadStatus != null) DotApiLoadStatus.Fill = HealthSlateBrush;
                     if (TxtApiLoadStatus != null) TxtApiLoadStatus.Text = "Offline";
                     if (BdrApiLoadStatus != null) ToolTipService.SetToolTip(BdrApiLoadStatus, "KI-Bedingungen: Offline\nKeine lokale Netzwerk- oder Internetverbindung verfügbar.");
@@ -432,9 +430,6 @@ public sealed partial class MainWindow : Window
             {
                 if (apiSuccess)
                 {
-                    if (IconConnectionStatus != null) IconConnectionStatus.Stroke = HealthGreenBrush;
-                    if (TxtConnectionStatus != null) { TxtConnectionStatus.Text = ""; TxtConnectionStatus.Visibility = Visibility.Collapsed; }
-
                     var (badgeText, tooltipText, dotBrush) = EvaluateWorkConditions(apiSuccess: true, statusCode, elapsedMs, _lastCanaryResult, turnInfo);
                     if (DotApiLoadStatus != null) DotApiLoadStatus.Fill = dotBrush;
                     if (TxtApiLoadStatus != null) TxtApiLoadStatus.Text = badgeText;
@@ -445,16 +440,12 @@ public sealed partial class MainWindow : Window
                     bool generalInternet = NetworkInterface.GetIsNetworkAvailable();
                     if (generalInternet)
                     {
-                        if (IconConnectionStatus != null) IconConnectionStatus.Stroke = HealthGreenBrush;
-                        if (TxtConnectionStatus != null) { TxtConnectionStatus.Text = ""; TxtConnectionStatus.Visibility = Visibility.Collapsed; }
                         if (DotApiLoadStatus != null) DotApiLoadStatus.Fill = HealthRedBrush;
                         if (TxtApiLoadStatus != null) TxtApiLoadStatus.Text = "Keine API";
                         if (BdrApiLoadStatus != null) ToolTipService.SetToolTip(BdrApiLoadStatus, "KI-Bedingungen: Stark eingeschränkt\nInternetverbindung besteht, aber das KI-API-Gateway antwortet nicht.\nTipp: API-Status / Service-Ausfall prüfen.");
                     }
                     else
                     {
-                        if (IconConnectionStatus != null) IconConnectionStatus.Stroke = HealthRedBrush;
-                        if (TxtConnectionStatus != null) { TxtConnectionStatus.Text = "Offline"; TxtConnectionStatus.Visibility = Visibility.Visible; }
                         if (DotApiLoadStatus != null) DotApiLoadStatus.Fill = HealthSlateBrush;
                         if (TxtApiLoadStatus != null) TxtApiLoadStatus.Text = "Offline";
                         if (BdrApiLoadStatus != null) ToolTipService.SetToolTip(BdrApiLoadStatus, "KI-Bedingungen: Offline\nKeine Verbindung zum Netzwerk oder Internet vorhanden.");

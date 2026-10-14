@@ -53,8 +53,6 @@ public sealed partial class MainWindow : Window
     public Button BtnCustomPrompt => UcPromptEditor.BtnCustomPrompt;
     public Microsoft.UI.Xaml.Shapes.Path IconCustomPrompt => UcPromptEditor.IconCustomPrompt;
     public Button BtnProjectCleanup => BtnProjectCleanupSidebar;
-    public Border? BdrProjectFocusBadge => null;
-    public TextBlock? TxtCenterActiveProject => null;
     public Button BtnGitStatusBadge => UcPromptEditor.BtnGitStatusBadge;
     public Button BtnProtocolBadge => UcPromptEditor.BtnProtocolBadge;
     public Button BtnKnowledgeBadge => UcPromptEditor.BtnKnowledgeBadge;
@@ -524,7 +522,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (targetControl?.ConPTYTerm == null) return;
+        if (targetControl.ConPTYTerm == null) return;
 
         if (activeSession != null)
         {
@@ -623,15 +621,18 @@ public sealed partial class MainWindow : Window
     }
     private static readonly string E2ETestPromptText =
         "[E2E-End-to-End-Test]\n" +
-        "Führe einen E2E-Test für das Projekt durch:\n" +
+        "Führe einen ganzheitlichen E2E-Test für das aktuelle Projekt durch:\n" +
         "- Web-Projekt / Frontend: Nutze zwingend den integrierten Dashboard KI-Co-Browser\n" +
         "  (automatisch im Split-Screen öffnen und über Co-Browser MCP-Tools testen).\n" +
-        "- Desktop-App / Backend-API: Führe den E2E-Test über PowerShell oder das\n" +
-        "  projektspezifische Test-Tool aus.";
+        "  Prüfe dabei aktiv auch cobrowser_console und cobrowser_network auf versteckte JS-/API-Fehler.\n" +
+        "- Desktop-App / Backend-API: Führe den E2E-Test über PowerShell oder das projektspezifische\n" +
+        "  Test-Tool aus (beachte beim AGY CLI Dashboard zwingend die Dogfooding-Regel: nur Debug-Build\n" +
+        "  'dotnet build -c Debug' ausführen und niemals die laufende Dashboard-Instanz beenden).\n" +
+        "- Fasse das Testergebnis übersichtlich als vertikale Liste (keine Markdown-Tabellen) zusammen.";
 
     private static readonly string DeadCodeCheckPromptText =
         "[Dead Code & UI-Dataflow Bereinigung]\n" +
-        "Führe eine mehrstufige Bereinigung für das gesamte Projekt durch:\n\n" +
+        "Führe eine mehrstufige Bereinigung für das gesamte Projekt durch (Phase 1 strikt Read-Only):\n\n" +
         "1. Deterministischer Tool-Scan:\n" +
         "   - Starte passende Tools (knip, tsc, linter, roslyn) für ungenutzte Dateien,\n" +
         "     tote Exports und unbenutzte Dependencies (bei Bedarf Installation erfragen).\n" +
@@ -644,15 +645,17 @@ public sealed partial class MainWindow : Window
         "     in 'Write-Only Sinks' (ungebundene Properties, überdeckte Controls)?\n" +
         "   - Werden schwere I/O- oder Datei-Scans für Ergebnisse ausgeführt, die im\n" +
         "     UI oder Output gar nicht ankommen?\n" +
-        "4. Kaskaden-Prüfung:\n" +
+        "4. Historischer Regressions- & Kaskaden-Check:\n" +
+        "   - Gleiche Fundstellen mit docs/knowledge.md und docs/protocol.md ab, damit keine\n" +
+        "     bewussten Schutz-Locks oder Fallbacks als vermeintlicher Dead Code gelöscht werden.\n" +
         "   - Ermittle, welche Abhängigkeiten durch das Beseitigen toter Einstiegspunkte\n" +
         "     und Pipelines automatisch frei werden.\n" +
-        "5. Strukturierter Plan:\n" +
-        "   - Präsentiere das Ergebnis kategorisiert in:\n" +
+        "5. Strukturierter Plan (ohne Markdown-Tabellen):\n" +
+        "   - Präsentiere das Ergebnis vertikal strukturiert in:\n" +
         "     * [Sicher] Direkt entfernbar\n" +
         "     * [Zombie] Wahrscheinlich tot, manuelle Prüfung empfohlen\n" +
         "     * [Vorsicht] Unklare Seiteneffekte / Reflexion erforderlich\n" +
-        "   - Warte vor jeder Löschung oder Codeänderung auf meine Freigabe ('go').";
+        "   - Warte vor jeder Löschung oder Codeänderung zwingend auf meine Freigabe ('go').";
 
     private static readonly string IrrwegCleanupPromptText =
         "[Irrweg-Cleanup & Post-Fix-Bereinigung]\n" +
@@ -756,7 +759,7 @@ public sealed partial class MainWindow : Window
         "- Identifiziere redundante Abstraktionen, überflüssige Wrapper, tote Codepfade und unverhältnismäßig aufgeblähte Datenstrukturen.\n" +
         "- REGRESSIONS-GUARD: Gleiche jeden Vorschlag zwingend mit docs/knowledge.md und docs/protocol.md ab! Prüfe, ob scheinbar 'überflüssige' Prüfungen in Wahrheit historische Bugfixes für Race Conditions, ConPTY-Deadlocks, UI-Threading oder File-Locks sind. Solche Guards dürfen keinesfalls entfernt werden!\n" +
         "- WICHTIG: Führe in Phase 1 noch KEINERLEI Codeänderungen durch!\n" +
-        "- Präsentiere eine nummerierte Liste der Vereinfachungskandidaten mit konkretem Nutzen (z. B. 'spart X Zeilen', 'beseitigt unnötige Indirektion') und warte auf meine Freigabe ('go').\n\n" +
+        "- Präsentiere eine vertikal strukturierte, nummerierte Liste der Vereinfachungskandidaten (keine Markdown-Tabellen) mit konkretem Nutzen (z. B. 'spart X Zeilen', 'beseitigt unnötige Indirektion') und warte zwingend auf meine Freigabe ('go').\n\n" +
         "Phase 2 (Beweispflichtige Umsetzung nach Freigabe):\n" +
         "- Sobald ich die Umsetzung freigebe: Refaktoriere die genehmigten Stellen schrittweise auf die einfachste, robuste Lösung, ohne alte Fehler erneut einzuführen.\n" +
         "- BEWEISPFLICHT: Führe nach der Änderung die Test-Suite und Verifikations-Checks aus. Beweise anhand der Testausgaben zweifelsfrei, dass alle Funktionen voll intakt sind und keinerlei Seiteneffekte oder Regressionen entstanden sind.";
@@ -778,22 +781,22 @@ public sealed partial class MainWindow : Window
         "  4. State- & Logikbrüche: Ungültige Zustandsübergänge, asynchrone Race Conditions bei User-Inputs, Broken Invariants.\n" +
         "  5. Historische Regressionen: Gleiche gefundene Stellen zwingend mit docs/knowledge.md und docs/protocol.md ab! Prüfe, ob bekannte alte Fehler oder Anti-Patterns erneut eingebaut wurden.\n" +
         "- SCHUTZ VOR FEHLINTERPRETATION: Bestehende Guards (Thread-Locks, Exception-Handler, Fallbacks, Scroll-Guards) dürfen keinesfalls als 'überflüssig' eingestuft werden!\n" +
-        "- WICHTIG: FÜHRE IN PHASE 1 NOCH KEINERLEI CODE-ÄNDERUNGEN DURCH!\n" +
+        "- WICHTIG: FÜHRE IN PHASE 1 NOCH KEINERLEI CODE-ÄNDERUNGEN DURCH UND ERSTELLE NOCH KEINE TESTDATEIEN!\n" +
         "- Präsentiere eine vertikal strukturierte Liste (keine Markdown-Tabellen wegen Terminal-Kollaps) aller Fundstellen:\n" +
         "  • Priorität (P0 Blocker bis P3 Minor)\n" +
         "  • Datei & Zeilennummer\n" +
         "  • Konkrete Fehlerursache & Fehlerszenario\n" +
         "  • Vorgeschlagener Fix & Benötigter Repro-Test\n" +
-        "- Warte nach Phase 1 auf meine Freigabe ('go') für die Umsetzung!\n\n" +
-        "PHASE 2: Failure Reproduction (TDD Red-Phase – nach Freigabe)\n" +
+        "- STOPPE NACH PHASE 1 VOLLSTÄNDIG und warte zwingend auf meine ausdrückliche Freigabe ('go'), bevor du mit Phase 2 bis 4 beginnst!\n\n" +
+        "PHASE 2: Failure Reproduction (TDD Red-Phase – erst nach 'go')\n" +
         "- Erstelle vor dem Ändern von Quellcode für jeden genehmigten Fehler einen isolierten, automatisierten Unit- oder Integrationstest (oder ein minimales Repro-Skript).\n" +
         "- Führe den Test aus und belege, dass er im aktuellen Zustand fehlschlägt (Red).\n\n" +
-        "PHASE 3: Minimal-Invasive Behebung (Green-Phase)\n" +
+        "PHASE 3: Minimal-Invasive Behebung (Green-Phase – nach 'go')\n" +
         "- Behebe die Ursache mit dem kleinstmöglichen chirurgischen Eingriff (KISS).\n" +
         "- Bestehende öffentliche Schnittstellen, Verträge und das Gesamtverhalten müssen vollständig erhalten bleiben.\n" +
         "- Führe keine kosmetischen Stiländerungen oder ungefragten Refactorings durch.\n\n" +
-        "PHASE 4: Deterministische Verifikation & Regressions-Beweis\n" +
-        "- Führe die gesamte Test-Suite und den projektspezifischen Compiler/Build-Check aus (z. B. dotnet build, npm test, pytest).\n" +
+        "PHASE 4: Deterministische Verifikation & Regressions-Beweis (nach 'go')\n" +
+        "- Führe die gesamte Test-Suite und den projektspezifischen Compiler/Build-Check aus (z. B. dotnet build -c Debug, npm test, pytest).\n" +
         "- Verifiziere:\n" +
         "  1. Der neue Test aus Phase 2 läuft erfolgreich durch (Green).\n" +
         "  2. Alle bestehenden Regressionstests bleiben intakt (0 Fehler).\n" +
@@ -806,32 +809,28 @@ public sealed partial class MainWindow : Window
     }
 
     private static readonly string DauTestPromptText =
-        "[DAU-Simulationstest: Multi-Agenten Real-User & Chaos-Auditing]\n" +
-        "Führe einen umfassenden, zielgruppen-bewussten DAU-Simulationstest mit einem hochgradig parallelisierten Subagent-Schwarm durch.\n" +
-        "Arbeite streng phasenbasiert, um alle Stellen aufzudecken, an denen ein Mensch Eingaben machen kann oder muss:\n\n" +
-        "SCHRITT 1: Kontext- & Zielgruppen-Klassifikation\n" +
-        "- Scanne die betroffenen Masken, Routen, Dialoge und Komponenten des Projekts und klassifiziere sie strikt:\n" +
-        "  A) Öffentliche Benutzer-UI (B2C / Bürger / Kunden): Hohe Diversität! Simuliere Sprachbarrieren (RTL / Arabisch ٠-٩, Kyrillisch, Diakritika), mobile Eingaben, 200% Zoom, Autocomplete-Fallen, Zeitverzögerungen bei E-Mail-OTP, Baby-/Senioren-Grenzwerte (Alter 0 bis 120), wackliges Mobilfunknetz.\n" +
-        "  B) Interne Mitarbeiter-UI (B2E / Verwaltung / Dashboards): Realistische Anwender! Simuliere unerfahrene Gelegenheitsnutzer (Doppelklicks auf normale Links, versehentliches Löschen ohne Warnung, Fokusverlust), ungeduldige Nutzer im Akkord (abgebrochene Dialoge, geschlossene Tabs), aktive Filter vergessen und Einträge vermissen, Trennzeichen- und Datenformat-Konflikte (Semikolon vs. Komma, Datumsformate).\n" +
-        "  C) Partner- & Firmen-Portale (B2B): Simuliere Firmenkoordinatoren, Teil-Kontingente, versehentliche Überbuchung, Stornierung nach Zusage, Barcode-/Druckansichten-Skalierung, Mandantentrennung (sieht Firma A Daten von B?).\n\n" +
-        "SCHRITT 2: Schwarm-Größe & Persona-Orchestrierung\n" +
-        "- Ermittle dynamisch die erforderliche Anzahl an Subagents nach: N = Masken × Rollen × DAU-Archetypen (Standard: 10 bis 20 spezialisierte Subagents).\n" +
-        "- Starte parallele Subagents mit scharf abgegrenzten Personas und konkreten Aufgaben.\n" +
-        "- Jeder Subagent prüft seine spezifische Persona auf: Validierungsfallen, UI-Deadlocks, Datenverlust bei Fehlern, unklare Fehlermeldungen und Race Conditions.\n\n" +
-        "SCHRITT 3: Praktische Live-Verifikation (Praxistest-Beweis im echten Frontend)\n" +
-        "- Keine reinen theoretischen Vermutungen! Handelt es sich um ein Web-Projekt oder Frontend, nutze zwingend den integrierten Dashboard KI-Co-Browser:\n" +
-        "  * Öffne den Co-Browser automatisch im Split-Screen und navigiere zur laufenden App (via Co-Browser MCP-Tools wie cobrowser_navigate / cobrowser_open oder co-browser-api.ps1).\n" +
-        "  * Steuere die Masken mit echten DAU-Aktionen an: Nutze cobrowser_interactive_map (beachte inDialog bei Modals), cobrowser_type / cobrowser_fill_form für fehlerhafte Payloads (arabische Ziffern, Diakritika, Whitespace, Grenzwerte) und cobrowser_click für Rage-Clicks auf Buttons oder inaktive Bereiche.\n" +
-        "  * Überwache unhandled Errors via cobrowser_console und dokumentiere optische Glitches mit cobrowser_screenshot.\n" +
-        "- Handelt es sich um ein reines Backend / Desktop-App ohne Web-UI: Erstelle ein isoliertes temporäres Repro-Skript (z. B. in scratch/) und führe es gegen die Applikation aus.\n" +
-        "- PFLICHT - CLEANUP: Testdaten am Ende rückstandslos aus der Datenbank bzw. dem System bereinigen!\n\n" +
-        "SCHRITT 4: Priorisiertes Qualitäts-Protokoll\n" +
-        "- Fasse die Ergebnisse vertikal strukturiert zusammen (keine Markdown-Tabellen wegen ConPTY-Kollaps):\n" +
+        "[DAU- & Robustheits-Audit: Real-User & Chaos-Testing]\n" +
+        "Führe einen zielgruppen-bewussten DAU- und Robustheits-Stresstest durch, um alle Stellen aufzudecken, an denen fehlerhafte, ungeduldige oder unerwartete Nutzereingaben Probleme verursachen können:\n\n" +
+        "SCHRITT 1: Kontext- & Zielgruppen-Klassifikation (Read-Only)\n" +
+        "- Scanne die betroffenen Masken, Routen, Dialoge und Komponenten des Projekts und klassifiziere sie:\n" +
+        "  A) Öffentliche Benutzer-UI (B2C / Bürger / Kunden): Prüfe Sprachbarrieren (RTL / Arabisch ٠-٩, Kyrillisch, Diakritika), mobile Eingaben, 200% Zoom, Autocomplete-Fallen, Zeitverzögerungen bei OTP, Grenzwerte (Alter 0 bis 120) und instabile Verbindungen.\n" +
+        "  B) Interne Mitarbeiter-UI (B2E / Verwaltung / Dashboards): Prüfe Doppelklick-Spam (Rage-Clicks), versehentliches Löschen ohne Sicherheitsabfrage, Fokusverlust, abgebrochene Dialoge, vergessene aktive Filter sowie Trennzeichen-/Datumsformat-Konflikte.\n" +
+        "  C) Partner- & Firmen-Portale (B2B): Prüfe Teil-Kontingente, Überbuchung, Stornierung nach Zusage, Druck-/Barcode-Skalierung und strikte Mandantentrennung.\n\n" +
+        "SCHRITT 2: Fokussierte Read-Only-Analyse (Ressourcenschonend)\n" +
+        "- Setze gezielt 3 bis maximal 5 fokussierte Read-Only Subagents ein (kein massiver Schwarm-Overkill, um API-Rate-Limits und Token-Verschwendung zu vermeiden).\n" +
+        "- Jeder Subagent prüft einen klaren Bereich auf: Validierungsfallen, UI-Deadlocks, Datenverlust bei Fehlern, unklare Fehlermeldungen und Race Conditions.\n\n" +
+        "SCHRITT 3: Koordinierte Live-Verifikation (Ohne Single-Browser-Konflikte & Ohne Datenverlust)\n" +
+        "- Handelt es sich um ein Web-Projekt oder Frontend, führt ausschließlich der Hauptagent (niemals mehrere Subagents gleichzeitig!) einen koordinierten Check im Dashboard KI-Co-Browser durch:\n" +
+        "  * Öffne den Co-Browser im Split-Screen und prüfe die Masken mit typischen Fehleingaben (Whitespace, Sonderzeichen, Grenzwerte, Doppelklicks) sowie cobrowser_console / cobrowser_network.\n" +
+        "  * SCHUTZ PRODUKTIVER DATEN: Verändere oder lösche niemals echte Produktivdaten! Nutze nur harmlose Validierungstests oder nachweislich isolierte Test-Einträge, die sofort rückstandslos bereinigt werden.\n" +
+        "- Handelt es sich um eine Desktop-App (wie das AGY CLI Dashboard): Beachte zwingend die Dogfooding-Regel (laufende App niemals schließen oder abschießen!).\n\n" +
+        "SCHRITT 4: Priorisiertes Qualitäts-Protokoll & Freigabe-Pflicht\n" +
+        "- Fasse alle gefundenen Schwachstellen vertikal strukturiert zusammen (keine Markdown-Tabellen wegen ConPTY-Kollaps):\n" +
         "  • P0 Blocker: Crashes, 500er, unbehandelte Exceptions, Deadlocks\n" +
         "  • P1 Datenverlust: Eingaben gehen bei Validierungsfehlern oder Tab-Wechseln verloren\n" +
         "  • P2 Frustrationsfalle: Submit gesperrt ohne ersichtlichen Grund, irreführende Meldungen\n" +
         "  • P3 Usability: Skalierungsprobleme, Textüberlauf, unklare Buttons\n" +
-        "  • Praxistest-Ergebnis: [X Bestanden, Y Fehlgeschlagen]";
+        "- WICHTIG: Nimm noch KEINERLEI Codeänderungen an Quellcode-Dateien vor, sondern warte nach dem Bericht zwingend auf meine Freigabe ('go')!";
 
     private void SendDirectDauTest()
     {

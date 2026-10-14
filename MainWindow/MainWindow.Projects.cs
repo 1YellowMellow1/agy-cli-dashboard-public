@@ -132,17 +132,6 @@ public sealed partial class MainWindow : Window
             TxtActiveProject.Text = rightHeaderText;
         }
 
-        // Chat-Projektfokusanzeige (ECHTER Fokus der aktiven Terminal-Session)
-        var (termProjName, termProjPath) = GetActiveTerminalProjectFocus();
-        if (TxtCenterActiveProject != null)
-        {
-            TxtCenterActiveProject.Text = termProjName;
-        }
-        if (BdrProjectFocusBadge != null)
-        {
-            ToolTipService.SetToolTip(BdrProjectFocusBadge, $"Projekt-Fokus: {termProjPath}");
-        }
-
         UpdateActiveProjectGitCardInfo();
         UpdateCustomPromptButtonToolTip();
         UpdateModeButtonVisuals();

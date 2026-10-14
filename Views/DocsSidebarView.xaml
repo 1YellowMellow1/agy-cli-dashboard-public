@@ -61,17 +61,6 @@
                             </StackPanel>
                         </StackPanel>
 
-                        <StackPanel Visibility="Collapsed" Spacing="4">
-                            <Grid>
-                                <TextBlock Text="VERHALTENSREGELN" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="Bold" Foreground="{StaticResource AgyTextSubtle}" VerticalAlignment="Center" />
-                                <Button Style="{StaticResource AgyGhostButtonStyle}" x:Name="BtnAddProjectRuleFile" x:FieldModifier="public" Click="BtnAddProjectRuleFile_Click" Width="22" Height="22" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusSm}" HorizontalAlignment="Right" ToolTipService.ToolTip="Neue Projekt-Regel (.md) erstellen">
-                                    <ImageIcon Source="ms-appx:///Assets/Icons/plus.svg" Width="12" Height="12" />
-                                </Button>
-                            </Grid>
-                            <StackPanel x:Name="PnlProjectRulesFilesList" x:FieldModifier="public" Spacing="2">
-                            </StackPanel>
-                        </StackPanel>
-
                         <StackPanel Spacing="4" Margin="0,2,0,0">
                             <TextBlock x:Name="TxtProtocolLabel" Text="PROTOKOLL" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="Bold" Foreground="{StaticResource AgyTextSubtle}" />
                             <Button Style="{StaticResource AgySubtleAccentButtonStyle}" x:Name="BtnOpenProjectProtocol" x:FieldModifier="public" Click="BtnOpenProjectProtocol_Click" MinHeight="32" Padding="0,2" HorizontalAlignment="Stretch" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" ToolTipService.ToolTip="Projekt-Protokoll öffnen (docs/protocol.md · Vollständige Historie aller Änderungen)">
@@ -101,12 +90,6 @@
                     </Button>
 
                     <StackPanel x:Name="PnlGlobalResourcesContent" x:FieldModifier="public" Visibility="Collapsed" Spacing="8">
-                        <StackPanel Visibility="Collapsed" Spacing="4">
-                            <TextBlock Text="WISSEN &amp; DOKUMENTE" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="Bold" Foreground="{StaticResource AgyTextSubtle}" />
-                            <StackPanel x:Name="PnlGlobalDocsList" x:FieldModifier="public" Spacing="2">
-                            </StackPanel>
-                        </StackPanel>
-
                         <StackPanel Spacing="4">
                             <Grid>
                                 <TextBlock Text="BENUTZERDEFINIERTES WISSEN" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="Bold" Foreground="{StaticResource AgyTextSubtle}" VerticalAlignment="Center" />
@@ -129,17 +112,6 @@
                         <StackPanel Spacing="4">
                             <TextBlock Text="SKILLS" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="Bold" Foreground="{StaticResource AgyTextSubtle}" />
                             <StackPanel x:Name="PnlGlobalSkillsList" x:FieldModifier="public" Spacing="2">
-                            </StackPanel>
-                        </StackPanel>
-
-                        <StackPanel Visibility="Collapsed" Spacing="4">
-                            <Grid>
-                                <TextBlock Text="VERHALTENSREGELN" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="Bold" Foreground="{StaticResource AgyTextSubtle}" VerticalAlignment="Center" />
-                                <Button Style="{StaticResource AgyGhostButtonStyle}" x:Name="BtnAddGlobalRuleFile" x:FieldModifier="public" Click="BtnAddGlobalRuleFile_Click" Width="22" Height="22" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusSm}" HorizontalAlignment="Right" ToolTipService.ToolTip="Neue globale Regel (.md) erstellen">
-                                    <ImageIcon Source="ms-appx:///Assets/Icons/plus.svg" Width="12" Height="12" />
-                                </Button>
-                            </Grid>
-                            <StackPanel x:Name="PnlGlobalRulesFilesList" x:FieldModifier="public" Spacing="2">
                             </StackPanel>
                         </StackPanel>
 

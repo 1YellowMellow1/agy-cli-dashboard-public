@@ -1,16 +1,9 @@
 {
   "Nav": {
-    "Chats": "Chats",
     "ChatsTooltip": "Chats & Sessions (Strg+1 · Neuer Chat, Verlauf & Subagenten)",
-    "Prompts": "Prompts",
     "PromptsTooltip": "Prompt-Vorlagen (Strg+2 · Schnelle Befehle & Automationen)",
-    "Files": "Dateien",
-    "FilesTab": "Dateien",
     "FilesTooltip": "Projekt-Dateien & Kontext (Strg+3 · Dateien durchsuchen & einbinden)",
-    "Docs": "Wissen",
-    "DocsTab": "Wissen",
     "DocsTooltip": "Projekt-Wissen & MCP (Strg+4 · Regeln, Skills & Docs)",
-    "Git": "Git",
     "GitTooltip": "Git-Repository & Commits (Strg+5 · Diff-Viewer & History)"
   },
   "Chat": {
@@ -60,7 +53,6 @@
       "SelectAllTooltip": "Alle angezeigten Chats markieren: Wählt alle Chat-Sitzungen in der Liste für Stapelaktionen aus.",
       "SelectNone": "Keine",
       "SelectNoneTooltip": "Markierung aufheben: Hebt die Auswahl aller aktuell markierten Chat-Sitzungen auf.",
-      "DeleteBatch": "Löschen ({0})",
       "DeleteBatchTooltip": "Ausgewählte Chats löschen: Öffnet die Sicherheitsabfrage zur dauerhaften Löschung aller markierten Chats.",
       "CancelSelectTooltip": "Auswahlmodus beenden (Esc): Schließt die Mehrfachauswahl und hebt alle Markierungen auf.",
       "SingleDeleteTitle": "Chat unwiderruflich löschen?",
@@ -92,7 +84,6 @@
     },
     "Prompts": {
       "Header": "PROMPT-VORLAGEN",
-      "ActiveChat": "Aktiver Chat",
       "SearchPlaceholder": "Prompts durchsuchen...",
       "RefreshTooltip": "Prompts neu laden"
     },
@@ -124,9 +115,7 @@
     "SortPriceAsc": "Günstigste ($ ↑)",
     "SortPriceDesc": "Teuerste ($ ↓)",
     "SortCtxDesc": "Max. Kontext (Groß → Klein)",
-    "ScoreTooltip": "Kostenanzeige umschalten: Relativer Score (0-100) vs. Exakter Preis ($ pro 1 Mio. Tokens)",
-    "StarTooltip": "Als Favorit markieren / entfernen",
-    "Active": "Aktiv"
+    "ScoreTooltip": "Kostenanzeige umschalten: Relativer Score (0-100) vs. Exakter Preis ($ pro 1 Mio. Tokens)"
   },
   "Settings": {
     "Title": "Projekteinstellungen",
@@ -141,10 +130,6 @@
     "Done": "Fertig"
   },
   "Common": {
-    "Ready": "Bereit",
-    "Copied": "Kopiert",
-    "Active": "Aktiv",
-    "Inactive": "Inaktiv",
-    "CommunityEdition": "AGY CLI Dashboard • Community Edition"
+    "Active": "Aktiv"
   }
 }

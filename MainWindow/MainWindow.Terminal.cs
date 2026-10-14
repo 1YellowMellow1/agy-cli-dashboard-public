@@ -500,12 +500,6 @@ public sealed partial class MainWindow : Window
         };
         sessionRef = session;
 
-        _activeUiChatIds[session.Id] = 1;
-        if (!string.IsNullOrEmpty(session.ConversationId))
-        {
-            _activeUiChatIds[session.ConversationId] = 1;
-        }
-
         _terminalSessions.Add(session);
 
         if (TerminalContainer != null)
@@ -699,10 +693,13 @@ public sealed partial class MainWindow : Window
 
         if (session == null) return;
 
+        bool isCurrentlyVisibleTerminalTab = string.IsNullOrEmpty(_currentEditingFilePath) &&
+                                             string.Equals(_activeTerminalId, session.Id, StringComparison.OrdinalIgnoreCase);
+
         bool wasWorking = session.IsWorking;
         if (wasWorking == isWorking)
         {
-            if (isWorking && session.HasUnreadCompletion)
+            if (isCurrentlyVisibleTerminalTab && session.HasUnreadCompletion)
             {
                 session.HasUnreadCompletion = false;
                 RenderWorkspaceTabs();
@@ -713,18 +710,13 @@ public sealed partial class MainWindow : Window
         session.IsWorking = isWorking;
         session.LastWorkingStateChangedUtc = DateTime.UtcNow;
 
-        if (isWorking)
+        if (isCurrentlyVisibleTerminalTab)
         {
             session.HasUnreadCompletion = false;
         }
-        else if (wasWorking)
+        else if (!isWorking && wasWorking)
         {
-            bool isCurrentlyVisibleTerminalTab = string.IsNullOrEmpty(_currentEditingFilePath) &&
-                                                 string.Equals(_activeTerminalId, session.Id, StringComparison.OrdinalIgnoreCase);
-            if (!isCurrentlyVisibleTerminalTab)
-            {
-                session.HasUnreadCompletion = true;
-            }
+            session.HasUnreadCompletion = true;
         }
 
         RenderWorkspaceTabs();
@@ -1593,12 +1585,6 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            _activeUiChatIds.TryRemove(session.Id, out _);
-            if (!string.IsNullOrEmpty(session.ConversationId))
-            {
-                _activeUiChatIds.TryRemove(session.ConversationId, out _);
-            }
-            
             if (_terminalEventUnsubscribers.TryGetValue(session.Id, out var unsubscribers))
             {
                 foreach (var unsub in unsubscribers)
@@ -1878,21 +1864,6 @@ public sealed partial class MainWindow : Window
     private void BtnRefreshTerminal_Click(object sender, RoutedEventArgs e)
     {
         TelemetryLogger.Log($"[Click Trace] {nameof(BtnRefreshTerminal_Click)} triggered.");
-        if (!string.IsNullOrEmpty(_currentEditingFilePath))
-        {
-            OpenFileInEditor(_currentEditingFilePath);
-            ShowNotice("Datei neu geladen", $"'{Path.GetFileName(_currentEditingFilePath)}' wurde von der Festplatte aktualisiert.", InfoBarSeverity.Informational);
-        }
-        else
-        {
-            RefreshActiveTerminal(forceRestart: true);
-        }
-    }
-
-    private void BtnRefreshTerminal_RightTapped(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e)
-    {
-        TelemetryLogger.Log($"[Click Trace] {nameof(BtnRefreshTerminal_RightTapped)} triggered.");
-        e.Handled = true;
         if (!string.IsNullOrEmpty(_currentEditingFilePath))
         {
             OpenFileInEditor(_currentEditingFilePath);

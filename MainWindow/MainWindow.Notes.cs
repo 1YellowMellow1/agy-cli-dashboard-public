@@ -13,7 +13,6 @@ public sealed partial class MainWindow : Window
     private DispatcherTimer? _notesDebounceTimer;
     private string? _currentNotesFilePath;
     private bool _isNotesUserEditing;
-    private string _lastLoadedNotesText = string.Empty;
 
     private void InitNotesSidebar()
     {
@@ -179,7 +178,6 @@ public sealed partial class MainWindow : Window
             // Normalisiere Zeilenumbrüche für die UI
             content = content.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
 
-            _lastLoadedNotesText = content;
             _isNotesUserEditing = false;
 
             string displayProj = !string.IsNullOrWhiteSpace(projectName) 
@@ -215,7 +213,6 @@ public sealed partial class MainWindow : Window
             }
 
             WriteAllTextAtomic(_currentNotesFilePath, content);
-            _lastLoadedNotesText = content;
             _isNotesUserEditing = false;
 
             UcNotesSidebar.SetStatusMessage($"Gespeichert ({DateTime.Now:HH:mm:ss})");

@@ -10,14 +10,12 @@ public sealed partial class DocsSidebarView : UserControl
 
     public event RoutedEventHandler? ToggleProjectResourcesCardClick;
     public event RoutedEventHandler? AddProjectDocClick;
-    public event RoutedEventHandler? AddProjectRuleFileClick;
     public event RoutedEventHandler? OpenProjectProtocolClick;
 
     public event RoutedEventHandler? ToggleGlobalResourcesCardClick;
     public event RoutedEventHandler? AddGlobalKnowledgeClick;
     public event RoutedEventHandler? ImportGlobalKnowledgeClick;
     public event RoutedEventHandler? ExportGlobalKnowledgeClick;
-    public event RoutedEventHandler? AddGlobalRuleFileClick;
 
     public event RoutedEventHandler? ToggleGlobalInjectionsCardClick;
     public event RoutedEventHandler? AddGlobalInjectionClick;
@@ -35,14 +33,12 @@ public sealed partial class DocsSidebarView : UserControl
 
     private void BtnToggleProjectResourcesCard_Click(object sender, RoutedEventArgs e) => ToggleProjectResourcesCardClick?.Invoke(sender, e);
     private void BtnAddProjectDoc_Click(object sender, RoutedEventArgs e) => AddProjectDocClick?.Invoke(sender, e);
-    private void BtnAddProjectRuleFile_Click(object sender, RoutedEventArgs e) => AddProjectRuleFileClick?.Invoke(sender, e);
     private void BtnOpenProjectProtocol_Click(object sender, RoutedEventArgs e) => OpenProjectProtocolClick?.Invoke(sender, e);
 
     private void BtnToggleGlobalResourcesCard_Click(object sender, RoutedEventArgs e) => ToggleGlobalResourcesCardClick?.Invoke(sender, e);
     private void BtnAddGlobalKnowledge_Click(object sender, RoutedEventArgs e) => AddGlobalKnowledgeClick?.Invoke(sender, e);
     private void BtnImportGlobalKnowledge_Click(object sender, RoutedEventArgs e) => ImportGlobalKnowledgeClick?.Invoke(sender, e);
     private void BtnExportGlobalKnowledge_Click(object sender, RoutedEventArgs e) => ExportGlobalKnowledgeClick?.Invoke(sender, e);
-    private void BtnAddGlobalRuleFile_Click(object sender, RoutedEventArgs e) => AddGlobalRuleFileClick?.Invoke(sender, e);
 
     private void BtnToggleGlobalInjectionsCard_Click(object sender, RoutedEventArgs e) => ToggleGlobalInjectionsCardClick?.Invoke(sender, e);
     private void BtnAddGlobalInjection_Click(object sender, RoutedEventArgs e) => AddGlobalInjectionClick?.Invoke(sender, e);

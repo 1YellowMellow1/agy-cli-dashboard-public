@@ -360,32 +360,6 @@ public sealed partial class MainWindow : Window
             }
         }
 
-        // 1. Tab-Limit erneut prüfen (falls während des asynchronen Delays andere Tabs geöffnet wurden)
-        bool hasPlaceholderAfterSync = !string.IsNullOrEmpty(_initialTerminalId) && _terminalSessions.Any(t => t.Id == _initialTerminalId && !t.IsUsed && !t.HasPromptBeenDispatched);
-        if (_terminalSessions.Count - (hasPlaceholderAfterSync ? 1 : 0) >= MaxTerminalTabs)
-        {
-            ShowNotice("Tab-Limit erreicht", $"Es können maximal {MaxTerminalTabs} Tabs gleichzeitig geöffnet sein.", InfoBarSeverity.Warning);
-            return;
-        }
-
-        // 2. Re-Check auf bestehende oder konfligierende Sessions nach dem asynchronen Delay
-        var conflictingAfterSync = _terminalSessions.Where(t => t.ConversationId == convId && t.AgentType != agentType).ToList();
-        foreach (var sess in conflictingAfterSync)
-        {
-            TelemetryLogger.Log($"[OpenChatWithAgent] Closing conflicting tab session {sess.Id} (Agent: {sess.AgentType}) for conv {convId}");
-            DisposeTerminalSession(sess);
-            TerminalContainer?.Children.Remove(sess.Control);
-            _terminalSessions.Remove(sess);
-        }
-
-        var existingAfterSync = _terminalSessions.FirstOrDefault(t => t.ConversationId == convId && t.AgentType == agentType);
-        if (existingAfterSync != null)
-        {
-            CloseInitialPlaceholderTab(exceptSessionId: existingAfterSync.Id);
-            SwitchToTerminalTab(existingAfterSync.Id);
-            return;
-        }
-
         // Vorab-Kollisionsschutz via Presence-Lock:
         // Läuft dieser Chat bereits in einer externen agy-Instanz, warnen wir, statt in "Conversation already open" zu laufen.
         if (Services.DatabaseService.IsPresenceLocked(convId))
@@ -394,7 +368,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // 3. Unbenutzten Initial-Platzhalter jetzt unmittelbar vor Erstellung der neuen Session sauber schließen
+        // Unbenutzten Initial-Platzhalter jetzt unmittelbar vor Erstellung der neuen Session sauber schließen
         CloseInitialPlaceholderTab();
 
         var newTermSession = CreateNewTerminalSession(title, convId, customCmd, projectName: resolvedProjName, projectPath: resolvedProjPath);

@@ -37,17 +37,10 @@
                 <Button Style="{StaticResource AgyGhostButtonStyle}" x:Name="BtnCoBrowserToggle" x:FieldModifier="public" Click="BtnCoBrowserToggle_Click" Height="28" Width="30" CornerRadius="{StaticResource AgyRadiusMd}" Background="{StaticResource AgySurfaceSubtle}" BorderBrush="{StaticResource AgyBorderFaint}" Padding="0" ToolTipService.ToolTip="KI-Co-Browser Split-Screen umschalten (Strg+Shift+B)">
                     <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
                         <ImageIcon Source="ms-appx:///Assets/Icons/globe.svg" Width="14" Height="14" UseLayoutRounding="True" VerticalAlignment="Center" />
-                        <TextBlock x:Name="TxtCoBrowserHeader" x:FieldModifier="public" Text="" Visibility="Collapsed" />
                     </Grid>
                 </Button>
 
                 <!-- Connection Status Badge (Eingebettet in KI-Status-Dot, im DOM erhalten) -->
-                <Border x:Name="BdrConnectionStatus" x:FieldModifier="public" Visibility="Collapsed">
-                    <StackPanel Orientation="Horizontal">
-                        <Path x:Name="IconConnectionStatus" x:FieldModifier="public" />
-                        <TextBlock x:Name="TxtConnectionStatus" x:FieldModifier="public" />
-                    </StackPanel>
-                </Border>
 
                 <!-- CLI Update Status Button -->
                 <Button Style="{StaticResource AgyGhostButtonStyle}" x:Name="BtnCheckUpdate" x:FieldModifier="public" Click="BtnCheckUpdate_Click" RightTapped="BtnCheckUpdate_RightTapped" Tag="CLI Updates Prüfen" Height="28" CornerRadius="{StaticResource AgyRadiusMd}" Background="{StaticResource AgySurfaceSubtle}" BorderBrush="{StaticResource AgyBorderFaint}" Padding="6,0" ToolTipService.ToolTip="Klicke für CLI-Changelog &amp; Release-Notes (Rechtsklick: Version &amp; Updates prüfen)">

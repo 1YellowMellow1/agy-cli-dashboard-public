@@ -70,7 +70,6 @@ public sealed partial class MainWindow : Window
             string globalSkillsDir = Path.Combine(userProfile, ".gemini", "antigravity-cli", "skills");
             string configSkillsDir = Path.Combine(userProfile, ".gemini", "config", "skills");
             string globalBaseDir = Path.Combine(userProfile, ".gemini", "antigravity-cli");
-            string globalRulesDir = Path.Combine(userProfile, ".gemini", "antigravity-cli", "rules");
 
             Task.Run(() =>
             {
@@ -83,33 +82,6 @@ public sealed partial class MainWindow : Window
                         .ToList()
                     : new List<string>();
 
-                var projectRuleFiles = new List<string>();
-                string geminiMd = Path.Combine(actualProjPath, "GEMINI.md");
-                if (File.Exists(geminiMd)) projectRuleFiles.Add(geminiMd);
-                string agentsMd = Path.Combine(actualProjPath, "AGENTS.md");
-                if (File.Exists(agentsMd)) projectRuleFiles.Add(agentsMd);
-                string cursorRules = Path.Combine(actualProjPath, ".cursorrules");
-                if (File.Exists(cursorRules)) projectRuleFiles.Add(cursorRules);
-                string clineRules = Path.Combine(actualProjPath, ".clinerules");
-                if (File.Exists(clineRules)) projectRuleFiles.Add(clineRules);
-
-                string projAgentsRules = Path.Combine(actualProjPath, ".agents", "rules");
-                if (Directory.Exists(projAgentsRules)) projectRuleFiles.AddRange(Directory.GetFiles(projAgentsRules, "*.md"));
-                string projRulesDir = Path.Combine(actualProjPath, ".gemini", "rules");
-                if (Directory.Exists(projRulesDir)) projectRuleFiles.AddRange(Directory.GetFiles(projRulesDir, "*.md"));
-                string projAntigravityRules = Path.Combine(actualProjPath, ".antigravity", "rules");
-                if (Directory.Exists(projAntigravityRules)) projectRuleFiles.AddRange(Directory.GetFiles(projAntigravityRules, "*.md"));
-
-                string projRulesJson = Path.Combine(globalBaseDir, "project_rules.json");
-                if (File.Exists(projRulesJson)) projectRuleFiles.Add(projRulesJson);
-
-                var globalDocs = new List<string>
-                {
-                    Path.Combine(userProfile, ".gemini", "GEMINI.md"),
-                    Path.Combine(globalBaseDir, "GEMINI.md"),
-                    Path.Combine(userProfile, ".gemini", "config", "GEMINI.md")
-                }.Where(File.Exists).ToList();
-
                 var kFiles = Directory.Exists(globalKnowledgeDir)
                     ? Directory.GetFiles(globalKnowledgeDir, "*.md").ToList()
                     : new List<string>();
@@ -118,16 +90,6 @@ public sealed partial class MainWindow : Window
                 if (Directory.Exists(globalSkillsDir)) skillDirs.AddRange(Directory.GetDirectories(globalSkillsDir));
                 if (Directory.Exists(configSkillsDir)) skillDirs.AddRange(Directory.GetDirectories(configSkillsDir));
 
-                var globalRuleFiles = new List<string>();
-                string mainGeminiMd = Path.Combine(userProfile, ".gemini", "GEMINI.md");
-                if (File.Exists(mainGeminiMd)) globalRuleFiles.Add(mainGeminiMd);
-                string agyCliGeminiMd = Path.Combine(globalBaseDir, "GEMINI.md");
-                if (File.Exists(agyCliGeminiMd) && !globalRuleFiles.Contains(agyCliGeminiMd)) globalRuleFiles.Add(agyCliGeminiMd);
-
-                if (Directory.Exists(globalRulesDir)) globalRuleFiles.AddRange(Directory.GetFiles(globalRulesDir, "*.md"));
-                string userRulesDir = Path.Combine(userProfile, ".gemini", "rules");
-                if (Directory.Exists(userRulesDir)) globalRuleFiles.AddRange(Directory.GetFiles(userRulesDir, "*.md"));
-
                 var settingsFiles = new List<string>
                 {
                     Path.Combine(globalBaseDir, "rule_control.json"),
@@ -135,8 +97,6 @@ public sealed partial class MainWindow : Window
                     Path.Combine(userProfile, ".gemini", "antigravity-cli", "mcp.json"),
                     Path.Combine(userProfile, ".gemini", "config", "mcp.json")
                 }.Where(File.Exists).ToList();
-
-                var projectRulesData = LoadProjectRulesData();
 
                 DispatcherQueue?.TryEnqueue(() =>
                 {
@@ -172,71 +132,6 @@ public sealed partial class MainWindow : Window
                             PnlProjectDocsList.Children.Add(new TextBlock
                             {
                                 Text = "Ordner docs/ existiert nicht.",
-                                FontSize = 10,
-                                FontStyle = Windows.UI.Text.FontStyle.Italic,
-                                Foreground = (Brush)Application.Current.Resources["AgyTextSubtle"],
-                                Margin = new Thickness(4, 2, 0, 2)
-                            });
-                        }
-                    }
-
-                    if (PnlProjectRulesFilesList != null)
-                    {
-                        PnlProjectRulesFilesList.Children.Clear();
-                        int countRules = 0;
-                        foreach (var rf in projectRuleFiles.Distinct())
-                        {
-                            var btn = CreateFileTreeButton(Path.GetFileName(rf), isFolder: false, fullPath: rf);
-                            PnlProjectRulesFilesList.Children.Add(btn);
-                            countRules++;
-                        }
-
-                        if (!string.IsNullOrEmpty(targetProjName) && projectRulesData.TryGetValue(targetProjName, out var pList) && pList != null)
-                        {
-                            foreach (var pr in pList)
-                            {
-                                if (pr == null) continue;
-                                string ruleName = string.IsNullOrWhiteSpace(pr.Name) ? "Projekt-Regel" : pr.Name;
-                                var btn = CreateFileTreeButton(ruleName, isFolder: false, fullPath: projRulesJson);
-                                if (btn.Content is StackPanel sp)
-                                {
-                                    var pinIcon = new ImageIcon { Source = CreateHighResSvg("ms-appx:///Assets/Icons/pin.svg"), Width = 12, Height = 12, Margin = new Thickness(0, 0, 4, 0) };
-                                    sp.Children.Insert(1, pinIcon);
-                                }
-                                PnlProjectRulesFilesList.Children.Add(btn);
-                                countRules++;
-                            }
-                        }
-
-                        if (countRules == 0)
-                        {
-                            PnlProjectRulesFilesList.Children.Add(new TextBlock
-                            {
-                                Text = "Keine Projekt-Regeln.",
-                                FontSize = 10,
-                                FontStyle = Windows.UI.Text.FontStyle.Italic,
-                                Foreground = (Brush)Application.Current.Resources["AgyTextSubtle"],
-                                Margin = new Thickness(4, 2, 0, 2)
-                            });
-                        }
-                    }
-
-                    if (PnlGlobalDocsList != null)
-                    {
-                        PnlGlobalDocsList.Children.Clear();
-                        int countDocs = 0;
-                        foreach (var gd in globalDocs)
-                        {
-                            var btn = CreateFileTreeButton(Path.GetFileName(gd), isFolder: false, fullPath: gd);
-                            PnlGlobalDocsList.Children.Add(btn);
-                            countDocs++;
-                        }
-
-                        if (countDocs == 0)
-                        {
-                            PnlGlobalDocsList.Children.Add(new TextBlock
-                            {
-                                Text = "Keine globalen Dokumente.",
                                 FontSize = 10,
                                 FontStyle = Windows.UI.Text.FontStyle.Italic,
                                 Foreground = (Brush)Application.Current.Resources["AgyTextSubtle"],
@@ -342,30 +237,6 @@ public sealed partial class MainWindow : Window
                         }
                     }
 
-                    if (PnlGlobalRulesFilesList != null)
-                    {
-                        PnlGlobalRulesFilesList.Children.Clear();
-                        if (globalRuleFiles.Count > 0)
-                        {
-                            foreach (var grf in globalRuleFiles.Distinct())
-                            {
-                                var btn = CreateFileTreeButton(Path.GetFileName(grf), isFolder: false, fullPath: grf);
-                                PnlGlobalRulesFilesList.Children.Add(btn);
-                            }
-                        }
-                        else
-                        {
-                            PnlGlobalRulesFilesList.Children.Add(new TextBlock
-                            {
-                                Text = "Keine globalen Regeln.",
-                                FontSize = 10,
-                                FontStyle = Windows.UI.Text.FontStyle.Italic,
-                                Foreground = (Brush)Application.Current.Resources["AgyTextSubtle"],
-                                Margin = new Thickness(4, 2, 0, 2)
-                            });
-                        }
-                    }
-
                     if (PnlGlobalSettingsList != null)
                     {
                         PnlGlobalSettingsList.Children.Clear();
@@ -398,31 +269,6 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void BtnAddProjectRuleFile_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            string targetProjName = GetEffectiveProjectName(_projectSettings?.LastSelectedProject);
-            var matchProj = _allProjects.FirstOrDefault(p => p.Name.Equals(targetProjName, StringComparison.OrdinalIgnoreCase));
-            string projPath = matchProj?.Path ?? Path.Combine(_projectSettings?.BaseFolder ?? ProjectSettingsData.GetDefaultBaseFolder(), targetProjName);
-            string rulesDir = Path.Combine(projPath, ".gemini", "rules");
-            Directory.CreateDirectory(rulesDir);
-
-            string fileName = $"rule_{DateTime.Now:yyyyMMdd_HHmmss}.md";
-            string filePath = Path.Combine(rulesDir, fileName);
-            await File.WriteAllTextAsync(filePath, $"# Projekt-Regel ({targetProjName})\n\nRegel-Anweisung hier einfügen...\n");
-
-            bool isGlob = _projectSettings?.LastSelectedProject == "Globaler Fokus (Alle Projects)" || _projectSettings?.LastSelectedProject == "Globaler Fokus";
-            UpdateDocsTab(isGlob, projPath, targetProjName);
-            ExpandCard(PnlProjectResourcesContent, TxtChevronProjectResources);
-            OpenFileInEditor(filePath);
-        }
-        catch (Exception ex)
-        {
-            TelemetryLogger.Log($"BtnAddProjectRuleFile_Click error: {ex.Message}");
-        }
-    }
-
     private void BtnToggleProjectResourcesCard_Click(object sender, RoutedEventArgs e)
     {
         ToggleCard(PnlProjectResourcesContent, TxtChevronProjectResources);
@@ -449,36 +295,6 @@ public sealed partial class MainWindow : Window
         bool isCollapsed = contentPanel.Visibility == Visibility.Collapsed;
         contentPanel.Visibility = isCollapsed ? Visibility.Visible : Visibility.Collapsed;
         if (chevronBlock != null) chevronBlock.Text = isCollapsed ? "▼" : "▶";
-    }
-
-    private void ExpandCard(StackPanel? contentPanel, TextBlock? chevronBlock)
-    {
-        if (contentPanel == null) return;
-        contentPanel.Visibility = Visibility.Visible;
-        if (chevronBlock != null) chevronBlock.Text = "▼";
-    }
-
-    private async void BtnAddGlobalRuleFile_Click(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            string globalRulesDir = Path.Combine(userProfile, ".gemini", "antigravity-cli", "rules");
-            Directory.CreateDirectory(globalRulesDir);
-
-            string fileName = $"global_rule_{DateTime.Now:yyyyMMdd_HHmmss}.md";
-            string filePath = Path.Combine(globalRulesDir, fileName);
-            await File.WriteAllTextAsync(filePath, $"# Globale Regel\n\nRegel-Anweisung hier einfügen...\n");
-
-            bool isGlob = _projectSettings?.LastSelectedProject == "Globaler Fokus (Alle Projects)" || _projectSettings?.LastSelectedProject == "Globaler Fokus";
-            string selProj = GetEffectiveProjectName(_projectSettings?.LastSelectedProject);
-            UpdateDocsTab(isGlob, selProj, selProj);
-            OpenFileInEditor(filePath);
-        }
-        catch (Exception ex)
-        {
-            TelemetryLogger.Log($"BtnAddGlobalRuleFile_Click error: {ex.Message}");
-        }
     }
 
     private void BtnCheckGlobalUpdates_Click(object sender, RoutedEventArgs e)

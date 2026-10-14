@@ -249,7 +249,6 @@ public class ProjectSelectorItemModel
     public string Name { get; set; } = string.Empty;
     public string DisplayName { get; set; } = string.Empty;
     public bool IsBoss { get; set; } = false;
-    public bool IsGlobal { get; set; } = false;
 
     public Brush TextForeground => IsBoss ? BlueAccentBrush : TextWhiteBrush;
     public Windows.UI.Text.FontWeight TextFontWeight => IsBoss ? Microsoft.UI.Text.FontWeights.Bold : Microsoft.UI.Text.FontWeights.Normal;
@@ -269,14 +268,6 @@ public class CustomInjectionItem
 
 public class RuleControlData
 {
-    public bool german_language { get; set; } = true;
-    public bool confirmation_before_action { get; set; } = true;
-    public bool status_summary { get; set; } = true;
-    public bool git_add_before_change { get; set; } = true;
-    public bool write_protocol { get; set; } = true;
-    public bool save_knowledge { get; set; } = true;
-    public bool chat_coordination { get; set; } = true;
-    public Dictionary<string, string> descriptions { get; set; } = new();
     public List<CustomInjectionItem> custom_global_injections { get; set; } = new();
 }
 
@@ -297,7 +288,6 @@ public class UiStatesData
     public string LastActiveTab { get; set; } = "chats";
     public bool IsSidebarVisible { get; set; } = true;
     public double SidebarWidth { get; set; } = 350;
-    public int TerminalFontSize { get; set; } = 16;
     public string LongPressTarget { get; set; } = string.Empty;
     public bool IsDeepThinkSticky { get; set; } = false;
     public bool IsConsoleHostEnforced { get; set; } = false;
@@ -465,11 +455,9 @@ public class SystemRequirementItem
     public string StatusColorHex { get; set; } = "#10B981";
     public string LeftLabel { get; set; } = "INSTALLIERT";
     public string RightLabel { get; set; } = "NEUESTE VERSION";
-    public string ActionUrl { get; set; } = string.Empty;
     public string ActionButtonText { get; set; } = string.Empty;
     public string InstallPrompt { get; set; } = string.Empty;
     public string UninstallPrompt { get; set; } = string.Empty;
-    public string IconSource { get; set; } = "ms-appx:///Assets/Icons/shield-check.svg";
 }
 
 public class CustomPromptItem
