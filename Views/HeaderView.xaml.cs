@@ -14,6 +14,8 @@ public sealed partial class HeaderView : UserControl
     public event RoutedEventHandler? CloseHeaderNoticeClick;
     public event RoutedEventHandler? GeminiModelStatusClick;
     public event RightTappedEventHandler? GeminiModelStatusRightTapped;
+    public event RoutedEventHandler? QuotaStatusClick;
+    public event RightTappedEventHandler? QuotaStatusRightTapped;
 
     public HeaderView()
     {
@@ -53,6 +55,17 @@ public sealed partial class HeaderView : UserControl
     private void BtnGeminiModelStatus_RightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         GeminiModelStatusRightTapped?.Invoke(sender, e);
+    }
+
+    private void BtnQuotaStatus_Click(object sender, RoutedEventArgs e)
+    {
+        QuotaStatusClick?.Invoke(sender, e);
+    }
+
+    private void BtnQuotaStatus_RightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+        QuotaStatusRightTapped?.Invoke(sender, e);
     }
 }
 

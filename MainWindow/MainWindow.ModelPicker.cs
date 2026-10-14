@@ -142,15 +142,7 @@ public sealed partial class MainWindow : Window
                             string effectiveModel = modelName;
                             if (activeSession != null && !string.IsNullOrEmpty(activeSession.ConversationId))
                             {
-                                string perChatModel = LoadChatModel(activeSession.ConversationId);
-                                if (!string.IsNullOrEmpty(perChatModel))
-                                {
-                                    effectiveModel = perChatModel;
-                                }
-                                else
-                                {
-                                    SaveChatModel(activeSession.ConversationId, effectiveModel);
-                                }
+                                SaveChatModel(activeSession.ConversationId, effectiveModel);
                             }
 
                             if (TxtModelName != null)

@@ -402,32 +402,171 @@ public static class TranscriptTokenEstimator
         string model,
         IEnumerable<OpenRouterModelItem>? cachedOpenRouterModels)
     {
+        var (displayName, maxTokens, greenThreshold, yellowThreshold, _, _) = GetModelContextSpecsDetailed(model, cachedOpenRouterModels);
+        return (displayName, maxTokens, greenThreshold, yellowThreshold);
+    }
+
+    public static (string DisplayName, double MaxTokens, double GreenThreshold, double YellowThreshold, double MaxOutputTokens, string OutputLimitHint) GetModelContextSpecsDetailed(
+        string model,
+        IEnumerable<OpenRouterModelItem>? cachedOpenRouterModels)
+    {
         if (string.IsNullOrWhiteSpace(model))
         {
-            model = "gemini-4-argon-high";
+            model = "gemini-3.8-flash-high";
         }
 
-        string lower = model.ToLowerInvariant();
+        string lower = model.ToLowerInvariant().Trim();
         string norm = lower.Replace("-", " ").Replace("_", " ");
         string reasoningSuffix = "";
-        if (lower.EndsWith("-high") || lower.Contains("-high") || lower.Contains(" (high)") || lower.EndsWith(" high")) reasoningSuffix = " (High)";
-        else if (lower.EndsWith("-medium") || lower.Contains("-medium") || lower.Contains(" (medium)") || lower.EndsWith(" medium")) reasoningSuffix = " (Medium)";
-        else if (lower.EndsWith("-low") || lower.Contains("-low") || lower.Contains(" (low)") || lower.EndsWith(" low")) reasoningSuffix = " (Low)";
-        else if (lower.Contains("thinking") || lower.Contains("-thinking")) reasoningSuffix = " (Thinking)";
+        bool isHighEffort = false;
 
-        // 1. Gemini 4 Argon (Aktuelles Frontier Flagship) -> 1.048.576 Tokens (1M Input & 1M Long Decode Output)
+        if (lower.EndsWith("-high") || lower.Contains("-high") || lower.Contains(" (high)") || lower.EndsWith(" high"))
+        {
+            reasoningSuffix = " (High)";
+            isHighEffort = true;
+        }
+        else if (lower.EndsWith("-medium") || lower.Contains("-medium") || lower.Contains(" (medium)") || lower.EndsWith(" medium"))
+        {
+            reasoningSuffix = " (Medium)";
+        }
+        else if (lower.EndsWith("-low") || lower.Contains("-low") || lower.Contains(" (low)") || lower.EndsWith(" low"))
+        {
+            reasoningSuffix = " (Low)";
+        }
+        else if (lower.Contains("thinking") || lower.Contains("-thinking"))
+        {
+            reasoningSuffix = " (Thinking)";
+            isHighEffort = true;
+        }
+
+        // 1. Gemini 4 Argon (agy: gemini-4-argon-low/medium/high) -> 1.048.576 Tokens (Unified Context)
+        // Output: 65.536 Tokens synchron (inkl. Thinking, min. 32k empfohlen) / bis 1.048.576 via Long Decode (background=true, 64k Hops)
         if (norm.Contains("gemini 4") || norm.Contains("argon"))
         {
-            return ($"Gemini 4 Argon{reasoningSuffix}", 1048576.0, 150000.0, 400000.0);
+            double green = isHighEffort ? 150000.0 : 180000.0;
+            double yellow = isHighEffort ? 400000.0 : 450000.0;
+            return ($"Gemini 4 Argon{reasoningSuffix}", 1048576.0, green, yellow, 65536.0, "65.536 Tokens synchron (inkl. Thinking) · bis 1M Long Decode");
         }
 
-        // 2. Gemini 3.8 Flash (Aktuelles Flagship Flash) -> 1.048.576 Tokens (1M)
+        // 2. Gemini 3.8 Flash (agy: gemini-3.8-flash-low/medium/high) -> 1.048.576 Tokens (1M)
+        // Output: 65.536 Tokens (inkl. Thinking)
         if (norm.Contains("gemini 3.8") || norm.Contains("3.8 flash"))
         {
-            return ($"Gemini 3.8 Flash{reasoningSuffix}", 1048576.0, 80000.0, 250000.0);
+            double green = isHighEffort ? 85000.0 : 100000.0;
+            double yellow = isHighEffort ? 250000.0 : 280000.0;
+            return ($"Gemini 3.8 Flash{reasoningSuffix}", 1048576.0, green, yellow, 65536.0, "65.536 Tokens (inkl. Thinking)");
         }
 
-        // 2b. Dynamic lookup from OpenRouter cache if available (including normalized CLI base keys)
+        // 3. Claude Opus 5.5 (agy: claude-opus-5-5-low/medium/high) -> 1.000.000 Tokens (1M nativ, AGY Checkpointer @ 840k)
+        // Output: 128.000 Tokens (Adaptive Thinking)
+        if (norm.Contains("claude") && (norm.Contains("opus 5.5") || norm.Contains("opus 5 5") || (norm.Contains("opus") && (norm.Contains("5.5") || norm.Contains("5 5")))))
+        {
+            double green = isHighEffort ? 160000.0 : 200000.0;
+            double yellow = isHighEffort ? 450000.0 : 500000.0;
+            return ($"Claude Opus 5.5{reasoningSuffix}", 1000000.0, green, yellow, 128000.0, "128.000 Tokens (Adaptive Thinking · AGY Checkpointer @ 840k)");
+        }
+
+        // 4. Claude Sonnet 5.5 (agy: claude-sonnet-5-5-low/medium/high) -> 1.000.000 Tokens (1M nativ, AGY Checkpointer @ 840k)
+        // Output: 128.000 Tokens (Hybrid Reasoning)
+        if (norm.Contains("claude") && (norm.Contains("sonnet 5.5") || norm.Contains("sonnet 5 5") || (norm.Contains("sonnet") && (norm.Contains("5.5") || norm.Contains("5 5")))))
+        {
+            double green = isHighEffort ? 120000.0 : 150000.0;
+            double yellow = isHighEffort ? 350000.0 : 400000.0;
+            return ($"Claude Sonnet 5.5{reasoningSuffix}", 1000000.0, green, yellow, 128000.0, "128.000 Tokens (Hybrid Reasoning · AGY Checkpointer @ 840k)");
+        }
+
+        // 5. OpenAI GPT-OSS 120B (agy: gpt-oss-120b-medium) -> 131.072 Tokens (128k RoPE/YaRN; AGY Checkpointer Limit @ 80k / Threshold @ 50k)
+        // Architektur: 117B MoE mit 5,1B aktiven Parametern, alternierende 128-Token Banded Window Attention & 64:8 GQA
+        if (norm.Contains("gpt oss") || norm.Contains("120b"))
+        {
+            return ($"GPT-OSS 120B{reasoningSuffix}", 131072.0, 32000.0, 64000.0, 117964.0, "117.964 Tokens API (8.192 AGY Checkpointer · Limit @ 80k)");
+        }
+
+        // 6. Gemini 3.7 Flash -> 1.048.576 Tokens (1M)
+        if (norm.Contains("gemini 3.7") || norm.Contains("3.7 flash"))
+        {
+            double green = isHighEffort ? 80000.0 : 95000.0;
+            return ($"Gemini 3.7 Flash{reasoningSuffix}", 1048576.0, green, 250000.0, 65536.0, "65.536 Tokens (inkl. Thinking)");
+        }
+
+        // 7. Gemini 3.6 Flash -> 1.048.576 Tokens (1M)
+        if (norm.Contains("gemini 3.6") || norm.Contains("3.6 flash"))
+        {
+            return ($"Gemini 3.6 Flash{reasoningSuffix}", 1048576.0, 70000.0, 200000.0, 65536.0, "65.536 Tokens");
+        }
+
+        // 8. Claude Haiku 5.5, Claude Fable 5.1 & Claude 4.6-4.8 Extended (1M Context)
+        if (norm.Contains("claude") && (norm.Contains("haiku 5.5") || norm.Contains("haiku 5 5") || norm.Contains("fable") ||
+            norm.Contains("5.5") || norm.Contains("5 5") || norm.Contains("5.1") || norm.Contains("5 1") ||
+            norm.Contains("4.8") || norm.Contains("4.7") || norm.Contains("4.6") || norm.Contains("4 8") || norm.Contains("4 7") || norm.Contains("4 6")))
+        {
+            if (norm.Contains("haiku"))
+            {
+                return ($"Claude Haiku 5.5{reasoningSuffix}", 1000000.0, 100000.0, 300000.0, 64000.0, "64.000 Tokens");
+            }
+            string claudeName = "Claude (1M)";
+            if (norm.Contains("fable")) claudeName = "Claude Fable 5.1";
+            else if (norm.Contains("opus 4.6") || (norm.Contains("4.6") && norm.Contains("opus")) || (norm.Contains("4 6") && norm.Contains("opus"))) claudeName = "Claude Opus 4.6";
+            else if (norm.Contains("sonnet 4.6") || (norm.Contains("4.6") && norm.Contains("sonnet")) || (norm.Contains("4 6") && norm.Contains("sonnet"))) claudeName = "Claude Sonnet 4.6";
+            else if (norm.Contains("opus")) claudeName = "Claude Opus (Extended)";
+            else if (norm.Contains("sonnet")) claudeName = "Claude Sonnet (Extended)";
+            return ($"{claudeName}{reasoningSuffix}", 1000000.0, 140000.0, 420000.0, 128000.0, "128.000 Tokens");
+        }
+
+        // 9. OpenAI GPT-6.1 Sol Pro & GPT-6.1 Sol -> 1.100.000 Tokens (1,1M)
+        if (norm.Contains("gpt 6.1") || norm.Contains("6.1 sol") || norm.Contains("sol pro"))
+        {
+            bool isPro = norm.Contains("pro");
+            string solName = isPro ? "GPT-6.1 Sol Pro" : "GPT-6.1 Sol";
+            double green = isPro ? 160000.0 : 140000.0;
+            double yellow = isPro ? 450000.0 : 400000.0;
+            return ($"{solName}{reasoningSuffix}", 1100000.0, green, yellow, 128000.0, "128.000 Tokens");
+        }
+
+        // 10. OpenAI GPT-5.3-Codex & GPT-5.2-Codex -> 400.000 Tokens (400k)
+        if (norm.Contains("gpt 5.3") || norm.Contains("gpt 5.2") || norm.Contains("codex"))
+        {
+            string codexName = norm.Contains("5.2") ? "GPT-5.2-Codex" : "GPT-5.3-Codex";
+            return ($"{codexName}{reasoningSuffix}", 400000.0, 80000.0, 220000.0, 128000.0, "128.000 Tokens");
+        }
+
+        // 11. OpenAI o3 Pro & o4 Mini High -> 200.000 Tokens (200k)
+        if (norm.Contains("o3 pro") || norm.Contains("o4 mini"))
+        {
+            if (norm.Contains("o4"))
+            {
+                return ("OpenAI o4 Mini High", 200000.0, 50000.0, 120000.0, 100000.0, "100.000 Tokens (Reasoning)");
+            }
+            return ($"OpenAI o3 Pro{reasoningSuffix}", 200000.0, 50000.0, 120000.0, 100000.0, "100.000 Tokens (Reasoning)");
+        }
+
+        // 12. DeepSeek V4.1 Flash / V4 Flash Vision / V4 Pro -> 1.000.000 Tokens (1M)
+        if (norm.Contains("deepseek") && (norm.Contains("v4") || norm.Contains("4.1") || norm.Contains("4 1")))
+        {
+            string dsV4Name = "DeepSeek V4.1 Flash";
+            if (norm.Contains("vision")) dsV4Name = "DeepSeek V4 Flash Vision";
+            else if (norm.Contains("pro")) dsV4Name = "DeepSeek V4 Pro";
+            return ($"{dsV4Name}{reasoningSuffix}", 1000000.0, 120000.0, 350000.0, 65536.0, "65.536 Tokens");
+        }
+
+        // 13. Meta Llama 4 Scout (1,3M) & Maverick (1M)
+        if (norm.Contains("llama 4"))
+        {
+            if (norm.Contains("scout"))
+            {
+                return ($"Llama 4 Scout{reasoningSuffix}", 1310720.0, 120000.0, 350000.0, 32768.0, "32.768 Tokens");
+            }
+            return ($"Llama 4 Maverick{reasoningSuffix}", 1048576.0, 120000.0, 350000.0, 32768.0, "32.768 Tokens");
+        }
+
+        // 14. xAI Grok 4.7 / 4.6 -> 500.000 Tokens (500k)
+        if (norm.Contains("grok 4"))
+        {
+            string grokName = norm.Contains("4.6") ? "Grok 4.6" : "Grok 4.7";
+            return ($"{grokName}{reasoningSuffix}", 500000.0, 100000.0, 250000.0, 65536.0, "65.536 Tokens");
+        }
+
+        // 15. Dynamic lookup from OpenRouter cache for uncalibrated / custom models
         string baseKey = MainWindow.NormalizeModelBaseKey(model);
         var orMatch = cachedOpenRouterModels?.FirstOrDefault(m =>
             string.Equals(m.Id, model, StringComparison.OrdinalIgnoreCase) ||
@@ -444,95 +583,91 @@ public static class TranscriptTokenEstimator
             {
                 disp += reasoningSuffix;
             }
-            return (disp, max, max * 0.15, max * 0.50);
+            double maxOut = Math.Min(max, 65536.0);
+            return (disp, max, Math.Round(max * 0.15), Math.Round(max * 0.45), maxOut, $"{maxOut:N0} Tokens");
         }
 
-        // 3. Gemini 3.7 Flash -> 1.048.576 Tokens (1M)
-        if (norm.Contains("gemini 3.7") || norm.Contains("3.7 flash"))
-        {
-            return ($"Gemini 3.7 Flash{reasoningSuffix}", 1048576.0, 80000.0, 250000.0);
-        }
-
-        // 4. Gemini 3.6 Flash -> 1.048.576 Tokens (1M)
-        if (norm.Contains("gemini 3.6") || norm.Contains("3.6 flash"))
-        {
-            return ($"Gemini 3.6 Flash{reasoningSuffix}", 1048576.0, 70000.0, 200000.0);
-        }
-
-        // 5. Gemini 3.1 Pro -> 1.048.576 Tokens (1M)
+        // 16. Legacy Gemini Pro Models (Gemini 3.1 Pro, 2.5 Pro, 1.5 Pro)
         if (norm.Contains("gemini 3.1 pro") || (norm.Contains("3.1") && norm.Contains("pro")))
         {
-            return ($"Gemini 3.1 Pro{reasoningSuffix}", 1048576.0, 120000.0, 350000.0);
+            return ($"Gemini 3.1 Pro{reasoningSuffix}", 1048576.0, 120000.0, 350000.0, 65536.0, "65.536 Tokens");
         }
-
-        // 6. Legacy Gemini Pro Models (Gemini 2.5 Pro, 1.5 Pro) -> 2.000.000 Tokens (2M)
         if (norm.Contains("gemini 2.5 pro") || norm.Contains("gemini 1.5 pro") || (norm.Contains("gemini") && norm.Contains("pro")))
         {
             string proName = "Gemini Pro";
             if (norm.Contains("2.5")) proName = "Gemini 2.5 Pro";
             else if (norm.Contains("1.5")) proName = "Gemini 1.5 Pro";
-            return ($"{proName}{reasoningSuffix}", 2000000.0, 150000.0, 500000.0);
+            return ($"{proName}{reasoningSuffix}", 2000000.0, 150000.0, 500000.0, 65536.0, "65.536 Tokens");
         }
 
-        // 7. Claude 5.x & 4.6+ Models (Opus 5.5, Sonnet 5.5, Fable 5.1, Opus 4.8/4.7/4.6, Sonnet 4.6) -> 1.000.000 Tokens
-        if (norm.Contains("claude") && (norm.Contains("5.5") || norm.Contains("5.1") || norm.Contains("5 5") || norm.Contains("5 1") || norm.Contains("opus 5") || norm.Contains("sonnet 5") || norm.Contains("fable 5") ||
-            norm.Contains("4.8") || norm.Contains("4.7") || norm.Contains("4.6") || norm.Contains("4 8") || norm.Contains("4 7") || norm.Contains("4 6")))
-        {
-            string claudeName = "Claude";
-            if (norm.Contains("opus 5") || (norm.Contains("5.5") && norm.Contains("opus"))) claudeName = "Claude Opus 5.5";
-            else if (norm.Contains("sonnet 5") || (norm.Contains("5.5") && norm.Contains("sonnet"))) claudeName = "Claude Sonnet 5.5";
-            else if (norm.Contains("fable")) claudeName = "Claude Fable 5.1";
-            else if (norm.Contains("opus 4.6") || (norm.Contains("4.6") && norm.Contains("opus")) || (norm.Contains("4 6") && norm.Contains("opus"))) claudeName = "Claude Opus 4.6";
-            else if (norm.Contains("sonnet 4.6") || (norm.Contains("4.6") && norm.Contains("sonnet")) || (norm.Contains("4 6") && norm.Contains("sonnet"))) claudeName = "Claude Sonnet 4.6";
-            else if (norm.Contains("opus")) claudeName = "Claude Opus (Extended)";
-            else if (norm.Contains("sonnet")) claudeName = "Claude Sonnet (Extended)";
-            return ($"{claudeName}{reasoningSuffix}", 1000000.0, 150000.0, 450000.0);
-        }
-
-        // 8. Claude 3.7 Sonnet -> 200.000 Tokens
+        // 17. Legacy Claude Models (3.7 / 3.5 Sonnet / Haiku) -> 200.000 Tokens
         if (norm.Contains("claude 3.7") || norm.Contains("3.7 sonnet") || (norm.Contains("claude") && norm.Contains("3 7")))
         {
-            return ($"Claude 3.7 Sonnet{reasoningSuffix}", 200000.0, 64000.0, 160000.0);
+            return ($"Claude 3.7 Sonnet{reasoningSuffix}", 200000.0, 64000.0, 140000.0, 64000.0, "64.000 Tokens");
         }
-
-        // 9. Standard Claude Models (3.5 Sonnet / Haiku / Opus legacy) -> 200.000 Tokens (200k)
         if (norm.Contains("claude"))
         {
             string claudeName = "Claude";
             if (norm.Contains("3.5") || norm.Contains("3 5")) claudeName = "Claude 3.5 Sonnet";
             else if (norm.Contains("haiku")) claudeName = "Claude 3.5 Haiku";
-            return ($"{claudeName}{reasoningSuffix}", 200000.0, 40000.0, 140000.0);
+            return ($"{claudeName}{reasoningSuffix}", 200000.0, 40000.0, 130000.0, 8192.0, "8.192 Tokens");
         }
 
-        // 10. GPT-OSS 120B -> 131.072 Tokens (128k)
-        if (norm.Contains("gpt oss") || norm.Contains("120b"))
-        {
-            return ($"GPT-OSS 120B{reasoningSuffix}", 131072.0, 32768.0, 98304.0);
-        }
-
-        // 11. OpenAI GPT-4o / GPT-4.5 / o1 / o3 -> 128.000 Tokens
+        // 18. Legacy OpenAI GPT-4o / GPT-4.5 / o1 / o3 -> 128.000 Tokens
         if (norm.Contains("gpt 4o") || norm.Contains("gpt 4") || norm.Contains("o1") || norm.Contains("o3"))
         {
             string gptName = "GPT-4o";
             if (norm.Contains("o1")) gptName = "OpenAI o1";
             else if (norm.Contains("o3")) gptName = "OpenAI o3";
             else if (norm.Contains("4.5")) gptName = "GPT-4.5";
-            return ($"{gptName}{reasoningSuffix}", 128000.0, 32000.0, 90000.0);
+            return ($"{gptName}{reasoningSuffix}", 128000.0, 32000.0, 80000.0, 16384.0, "16.384 Tokens");
         }
 
-        // 12. DeepSeek V3 / R1 -> 128.000 Tokens
+        // 19. Legacy DeepSeek V3 / R1 -> 128.000 Tokens
         if (norm.Contains("deepseek"))
         {
             string dsName = norm.Contains("r1") ? "DeepSeek R1" : "DeepSeek V3";
-            return ($"{dsName}{reasoningSuffix}", 128000.0, 32000.0, 90000.0);
+            return ($"{dsName}{reasoningSuffix}", 128000.0, 32000.0, 80000.0, 16384.0, "16.384 Tokens");
         }
 
-        // 13. Gemini Flash Family Fallback -> 1.048.576 Tokens (1M)
+        // 20. Gemini Flash Family Fallback -> 1.048.576 Tokens (1M)
         string displayName = "Gemini Flash";
         if (norm.Contains("3.5")) displayName = "Gemini 3.5 Flash";
         else if (norm.Contains("2.5")) displayName = "Gemini 2.5 Flash";
         else if (norm.Contains("1.5")) displayName = "Gemini 1.5 Flash";
 
-        return ($"{displayName}{reasoningSuffix}", 1048576.0, 128000.0, 500000.0);
+        return ($"{displayName}{reasoningSuffix}", 1048576.0, 85000.0, 250000.0, 65536.0, "65.536 Tokens");
+    }
+
+    /// <summary>
+    /// Berechnet eine zonen-kalibrierte visuelle Balkenhöhe (0.0 bis 1.0) für das vertikale LED-Meter:
+    /// - Grüne Zone (0 .. greenThreshold)       -> 0% bis 40% der Balkenhöhe
+    /// - Gelbe Zone (green .. yellowThreshold)  -> 40% bis 75% der Balkenhöhe
+    /// - Rote Zone  (yellow .. maxTokens)       -> 75% bis 100% der Balkenhöhe
+    /// Dadurch bleibt die Anzeige auch bei 1M-Kontextfenstern in den kritischen Attention-Zonen präzise ablesbar.
+    /// </summary>
+    public static double CalculateZoneCalibratedBarRatio(double totalTokens, double maxTokens, double greenThreshold, double yellowThreshold)
+    {
+        if (totalTokens <= 0 || maxTokens <= 0 || double.IsNaN(totalTokens) || double.IsInfinity(totalTokens))
+            return 0.0;
+
+        if (greenThreshold <= 0 || yellowThreshold <= greenThreshold || yellowThreshold >= maxTokens)
+        {
+            return Math.Clamp(totalTokens / maxTokens, 0.0, 1.0);
+        }
+
+        if (totalTokens <= greenThreshold)
+        {
+            return Math.Clamp((totalTokens / greenThreshold) * 0.40, 0.0, 0.40);
+        }
+
+        if (totalTokens <= yellowThreshold)
+        {
+            double span = yellowThreshold - greenThreshold;
+            return Math.Clamp(0.40 + ((totalTokens - greenThreshold) / span) * 0.35, 0.40, 0.75);
+        }
+
+        double redSpan = maxTokens - yellowThreshold;
+        return Math.Clamp(0.75 + ((totalTokens - yellowThreshold) / redSpan) * 0.25, 0.75, 1.0);
     }
 }

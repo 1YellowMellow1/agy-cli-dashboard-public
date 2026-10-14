@@ -408,7 +408,7 @@
                     </Grid>
 
                     <!-- ==================== CUSTOM PROMPT PANEL (LIST & EDITOR) ==================== -->
-                    <Grid x:Name="PnlCustomPromptEditor" Grid.Row="0" Grid.RowSpan="4" Visibility="Collapsed" Background="{StaticResource AgySidebarBg}">
+                    <Grid x:Name="PnlCustomPromptEditor" Grid.Row="0" Grid.RowSpan="3" Visibility="Collapsed" Background="{StaticResource AgySidebarBg}">
                         <Grid.RowDefinitions>
                             <!-- Header Bar -->
                             <RowDefinition Height="Auto" />
@@ -441,7 +441,7 @@
                                     <Button Style="{StaticResource AgyGhostButtonStyle}" Width="20" Height="20" CornerRadius="10" ToolTipService.ToolTip="Bedienung:&#x0a;• Linksklick auf Karte: Prompt direkt ausführen oder an Chattext anhängen&#x0a;• Stift-Icon: Button bearbeiten&#x0a;• Papierkorb-Icon: Button löschen&#x0a;• Toolbar-Stern: Führt immer den 1. Prompt aus">
                                         <TextBlock Text="?" FontSize="{StaticResource AgyFontSizeMicro}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextMuted}" VerticalAlignment="Center" HorizontalAlignment="Center" />
                                     </Button>
-                                    <TextBlock x:Name="TxtCustomPromptPanelTitle" Text="CUSTOM PROMPTS" FontSize="{StaticResource AgyFontSizeBodyLarge}" FontWeight="Bold" Foreground="{StaticResource AgyTextSecondary}" CharacterSpacing="15" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="TxtCustomPromptPanelTitle" Text="CUSTOM PROMPTS" FontSize="{StaticResource AgyFontSizeSubtitle}" FontWeight="Bold" Foreground="{StaticResource AgyTextSecondary}" CharacterSpacing="6" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                     <Border Background="{StaticResource AgyAccentSubtle}" BorderBrush="{StaticResource AgyBorderDefault}" BorderThickness="1" CornerRadius="{StaticResource AgyRadiusSm}" Padding="6,2" VerticalAlignment="Center">
                                         <TextBlock x:Name="TxtCustomPromptProjectBadge" Text="Projekt" FontSize="{StaticResource AgyFontSizeCaption}" FontFamily="Consolas" FontWeight="SemiBold" Foreground="{StaticResource AgyAccentLight}" />
                                     </Border>
@@ -500,66 +500,84 @@
 
                         <!-- ==================== VIEW 2: INLINE-EDITOR ==================== -->
                         <Grid x:Name="PnlCustomPromptFormView" Grid.Row="1" Visibility="Collapsed">
-                            <ScrollViewer Padding="14,14,14,24" VerticalScrollBarVisibility="Auto">
-                                <StackPanel Spacing="12">
-                                    <!-- Back to list button -->
-                                    <Button Style="{StaticResource AgyGhostButtonStyle}" Click="BtnBackToPromptList_Click" Padding="8,4" HorizontalAlignment="Left" ToolTipService.ToolTip="Zurück zur Vorlagenliste (Esc)">
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <TextBlock Text="← Zurück zur Liste" FontSize="{StaticResource AgyFontSizeCaption}" Foreground="{StaticResource AgyTextSecondary}" />
-                                        </StackPanel>
-                                    </Button>
+                            <Grid.RowDefinitions>
+                                <!-- Top Controls: Back button, Name, Color palette -->
+                                <RowDefinition Height="Auto" />
+                                <!-- Prompt Editor: Label & Multiline TextBox (Takes all available space) -->
+                                <RowDefinition Height="*" />
+                                <!-- Pinned Footer: Speichern & Abbrechen Buttons (Always visible) -->
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
 
-                                    <!-- Button Name -->
-                                    <StackPanel Spacing="6">
-                                        <TextBlock Text="Button-Name:" FontSize="{StaticResource AgyFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" />
-                                        <TextBox x:Name="TxtCustomPromptName"
-                                                 PlaceholderText="z. B. Reflexion oder Test-Suite"
-                                                 MaxLength="30"
-                                                 FontSize="{StaticResource AgyFontSizeBody}"
-                                                 CornerRadius="{StaticResource AgyRadiusMd}"
-                                                 Background="{StaticResource AgyMainBg}"
-                                                 Foreground="{StaticResource AgyTextPrimary}"
-                                                 BorderBrush="{StaticResource AgyBorderDefault}"
-                                                 Padding="8,6" />
+                            <!-- Top Section -->
+                            <StackPanel Grid.Row="0" Padding="14,12,14,6" Spacing="10">
+                                <!-- Back to list button -->
+                                <Button Style="{StaticResource AgyGhostButtonStyle}" Click="BtnBackToPromptList_Click" Padding="8,4" HorizontalAlignment="Left" ToolTipService.ToolTip="Zurück zur Vorlagenliste (Esc)">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <TextBlock Text="← Zurück zur Liste" FontSize="{StaticResource AgyFontSizeCaption}" Foreground="{StaticResource AgyTextSecondary}" />
                                     </StackPanel>
+                                </Button>
 
-                                    <!-- Farbwahl Palette -->
-                                    <StackPanel Spacing="6">
-                                        <TextBlock Text="Farbe &amp; Icon-Akzent:" FontSize="{StaticResource AgyFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" />
-                                        <StackPanel x:Name="PnlColorPalette" Orientation="Horizontal" Spacing="8">
-                                            <!-- 8 Farbkreise dynamically created -->
-                                        </StackPanel>
-                                    </StackPanel>
-
-                                    <!-- Prompt Text -->
-                                    <StackPanel Spacing="6">
-                                        <TextBlock Text="Prompt-Inhalt:" FontSize="{StaticResource AgyFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" />
-                                        <TextBox x:Name="TxtCustomPromptInput"
-                                                 PlaceholderText="z. B. [Prüfe deine letzte Arbeit adaptiv nach Risiko und Aufwand... (go).]"
-                                                 AcceptsReturn="True"
-                                                 TextWrapping="Wrap"
-                                                 MinHeight="160"
-                                                 FontSize="{StaticResource AgyFontSizeBody}"
-                                                 FontFamily="Consolas"
-                                                 CornerRadius="{StaticResource AgyRadiusMd}"
-                                                 Background="{StaticResource AgyMainBg}"
-                                                 Foreground="{StaticResource AgyTextPrimary}"
-                                                 BorderBrush="{StaticResource AgyBorderDefault}"
-                                                 Padding="8,8"
-                                                 KeyDown="TxtCustomPromptInput_KeyDown" />
-                                    </StackPanel>
-
-                                    <!-- Action Buttons: Speichern & Abbrechen -->
-                                    <Grid Margin="0,4,0,0">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Button AllowFocusOnInteraction="False" Click="BtnBackToPromptList_Click" Grid.Column="0" Content="Abbrechen" HorizontalAlignment="Stretch" Margin="0,0,4,0" CornerRadius="{StaticResource AgyRadiusMd}" MinHeight="36" FontSize="{StaticResource AgyFontSizeBody}" Background="Transparent" BorderBrush="{StaticResource AgyBorderDefault}" Foreground="{StaticResource AgyTextSecondary}" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" ToolTipService.ToolTip="Abbrechen und zurück zur Liste (Esc)" />
-                                        <Button AllowFocusOnInteraction="False" Click="BtnSaveCustomPromptForm_Click" Grid.Column="1" Content="Speichern" HorizontalAlignment="Stretch" Margin="4,0,0,0" CornerRadius="{StaticResource AgyRadiusMd}" MinHeight="36" FontSize="{StaticResource AgyFontSizeBody}" FontWeight="SemiBold" Background="{StaticResource AgyAccent}" Foreground="White" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" ToolTipService.ToolTip="Prompt speichern (Strg+Enter)" />
-                                    </Grid>
+                                <!-- Button Name -->
+                                <StackPanel Spacing="5">
+                                    <TextBlock Text="Button-Name:" FontSize="{StaticResource AgyFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" />
+                                    <TextBox x:Name="TxtCustomPromptName"
+                                             PlaceholderText="z. B. Reflexion oder Test-Suite"
+                                             MaxLength="30"
+                                             FontSize="{StaticResource AgyFontSizeBody}"
+                                             CornerRadius="{StaticResource AgyRadiusMd}"
+                                             Background="{StaticResource AgyMainBg}"
+                                             Foreground="{StaticResource AgyTextPrimary}"
+                                             BorderBrush="{StaticResource AgyBorderDefault}"
+                                             Padding="8,6" />
                                 </StackPanel>
-                            </ScrollViewer>
+
+                                <!-- Farbwahl Palette -->
+                                <StackPanel Spacing="5">
+                                    <TextBlock Text="Farbe &amp; Icon-Akzent:" FontSize="{StaticResource AgyFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" />
+                                    <StackPanel x:Name="PnlColorPalette" Orientation="Horizontal" Spacing="8">
+                                        <!-- 8 Farbkreise dynamically created -->
+                                    </StackPanel>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <!-- Prompt Editor Area (Stretches vertically to fill all available space) -->
+                            <Grid Grid.Row="1" Padding="14,4,14,10">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+                                <TextBlock Grid.Row="0" Text="Prompt-Inhalt:" FontSize="{StaticResource AgyFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" Margin="0,0,0,5" />
+                                <TextBox x:Name="TxtCustomPromptInput"
+                                         Grid.Row="1"
+                                         PlaceholderText="z. B. [Prüfe deine letzte Arbeit adaptiv nach Risiko und Aufwand... (go).]"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                         VerticalAlignment="Stretch"
+                                         HorizontalAlignment="Stretch"
+                                         FontSize="{StaticResource AgyFontSizeBody}"
+                                         FontFamily="Consolas"
+                                         CornerRadius="{StaticResource AgyRadiusMd}"
+                                         Background="{StaticResource AgyMainBg}"
+                                         Foreground="{StaticResource AgyTextPrimary}"
+                                         BorderBrush="{StaticResource AgyBorderDefault}"
+                                         Padding="10,8"
+                                         KeyDown="TxtCustomPromptInput_KeyDown" />
+                            </Grid>
+
+                            <!-- Pinned Action Buttons Footer (ALWAYS visible, never scrolls away!) -->
+                            <Border Grid.Row="2" Background="{StaticResource AgySurfaceBg}" BorderBrush="{StaticResource AgyBorderDefault}" BorderThickness="0,1,0,0" Padding="14,10">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button AllowFocusOnInteraction="False" Click="BtnBackToPromptList_Click" Grid.Column="0" Content="Abbrechen" HorizontalAlignment="Stretch" Margin="0,0,4,0" CornerRadius="{StaticResource AgyRadiusMd}" MinHeight="36" FontSize="{StaticResource AgyFontSizeBody}" Background="Transparent" BorderBrush="{StaticResource AgyBorderDefault}" Foreground="{StaticResource AgyTextSecondary}" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" ToolTipService.ToolTip="Abbrechen und zurück zur Liste (Esc)" />
+                                    <Button AllowFocusOnInteraction="False" Click="BtnSaveCustomPromptForm_Click" Grid.Column="1" Content="Speichern" HorizontalAlignment="Stretch" Margin="4,0,0,0" CornerRadius="{StaticResource AgyRadiusMd}" MinHeight="36" FontSize="{StaticResource AgyFontSizeBody}" FontWeight="SemiBold" Background="{StaticResource AgyAccent}" Foreground="White" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" ToolTipService.ToolTip="Prompt speichern (Strg+Enter)" />
+                                </Grid>
+                            </Border>
                         </Grid>
 
                     </Grid>

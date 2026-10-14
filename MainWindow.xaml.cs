@@ -257,6 +257,10 @@ public sealed partial class MainWindow : Window
     public TextBlock TxtHeaderNoticeMessage => UcHeader.TxtHeaderNoticeMessage;
     public Button BtnGeminiModelStatus => UcHeader.BtnGeminiModelStatus;
     public TextBlock TxtGeminiModelStatus => UcHeader.TxtGeminiModelStatus;
+    public Button BtnQuotaStatus => UcHeader.BtnQuotaStatus;
+    public Microsoft.UI.Xaml.Shapes.Ellipse DotQuotaStatus => UcHeader.DotQuotaStatus;
+    public ProgressRing SpinnerQuotaStatus => UcHeader.SpinnerQuotaStatus;
+    public TextBlock TxtQuotaStatus => UcHeader.TxtQuotaStatus;
 
     public Grid EditorContainer => UcEditor.EditorContainer;
     public TextBlock TxtEditorTitle => UcEditor.TxtEditorTitle;
@@ -393,6 +397,8 @@ public sealed partial class MainWindow : Window
             UcHeader.CloseHeaderNoticeClick += BtnCloseHeaderNotice_Click;
             UcHeader.GeminiModelStatusClick += BtnGeminiModelStatus_Click;
             UcHeader.GeminiModelStatusRightTapped += BtnGeminiModelStatus_RightTapped;
+            UcHeader.QuotaStatusClick += BtnQuotaStatus_Click;
+            UcHeader.QuotaStatusRightTapped += BtnQuotaStatus_RightTapped;
         }
 
         // Attach Editor events

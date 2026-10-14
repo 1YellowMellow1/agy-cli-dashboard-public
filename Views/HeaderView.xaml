@@ -69,6 +69,17 @@
                     </StackPanel>
                 </Button>
 
+                <!-- Live Quota / Usage Status Button -->
+                <Button Style="{StaticResource AgyGhostButtonStyle}" x:Name="BtnQuotaStatus" x:FieldModifier="public" Click="BtnQuotaStatus_Click" RightTapped="BtnQuotaStatus_RightTapped" Height="28" CornerRadius="{StaticResource AgyRadiusMd}" Background="{StaticResource AgySurfaceSubtle}" BorderBrush="{StaticResource AgyBorderFaint}" Padding="6,0" ToolTipService.ToolTip="Google Antigravity Kontingent (/usage) wird geladen...">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                        <Grid VerticalAlignment="Center">
+                            <Ellipse x:Name="DotQuotaStatus" x:FieldModifier="public" Width="7" Height="7" Fill="{StaticResource AgyStatusSuccess}" />
+                            <ProgressRing x:Name="SpinnerQuotaStatus" x:FieldModifier="public" Width="9" Height="9" IsActive="False" Visibility="Collapsed" />
+                        </Grid>
+                        <TextBlock x:Name="TxtQuotaStatus" x:FieldModifier="public" Text="5h: -- · 7d: --" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="Medium" Foreground="{StaticResource AgyTextSecondary}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
                 <!-- Work Condition & API Load Status Badge (Immer ganz rechts außen) -->
                 <Border x:Name="BdrApiLoadStatus" x:FieldModifier="public" Height="28" CornerRadius="{StaticResource AgyRadiusMd}" BorderThickness="1" BorderBrush="{StaticResource AgyBorderFaint}" Padding="6,0" Background="{StaticResource AgySurfaceSubtle}" ToolTipService.ToolTip="KI-Antwortzeit &amp; Server-Erreichbarkeit werden ermittelt...">
                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">

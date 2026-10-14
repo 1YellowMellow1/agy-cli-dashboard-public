@@ -278,7 +278,8 @@ public sealed partial class MainWindow : Window
 
                     // Systemmenü auch für andere Header-Buttons strikt unterdrücken
                     if (IsScreenPointOverElement(UcHeader?.BtnCheckUpdate, screenX, screenY) ||
-                        IsScreenPointOverElement(UcHeader?.BtnGeminiModelStatus, screenX, screenY))
+                        IsScreenPointOverElement(UcHeader?.BtnGeminiModelStatus, screenX, screenY) ||
+                        IsScreenPointOverElement(UcHeader?.BtnQuotaStatus, screenX, screenY))
                     {
                         return IntPtr.Zero;
                     }

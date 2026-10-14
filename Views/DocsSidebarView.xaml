@@ -22,7 +22,7 @@
 
                     <StackPanel Spacing="4">
                         <TextBlock x:Name="TxtNewInjectionContentLabel" Text="Regeltext" FontSize="{StaticResource AgyFontSizeBodyLarge}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" />
-                        <TextBox x:Name="TxtNewInjectionContent" x:FieldModifier="public" FontSize="{StaticResource AgyFontSizeBodyLarge}" PlaceholderText="Anweisung für die KI..." AcceptsReturn="True" TextWrapping="Wrap" MinHeight="70" CornerRadius="{StaticResource AgyRadiusSm}" Background="{StaticResource AgyMainBg}" Foreground="{StaticResource AgyTextPrimary}" />
+                        <TextBox x:Name="TxtNewInjectionContent" x:FieldModifier="public" FontSize="{StaticResource AgyFontSizeBodyLarge}" PlaceholderText="Anweisung für die KI..." AcceptsReturn="True" TextWrapping="Wrap" MinHeight="70" MaxHeight="220" ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled" CornerRadius="{StaticResource AgyRadiusSm}" Background="{StaticResource AgyMainBg}" Foreground="{StaticResource AgyTextPrimary}" />
                     </StackPanel>
 
                     <Grid Margin="0,4,0,0">

@@ -438,7 +438,7 @@ public sealed partial class MainWindow : Window
 
         text = sb.ToString().Trim();
 
-        // One-Shot-Modellausführung (z. B. Rechtsklick auf Senden -> /model gemini-3.8-flash-high <prompt>):
+        // One-Shot-Modellausführung (z. B. Rechtsklick auf Senden oder Google-Chat-Autonomie -> /model gemini-4-argon-high <prompt>):
         // Führt exakt diesen einen Turn mit dem angegebenen Modell aus und stellt danach automatisch das vorherige Session-Modell wieder her.
         if (!string.IsNullOrWhiteSpace(oneShotModelId) &&
             !string.IsNullOrWhiteSpace(text) &&
@@ -2071,16 +2071,17 @@ public sealed partial class MainWindow : Window
                 ? historyTokens + promptTokens
                 : SystemBaseTokens + historyTokens + promptTokens;
 
-            // 3. Resolve Dynamic Model Specifications
-            var (modelName, maxTokens, greenThreshold, yellowThreshold) = GetActiveModelContextSpecs();
+            // 3. Resolve Dynamic Model Specifications (inkl. Effort-abhängiger Attention-Zonen & Output-Limits)
+            var (modelName, maxTokens, greenThreshold, yellowThreshold, maxOutputTokens, outputLimitHint) = GetActiveModelContextSpecsDetailed();
             if (maxTokens <= 0) maxTokens = 1048576.0;
             double rawRatio = totalTokens / maxTokens;
             double ratio = (double.IsNaN(rawRatio) || double.IsInfinity(rawRatio)) ? 0.0 : Math.Clamp(rawRatio, 0.0, 1.0);
+            double barRatio = Helpers.TranscriptTokenEstimator.CalculateZoneCalibratedBarRatio(totalTokens, maxTokens, greenThreshold, yellowThreshold);
             
             double containerHeight = TokenPeakMeterContainer.ActualHeight;
             if (containerHeight <= 0) containerHeight = 600;
 
-            double targetHeight = Math.Max(4, ratio * containerHeight);
+            double targetHeight = Math.Max(4, barRatio * containerHeight);
             if (double.IsNaN(targetHeight) || double.IsInfinity(targetHeight)) targetHeight = 4;
             TokenPeakMeterActiveBar.Height = targetHeight;
 
@@ -2145,7 +2146,7 @@ public sealed partial class MainWindow : Window
                 {
                     _ when totalTokens <= greenThreshold => $"Optimal (≤ {greenThreshold / 1000:N0}k)",
                     _ when totalTokens <= yellowThreshold => $"Erweitert ({greenThreshold / 1000:N0}k - {yellowThreshold / 1000:N0}k)",
-                    _ => $"Hohe Last (> {yellowThreshold / 1000:N0}k)"
+                    _ => $"Kritisch (> {yellowThreshold / 1000:N0}k)"
                 };
 
                 if (TxtTokenFlyoutModelName != null) TxtTokenFlyoutModelName.Text = modelName;
@@ -2180,6 +2181,11 @@ public sealed partial class MainWindow : Window
 
                 double freeSpace = Math.Max(0, maxTokens - totalTokens);
                 sbDetails.Append($"\n• Free space: ~{freeSpace:N0} Tokens ({(freeSpace / maxTokens):P1})");
+                sbDetails.Append($"\n• Attention-Zonen: Optimal ≤ {greenThreshold / 1000:N0}k · Erweitert ≤ {yellowThreshold / 1000:N0}k · Kritisch > {yellowThreshold / 1000:N0}k");
+                if (!string.IsNullOrWhiteSpace(outputLimitHint))
+                {
+                    sbDetails.Append($"\n• Max. Output-Limit: {outputLimitHint}");
+                }
 
                 if (TxtTokenFlyoutDetails != null) TxtTokenFlyoutDetails.Text = sbDetails.ToString();
             }
@@ -2276,23 +2282,40 @@ public sealed partial class MainWindow : Window
 
     private (string DisplayName, double MaxTokens, double GreenThreshold, double YellowThreshold) GetActiveModelContextSpecs()
     {
+        var (displayName, maxTokens, greenThreshold, yellowThreshold, _, _) = GetActiveModelContextSpecsDetailed();
+        return (displayName, maxTokens, greenThreshold, yellowThreshold);
+    }
+
+    private (string DisplayName, double MaxTokens, double GreenThreshold, double YellowThreshold, double MaxOutputTokens, string OutputLimitHint) GetActiveModelContextSpecsDetailed()
+    {
         string model = "";
         var activeSession = _terminalSessions.FirstOrDefault(t => t.Id == _activeTerminalId);
-        if (activeSession != null && !string.IsNullOrEmpty(activeSession.ConversationId))
+        if (activeSession != null && string.Equals(activeSession.AgentType, "clawcode", StringComparison.OrdinalIgnoreCase))
         {
-            model = LoadChatModel(activeSession.ConversationId);
+            if (!string.IsNullOrEmpty(activeSession.ConversationId))
+            {
+                model = LoadChatModel(activeSession.ConversationId);
+            }
+            if (string.IsNullOrWhiteSpace(model))
+            {
+                model = LoadClawCodeModelFromSettings();
+            }
+        }
+        else
+        {
+            model = LoadAgyModelFromSettings();
+            if (string.IsNullOrWhiteSpace(model) && activeSession != null && !string.IsNullOrEmpty(activeSession.ConversationId))
+            {
+                model = LoadChatModel(activeSession.ConversationId);
+            }
         }
 
         if (string.IsNullOrWhiteSpace(model))
         {
             model = (CurrentModelId ?? "").Trim();
         }
-        if (string.IsNullOrWhiteSpace(model))
-        {
-            model = LoadAgyModelFromSettings();
-        }
 
-        return Helpers.TranscriptTokenEstimator.GetModelContextSpecs(model, _cachedOpenRouterModels);
+        return Helpers.TranscriptTokenEstimator.GetModelContextSpecsDetailed(model, _cachedOpenRouterModels);
     }
 
     private void TokenPeakMeterContainer_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -2722,11 +2745,11 @@ public sealed partial class MainWindow : Window
 
     private void BtnSendMessage_RightTapped(object sender, RightTappedRoutedEventArgs e)
     {
-        TelemetryLogger.Log($"[Click Trace] {nameof(BtnSendMessage_RightTapped)} triggered (One-Shot Gemini 3.8 Flash).");
+        TelemetryLogger.Log($"[Click Trace] {nameof(BtnSendMessage_RightTapped)} triggered (One-Shot Gemini 4 Argon).");
         e.Handled = true;
         _sendBtnPointerDownTime = DateTime.MinValue;
         StopLongPressTimer();
-        SendPromptToTerminal(isLongPress: false, oneShotModelId: "gemini-3.8-flash-high");
+        SendPromptToTerminal(isLongPress: false, oneShotModelId: "gemini-4-argon-high");
     }
 
     private void StartLongPressTimer()

@@ -230,6 +230,7 @@ public sealed partial class MainWindow : Window
             if (_openRouterCreditTickCounter % 3 == 0) // Alle 60 Sekunden
             {
                 _ = FetchOpenRouterCreditsAsync();
+                _ = RefreshUserQuotaAsync(forceRemote: false);
             }
 
             if (_openRouterCreditTickCounter % 45 == 0) // Alle 15 Minuten Remote-Update Check
@@ -254,6 +255,7 @@ public sealed partial class MainWindow : Window
         _ = CheckNetworkAndApiHealthAsync(forceCanaryProbe: true, isManualClick: false);
         _ = FetchOpenRouterCreditsAsync();
         _ = CheckLatestGeminiModelAsync(forceRemote: false);
+        _ = RefreshUserQuotaAsync(forceRemote: false);
 
         if (BdrApiLoadStatus != null)
         {
@@ -405,6 +407,7 @@ public sealed partial class MainWindow : Window
                                 {
                                     NotifyNativeSchemaWarning(schemaWarning);
                                 }
+                                bool anyFinishedWorking = false;
                                 foreach (var upd in stateUpdates)
                                 {
                                     if (!string.IsNullOrEmpty(upd.LogMsg))
@@ -412,6 +415,14 @@ public sealed partial class MainWindow : Window
                                         TelemetryLogger.Log(upd.LogMsg);
                                     }
                                     SetTerminalWorkingState(upd.Id, upd.IsWorking);
+                                    if (!upd.IsWorking)
+                                    {
+                                        anyFinishedWorking = true;
+                                    }
+                                }
+                                if (anyFinishedWorking)
+                                {
+                                    _ = RefreshUserQuotaAsync(forceRemote: true);
                                 }
                                 if (shouldUpdateBadge && _lastApiSuccess && !_isHealthCheckRunning)
                                 {
@@ -1705,6 +1716,205 @@ public sealed partial class MainWindow : Window
         else
         {
             _ = CheckLatestGeminiModelAsync(forceRemote: true);
+        }
+    }
+
+    private DateTime _lastQuotaCheckTimeUtc = DateTime.MinValue;
+    private readonly SemaphoreSlim _quotaCheckLock = new(1, 1);
+    private AgyQuotaSummaryResult? _cachedUserQuota;
+
+    public async Task RefreshUserQuotaAsync(bool forceRemote = false)
+    {
+        if (!await _quotaCheckLock.WaitAsync(0))
+            return;
+
+        try
+        {
+            if (!forceRemote && _cachedUserQuota != null && _cachedUserQuota.IsSuccess && (DateTime.UtcNow - _lastQuotaCheckTimeUtc).TotalSeconds < 20)
+            {
+                UpdateQuotaStatusUi(_cachedUserQuota);
+                return;
+            }
+
+            if (forceRemote)
+            {
+                DispatcherQueue?.TryEnqueue(() =>
+                {
+                    if (DotQuotaStatus != null) DotQuotaStatus.Visibility = Visibility.Collapsed;
+                    if (SpinnerQuotaStatus != null)
+                    {
+                        SpinnerQuotaStatus.Visibility = Visibility.Visible;
+                        SpinnerQuotaStatus.IsActive = true;
+                    }
+                });
+            }
+
+            var quota = await AgyQuotaService.Instance.GetQuotaSummaryAsync();
+            if (quota.IsSuccess)
+            {
+                _cachedUserQuota = quota;
+                _lastQuotaCheckTimeUtc = DateTime.UtcNow;
+                UpdateQuotaStatusUi(quota);
+            }
+            else if (_cachedUserQuota != null && _cachedUserQuota.IsSuccess)
+            {
+                // Keep showing last valid quota if a transient network glitch occurs
+                UpdateQuotaStatusUi(_cachedUserQuota);
+            }
+            else
+            {
+                DispatcherQueue?.TryEnqueue(() =>
+                {
+                    if (SpinnerQuotaStatus != null)
+                    {
+                        SpinnerQuotaStatus.IsActive = false;
+                        SpinnerQuotaStatus.Visibility = Visibility.Collapsed;
+                    }
+                    if (DotQuotaStatus != null)
+                    {
+                        DotQuotaStatus.Visibility = Visibility.Visible;
+                        DotQuotaStatus.Fill = HealthSlateBrush;
+                    }
+                    if (TxtQuotaStatus != null)
+                    {
+                        TxtQuotaStatus.Text = "5h: -- · 7d: --";
+                    }
+                    if (BtnQuotaStatus != null)
+                    {
+                        ToolTipService.SetToolTip(BtnQuotaStatus,
+                            $"⚡ Google Antigravity Kontingent (/usage)\nStatus: {quota.ErrorMessage ?? "Nicht verfügbar"}\n\nLinksklick: Erneut prüfen");
+                    }
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[RefreshUserQuotaAsync] Error: {ex.Message}");
+        }
+        finally
+        {
+            DispatcherQueue?.TryEnqueue(() =>
+            {
+                if (SpinnerQuotaStatus != null)
+                {
+                    SpinnerQuotaStatus.IsActive = false;
+                    SpinnerQuotaStatus.Visibility = Visibility.Collapsed;
+                }
+                if (DotQuotaStatus != null)
+                {
+                    DotQuotaStatus.Visibility = Visibility.Visible;
+                }
+            });
+            _quotaCheckLock.Release();
+        }
+    }
+
+    private void UpdateQuotaStatusUi(AgyQuotaSummaryResult quota)
+    {
+        string tooltip = BuildQuotaTooltip(quota);
+        double minPct = quota.MinGeminiPercent;
+        SolidColorBrush dotBrush = minPct >= 50.0
+            ? HealthGreenBrush
+            : (minPct >= 20.0 ? HealthAmberBrush : HealthRedBrush);
+
+        DispatcherQueue?.TryEnqueue(() =>
+        {
+            if (SpinnerQuotaStatus != null)
+            {
+                SpinnerQuotaStatus.IsActive = false;
+                SpinnerQuotaStatus.Visibility = Visibility.Collapsed;
+            }
+            if (DotQuotaStatus != null)
+            {
+                DotQuotaStatus.Visibility = Visibility.Visible;
+                DotQuotaStatus.Fill = dotBrush;
+            }
+            if (TxtQuotaStatus != null)
+            {
+                TxtQuotaStatus.Text = quota.HeaderBadgeText;
+            }
+            if (BtnQuotaStatus != null)
+            {
+                ToolTipService.SetToolTip(BtnQuotaStatus, tooltip);
+            }
+        });
+    }
+
+    private static string BuildQuotaTooltip(AgyQuotaSummaryResult quota)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine("⚡ Google Antigravity Kontingent (/usage Echtzeit)");
+        if (!string.IsNullOrWhiteSpace(quota.AccountEmail))
+        {
+            sb.AppendLine($"Account: {quota.AccountEmail}");
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("GEMINI MODELS (Gemini Flash, Gemini Pro / Argon)");
+        if (quota.Gemini5h != null)
+        {
+            sb.AppendLine($"• 5-Stunden-Limit:  {quota.Gemini5h.FormatProgressBar()} {quota.Gemini5h.RemainingPercent:0.00}%");
+            sb.AppendLine($"  {quota.Gemini5h.FormatRefreshInfo()}");
+        }
+        if (quota.GeminiWeekly != null)
+        {
+            sb.AppendLine($"• Wochen-Limit:     {quota.GeminiWeekly.FormatProgressBar()} {quota.GeminiWeekly.RemainingPercent:0.00}%");
+            sb.AppendLine($"  {quota.GeminiWeekly.FormatRefreshInfo()}");
+        }
+
+        if (quota.ThirdParty5h != null || quota.ThirdPartyWeekly != null)
+        {
+            sb.AppendLine();
+            sb.AppendLine("CLAUDE & GPT MODELS (Claude Opus, Sonnet, GPT-OSS)");
+            if (quota.ThirdParty5h != null)
+            {
+                sb.AppendLine($"• 5-Stunden-Limit:  {quota.ThirdParty5h.FormatProgressBar()} {quota.ThirdParty5h.RemainingPercent:0.00}%");
+                sb.AppendLine($"  {quota.ThirdParty5h.FormatRefreshInfo()}");
+            }
+            if (quota.ThirdPartyWeekly != null)
+            {
+                sb.AppendLine($"• Wochen-Limit:     {quota.ThirdPartyWeekly.FormatProgressBar()} {quota.ThirdPartyWeekly.RemainingPercent:0.00}%");
+                sb.AppendLine($"  {quota.ThirdPartyWeekly.FormatRefreshInfo()}");
+            }
+        }
+
+        sb.AppendLine();
+        sb.Append($"Stand: {quota.RetrievedAtLocal:HH:mm:ss} Uhr · Linksklick: Live-Aktualisierung · Rechtsklick: Kopieren");
+        return sb.ToString();
+    }
+
+    private async void BtnQuotaStatus_Click(object sender, RoutedEventArgs e)
+    {
+        await RefreshUserQuotaAsync(forceRemote: true);
+        if (_cachedUserQuota != null && _cachedUserQuota.IsSuccess)
+        {
+            string g5 = _cachedUserQuota.Gemini5h != null
+                ? $"{_cachedUserQuota.Gemini5h.RemainingPercent:0.0}% ({_cachedUserQuota.Gemini5h.FormatRefreshInfo()})"
+                : "--";
+            string gw = _cachedUserQuota.GeminiWeekly != null
+                ? $"{_cachedUserQuota.GeminiWeekly.RemainingPercent:0.0}% ({_cachedUserQuota.GeminiWeekly.FormatRefreshInfo()})"
+                : "--";
+            ShowNotice("Kontingent (/usage)", $"Gemini 5h: {g5} · Woche: {gw}", InfoBarSeverity.Informational);
+        }
+        else
+        {
+            ShowNotice("Kontingent (/usage)", "Kontingentdaten konnten aktuell nicht abgerufen werden.", InfoBarSeverity.Warning);
+        }
+    }
+
+    private void BtnQuotaStatus_RightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (_cachedUserQuota != null && _cachedUserQuota.IsSuccess)
+        {
+            var dp = new DataPackage();
+            dp.SetText(BuildQuotaTooltip(_cachedUserQuota));
+            Clipboard.SetContent(dp);
+            ShowNotice("Kontingent (/usage)", "Detaillierte Kontingent-Übersicht in die Zwischenablage kopiert.", InfoBarSeverity.Success);
+        }
+        else
+        {
+            _ = RefreshUserQuotaAsync(forceRemote: true);
         }
     }
 }
