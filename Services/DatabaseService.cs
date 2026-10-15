@@ -1303,7 +1303,7 @@ public class DatabaseService : IDatabaseService
                 ? isRecentStepActivity
                 : (DateTime.UtcNow - lastDbWriteUtc).TotalSeconds < 15;
 
-            if (status != 6 && status != 4 && status != 5 && status != 7 && !(idx == 0 && stepType == 101))
+            if (status != 6 && status != 4 && status != 5 && !(idx == 0 && stepType == 101))
             {
                 if (idx > lastCompletedStepIdx && isActiveTurnStep)
                 {
@@ -1521,10 +1521,10 @@ public class DatabaseService : IDatabaseService
         }
 
         // 2. Sekundär & Ergänzung: conversation_summaries.db
-        // WICHTIG: Wenn Schritt 1 (conversations/<id>.db) bereits ausgewertet wurde (result.Evaluated == true),
-        // ist die primäre Echtzeit-Transaktionsdatenbank für die Haupt-Konversation autoritativ!
-        // Ein nachhängendes not_fully_idle=1 in conversation_summaries.db darf ein abgeschlossenes Turn-Ende (selfWorking == false)
-        // NIEMALS wieder mit IsWorking = true überschreiben (sonst erlischt HasUnreadCompletion nach 1 Sekunde wieder).
+        // Wenn status explizit 'CASCADE_RUN_STATUS_RUNNING' ist (z. B. während des allerersten Turns einer neuen Konversation,
+        // wenn executor_metadata noch leer ist und ein Zwischenschritt länger als 15s dauert), arbeitet die Sitzung aktiv.
+        // Ein bloßes nachhängendes not_fully_idle=1 bei gleichzeitigem status='CASCADE_RUN_STATUS_IDLE' darf ein
+        // abgeschlossenes Turn-Ende aus Schritt 1 (result.Evaluated == true) hingegen niemals überschreiben.
         if (File.Exists(DbPath))
         {
             try
@@ -1532,9 +1532,8 @@ public class DatabaseService : IDatabaseService
                 using var conn = new SqliteConnection($"Data Source={DbPath};Mode=ReadOnly;Default Timeout=2;");
                 conn.Open();
 
-                if (!result.Evaluated)
+                using (var cmd = conn.CreateCommand())
                 {
-                    using var cmd = conn.CreateCommand();
                     cmd.CommandText = "SELECT not_fully_idle, status FROM conversation_summaries WHERE conversation_id = @id LIMIT 1;";
                     cmd.Parameters.AddWithValue("@id", conversationId);
                     using var reader = cmd.ExecuteReader();
@@ -1543,16 +1542,25 @@ public class DatabaseService : IDatabaseService
                         int notFullyIdle = reader.IsDBNull(0) ? 0 : reader.GetInt32(0);
                         string status = reader.IsDBNull(1) ? "" : reader.GetString(1);
 
-                        bool isSummaryRunning = string.Equals(status, "CASCADE_RUN_STATUS_RUNNING", StringComparison.OrdinalIgnoreCase) ||
-                                                (notFullyIdle == 1 && !status.EndsWith("_IDLE", StringComparison.OrdinalIgnoreCase));
+                        bool isExplicitlyRunning = string.Equals(status, "CASCADE_RUN_STATUS_RUNNING", StringComparison.OrdinalIgnoreCase);
+                        bool isSummaryRunning = isExplicitlyRunning ||
+                                                (!result.Evaluated && notFullyIdle == 1 && !status.EndsWith("_IDLE", StringComparison.OrdinalIgnoreCase));
 
-                        result.Evaluated = true;
-                        result.IsWorking = isSummaryRunning;
-                        result.Source = "conversation_summaries";
-                        result.Details = $"not_fully_idle={notFullyIdle}, status={status}";
                         if (isSummaryRunning)
                         {
+                            result.Evaluated = true;
+                            result.IsWorking = true;
+                            result.CompletedStepIdx = -1;
+                            result.Source = "conversation_summaries";
+                            result.Details = $"not_fully_idle={notFullyIdle}, status={status}";
                             return result;
+                        }
+                        else if (!result.Evaluated)
+                        {
+                            result.Evaluated = true;
+                            result.IsWorking = false;
+                            result.Source = "conversation_summaries";
+                            result.Details = $"not_fully_idle={notFullyIdle}, status={status}";
                         }
                     }
                 }
@@ -3108,6 +3116,252 @@ public class DatabaseService : IDatabaseService
             else break;
         }
         return null;
+    }
+
+    public sealed class RewindTurnInfo
+    {
+        public int TurnNumber { get; set; }
+        public int StepIndex { get; set; }
+        public int StepsBackFromCurrent { get; set; }
+        public string FullPromptText { get; set; } = string.Empty;
+        public string PreviewText { get; set; } = string.Empty;
+        public DateTime CreatedAtLocal { get; set; }
+        public int ToolCallsCount { get; set; }
+        public int ModifiedFilesCount { get; set; }
+        public bool IsCleared { get; set; }
+    }
+
+    /// <summary>
+    /// Liest analog zu agy.exe (*RewindModel).populate alle USER_INPUT-Turns (step_type == 14)
+    /// sowie die zugehörigen Tool-/Datei-Metadaten (step_type == 132) direkt aus conversations/&lt;id&gt;.db.
+    /// </summary>
+    public static List<RewindTurnInfo> TryGetRewindHistory(string? conversationId)
+    {
+        var turns = new List<RewindTurnInfo>();
+        if (string.IsNullOrWhiteSpace(conversationId))
+            return turns;
+
+        string sessionDbPath = Path.Combine(ConversationsPath, $"{conversationId.Trim()}.db");
+        if (!File.Exists(sessionDbPath))
+            return turns;
+
+        try
+        {
+            using var conn = new SqliteConnection($"Data Source={sessionDbPath};Mode=ReadOnly;Default Timeout=2;");
+            conn.Open();
+
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                SELECT idx, step_type, status, metadata,
+                       CASE WHEN step_type = 14 THEN step_payload ELSE NULL END
+                FROM steps
+                ORDER BY idx ASC;";
+
+            var currentModifiedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                int idx = reader.IsDBNull(0) ? 0 : reader.GetInt32(0);
+                int stepType = reader.IsDBNull(1) ? 0 : reader.GetInt32(1);
+                int status = reader.IsDBNull(2) ? 0 : reader.GetInt32(2);
+                byte[]? metaBytes = !reader.IsDBNull(3) ? (byte[])reader.GetValue(3) : null;
+
+                if (stepType == 14) // CORTEX_STEP_TYPE_USER_INPUT
+                {
+                    byte[]? payloadBytes = !reader.IsDBNull(4) ? (byte[])reader.GetValue(4) : null;
+                    string rawText = ExtractUserInputTextFromStepPayload(payloadBytes);
+                    string cleanedPrompt = CleanUserPromptForRestore(rawText);
+
+                    string preview = string.IsNullOrWhiteSpace(cleanedPrompt)
+                        ? "(Leere Nachricht)"
+                        : Regex.Replace(cleanedPrompt, @"\s+", " ").Trim();
+                    if (preview.Length > 84)
+                    {
+                        preview = preview.Substring(0, 81) + "…";
+                    }
+
+                    ParseCortexStepMetadata(metaBytes, out double createdAtUnix, out _, out _, out _, out _, out _, out _);
+                    DateTime createdAtLocal = createdAtUnix > 0
+                        ? DateTimeOffset.FromUnixTimeMilliseconds((long)(createdAtUnix * 1000)).LocalDateTime
+                        : DateTime.Now;
+
+                    currentModifiedFiles.Clear();
+                    turns.Add(new RewindTurnInfo
+                    {
+                        StepIndex = idx,
+                        FullPromptText = cleanedPrompt,
+                        PreviewText = preview,
+                        CreatedAtLocal = createdAtLocal,
+                        IsCleared = (status == 5) // CORTEX_STEP_STATUS_CLEARED nach /compact
+                    });
+                }
+                else if (stepType == 132 && turns.Count > 0) // CORTEX_STEP_TYPE_GENERIC (Tool Call)
+                {
+                    var currentTurn = turns[^1];
+                    currentTurn.ToolCallsCount++;
+                    if (metaBytes != null && metaBytes.Length > 0 && TryExtractModifiedFileFromStepMetadata(metaBytes, out string? targetFile) && !string.IsNullOrWhiteSpace(targetFile))
+                    {
+                        currentModifiedFiles.Add(targetFile);
+                        currentTurn.ModifiedFilesCount = currentModifiedFiles.Count;
+                    }
+                }
+            }
+
+            int total = turns.Count;
+            for (int i = 0; i < total; i++)
+            {
+                turns[i].TurnNumber = i + 1;
+                // In agy.exe (*RewindModel).populate steht am Ende (Index total) der virtuelle Eintrag "(current)".
+                // Der letzte Turn (Index total - 1) benötigt exakt 1x KeyUp (\x1b[A), Turn i benötigt (total - i)x KeyUp.
+                turns[i].StepsBackFromCurrent = total - i;
+            }
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[TryGetRewindHistory] Error reading {sessionDbPath}: {ex.Message}");
+        }
+
+        return turns;
+    }
+
+    private static string ExtractUserInputTextFromStepPayload(byte[]? payloadBytes)
+    {
+        if (payloadBytes == null || payloadBytes.Length == 0)
+            return string.Empty;
+
+        ReadOnlySpan<byte> buf = payloadBytes;
+        int pos = 0;
+        while (pos < buf.Length)
+        {
+            if (!TryReadProtobufVarint(buf, ref pos, out ulong tag)) break;
+            int fieldNum = (int)(tag >> 3);
+            int wireType = (int)(tag & 0x07);
+
+            if (wireType == 0)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out _)) break;
+            }
+            else if (wireType == 2)
+            {
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong len)) break;
+                if (len > (ulong)(buf.Length - pos)) break;
+                var sub = buf.Slice(pos, (int)len);
+                pos += (int)len;
+
+                if (fieldNum == 19) // CortexStep.user_input (CortexStepUserInput)
+                {
+                    // Primär: Feld 2 (user_response / query String)
+                    string? directQuery = TryExtractStringField(sub, 2);
+                    if (!string.IsNullOrWhiteSpace(directQuery))
+                        return directQuery;
+
+                    // Fallback: Feld 3 (repeated TextOrScopeItem -> Feld 1 Text)
+                    var sb = new System.Text.StringBuilder();
+                    int p2 = 0;
+                    while (p2 < sub.Length)
+                    {
+                        if (!TryReadProtobufVarint(sub, ref p2, out ulong t2)) break;
+                        int f2 = (int)(t2 >> 3);
+                        int w2 = (int)(t2 & 0x07);
+                        if (w2 == 0)
+                        {
+                            if (!TryReadProtobufVarint(sub, ref p2, out _)) break;
+                        }
+                        else if (w2 == 2)
+                        {
+                            if (!TryReadProtobufVarint(sub, ref p2, out ulong l2)) break;
+                            if (l2 > (ulong)(sub.Length - p2)) break;
+                            var itemSpan = sub.Slice(p2, (int)l2);
+                            p2 += (int)l2;
+                            if (f2 == 3)
+                            {
+                                string? chunk = TryExtractStringField(itemSpan, 1);
+                                if (!string.IsNullOrEmpty(chunk))
+                                {
+                                    sb.Append(chunk);
+                                }
+                            }
+                        }
+                        else if (w2 == 1) { if (p2 + 8 > sub.Length) break; p2 += 8; }
+                        else if (w2 == 5) { if (p2 + 4 > sub.Length) break; p2 += 4; }
+                        else break;
+                    }
+                    return sb.ToString().Trim();
+                }
+            }
+            else if (wireType == 1) { if (pos + 8 > buf.Length) break; pos += 8; }
+            else if (wireType == 5) { if (pos + 4 > buf.Length) break; pos += 4; }
+            else break;
+        }
+
+        return string.Empty;
+    }
+
+    private static string CleanUserPromptForRestore(string rawText)
+    {
+        if (string.IsNullOrWhiteSpace(rawText))
+            return string.Empty;
+
+        string text = rawText.Trim();
+        int attachIdx = text.IndexOf("[Der Benutzer bezieht sich auf folgende Datei", StringComparison.OrdinalIgnoreCase);
+        if (attachIdx > 0)
+        {
+            text = text.Substring(0, attachIdx).Trim();
+        }
+        return text;
+    }
+
+    private static bool TryExtractModifiedFileFromStepMetadata(ReadOnlySpan<byte> metaBuf, out string? targetFile)
+    {
+        targetFile = null;
+        int pos = 0;
+        while (pos < metaBuf.Length)
+        {
+            if (!TryReadProtobufVarint(metaBuf, ref pos, out ulong tag)) break;
+            int fieldNum = (int)(tag >> 3);
+            int wireType = (int)(tag & 0x07);
+
+            if (wireType == 0)
+            {
+                if (!TryReadProtobufVarint(metaBuf, ref pos, out _)) break;
+            }
+            else if (wireType == 2)
+            {
+                if (!TryReadProtobufVarint(metaBuf, ref pos, out ulong len)) break;
+                if (len > (ulong)(metaBuf.Length - pos)) break;
+                var sub = metaBuf.Slice(pos, (int)len);
+                pos += (int)len;
+
+                if (fieldNum == 4) // CortexStepMetadata.tool_call (ToolCall)
+                {
+                    string? toolName = TryExtractStringField(sub, 2);
+                    if (string.IsNullOrWhiteSpace(toolName))
+                        return false;
+
+                    bool isEditTool = toolName.Equals("replace_file_content", StringComparison.OrdinalIgnoreCase)
+                                   || toolName.Equals("multi_replace_file_content", StringComparison.OrdinalIgnoreCase)
+                                   || toolName.Equals("write_to_file", StringComparison.OrdinalIgnoreCase);
+                    if (!isEditTool)
+                        return false;
+
+                    string? argsJson = TryExtractStringField(sub, 3);
+                    if (!string.IsNullOrWhiteSpace(argsJson))
+                    {
+                        var m = Regex.Match(argsJson, "\"TargetFile\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.IgnoreCase);
+                        if (m.Success)
+                        {
+                            targetFile = m.Groups[1].Value;
+                            return true;
+                        }
+                    }
+                }
+            }
+            else if (wireType == 1) { if (pos + 8 > metaBuf.Length) break; pos += 8; }
+            else if (wireType == 5) { if (pos + 4 > metaBuf.Length) break; pos += 4; }
+            else break;
+        }
+        return false;
     }
 }
 

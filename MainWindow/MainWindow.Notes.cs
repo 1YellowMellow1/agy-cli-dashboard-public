@@ -168,6 +168,24 @@ public sealed partial class MainWindow : Window
             if (File.Exists(_currentNotesFilePath))
             {
                 content = File.ReadAllText(_currentNotesFilePath, Encoding.UTF8);
+                if (AgyCliDashboard.Views.TerminalToDocConverter.IsTerminalOrMarkdownContent(content))
+                {
+                    string cleaned = AgyCliDashboard.Views.TerminalToDocConverter.ConvertToCleanDocText(content);
+                    if (!string.IsNullOrWhiteSpace(cleaned))
+                    {
+                        string newFileContent = cleaned + "\r\n";
+                        if (!string.Equals(content.Replace("\r\n", "\n").TrimEnd(), cleaned.Replace("\r\n", "\n").TrimEnd(), StringComparison.Ordinal))
+                        {
+                            content = newFileContent;
+                            _lastNotesInternalSaveUtc = DateTime.UtcNow;
+                            WriteAllTextAtomic(_currentNotesFilePath, content);
+                        }
+                        else
+                        {
+                            content = newFileContent;
+                        }
+                    }
+                }
             }
             else
             {
@@ -176,13 +194,13 @@ public sealed partial class MainWindow : Window
                     : Path.GetFileName(Path.GetDirectoryName(_currentNotesFilePath) ?? "Projekt");
                 if (string.IsNullOrWhiteSpace(projName)) projName = "Projekt";
 
-                content = $"# {projName} Notizen\r\n";
+                content = $"{projName} Notizen\r\n";
                 _lastNotesInternalSaveUtc = DateTime.UtcNow;
                 WriteAllTextAtomic(_currentNotesFilePath, content);
             }
 
             // Normalisiere Zeilenumbrüche für die UI
-            content = content.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
+            content = content.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n").TrimEnd();
 
             _isNotesUserEditing = false;
 
@@ -210,7 +228,7 @@ public sealed partial class MainWindow : Window
             if (string.IsNullOrWhiteSpace(content))
             {
                 string projName = _currentProjectName ?? Path.GetFileName(Path.GetDirectoryName(_currentNotesFilePath) ?? "Projekt");
-                content = $"# {projName} Notizen\r\n";
+                content = $"{projName} Notizen\r\n";
             }
             else
             {

@@ -539,18 +539,62 @@ public sealed partial class MainWindow : Window
         return !string.IsNullOrEmpty(keyA) && string.Equals(keyA, keyB, StringComparison.OrdinalIgnoreCase);
     }
 
+    private sealed record QuickAgyModelOption(
+        string BaseKey,
+        string DisplayName,
+        string Subtitle,
+        string ContextBadge,
+        bool SupportsEffort,
+        bool IsFlagship);
+
+    private static readonly QuickAgyModelOption[] QuickAgyModels =
+    {
+        new("gemini-4-argon", "Gemini 4 Argon", "Google Flaggschiff · Deep Reasoning", "1M", true, true),
+        new("gemini-3-8-flash", "Gemini 3.8 Flash", "Google Standard · High-Speed", "1M", true, false),
+        new("claude-opus-5-5", "Claude Opus 5.5", "Anthropic Flaggschiff · Architektur", "1M", true, true),
+        new("claude-sonnet-5-5", "Claude Sonnet 5.5", "Anthropic Coding · Ausgewogen", "1M", true, false),
+        new("gpt-oss-120b", "GPT-OSS 120B", "Open-Weights · Fester Effort (Medium)", "128k", false, false)
+    };
+
+    internal static string ExtractEffortLevel(string? modelId)
+    {
+        if (string.IsNullOrWhiteSpace(modelId)) return "high";
+        string curLower = modelId.Trim().ToLowerInvariant();
+        if (curLower.EndsWith("-low", StringComparison.Ordinal) || curLower.EndsWith(" (low)", StringComparison.Ordinal))
+            return "low";
+        if (curLower.EndsWith("-medium", StringComparison.Ordinal) || curLower.EndsWith(" (medium)", StringComparison.Ordinal))
+            return "medium";
+        if (string.Equals(NormalizeModelBaseKey(modelId), "gpt-oss-120b", StringComparison.OrdinalIgnoreCase))
+            return "medium";
+        return "high";
+    }
+
+    private static string CapitalizeEffort(string effort) => effort switch
+    {
+        "low" => "Low",
+        "medium" => "Medium",
+        _ => "High"
+    };
+
+    internal static string FormatAgySettingsModelLabel(string baseKey, string effort)
+    {
+        string capEffort = CapitalizeEffort(effort);
+        return baseKey switch
+        {
+            "gemini-4-argon" => $"Gemini 4 Argon ({capEffort})",
+            "gemini-3-8-flash" => $"Gemini 3.8 Flash ({capEffort})",
+            "claude-opus-5-5" => $"Claude Opus 5.5 ({capEffort})",
+            "claude-sonnet-5-5" => $"Claude Sonnet 5.5 ({capEffort})",
+            "gpt-oss-120b" => "GPT-OSS 120B (Medium)",
+            _ => baseKey
+        };
+    }
+
     private static string MapOpenRouterToAgyCliModelId(string modelId, string? currentModelId)
     {
         if (string.IsNullOrWhiteSpace(modelId)) return modelId;
 
-        string effort = "high";
-        if (!string.IsNullOrWhiteSpace(currentModelId))
-        {
-            string curLower = currentModelId.Trim().ToLowerInvariant();
-            if (curLower.EndsWith("-low") || curLower.EndsWith(" (low)")) effort = "low";
-            else if (curLower.EndsWith("-medium") || curLower.EndsWith(" (medium)")) effort = "medium";
-        }
-
+        string effort = ExtractEffortLevel(currentModelId);
         string baseKey = NormalizeModelBaseKey(modelId);
         return baseKey switch
         {
@@ -561,6 +605,656 @@ public sealed partial class MainWindow : Window
             "gpt-oss-120b" => "gpt-oss-120b-medium",
             _ => modelId
         };
+    }
+
+    private void UpdateModelPillVisuals()
+    {
+        try
+        {
+            if (TxtModelName == null) return;
+
+            var activeSession = GetActiveTerminalSession();
+            bool isClawCode = activeSession != null && string.Equals(activeSession.AgentType, "clawcode", StringComparison.OrdinalIgnoreCase);
+
+            string effectiveModel = _currentModelId;
+            if (string.IsNullOrWhiteSpace(effectiveModel))
+            {
+                effectiveModel = isClawCode ? LoadClawCodeModelFromSettings() : LoadAgyModelFromSettings();
+            }
+
+            if (string.IsNullOrWhiteSpace(effectiveModel))
+            {
+                TxtModelName.Text = "Modell";
+                return;
+            }
+
+            string baseKey = NormalizeModelBaseKey(effectiveModel);
+            string effort = ExtractEffortLevel(effectiveModel);
+            string effortShort = effort switch
+            {
+                "low" => "Low",
+                "medium" => "Med",
+                _ => "High"
+            };
+
+            string pillText = baseKey switch
+            {
+                "gemini-4-argon" => $"4 Argon · {effortShort}",
+                "gemini-3-8-flash" => $"3.8 Flash · {effortShort}",
+                "claude-opus-5-5" => $"Opus 5.5 · {effortShort}",
+                "claude-sonnet-5-5" => $"Sonnet 5.5 · {effortShort}",
+                "gpt-oss-120b" => "GPT-OSS · Med",
+                _ => FormatFallbackPillName(effectiveModel)
+            };
+
+            TxtModelName.Text = pillText;
+
+            var btn = UcPromptEditor?.BtnModelSelect;
+            if (btn != null)
+            {
+                bool isFlagship = !isClawCode && (string.Equals(baseKey, "gemini-4-argon", StringComparison.OrdinalIgnoreCase) ||
+                                                  string.Equals(baseKey, "claude-opus-5-5", StringComparison.OrdinalIgnoreCase));
+                if (isFlagship)
+                {
+                    btn.Background = new SolidColorBrush(Color.FromArgb(40, 79, 70, 229));
+                    btn.BorderBrush = new SolidColorBrush(Color.FromArgb(150, 129, 140, 248));
+                    TxtModelName.Foreground = new SolidColorBrush(Color.FromArgb(255, 199, 210, 254));
+                }
+                else
+                {
+                    btn.Background = (Brush)Application.Current.Resources["AgySurfaceSubtle"];
+                    btn.BorderBrush = (Brush)Application.Current.Resources["AgyBorderFaint"];
+                    TxtModelName.Foreground = (Brush)Application.Current.Resources["AgyTextSecondary"];
+                }
+            }
+
+            if (UcPromptEditor?.FlyoutModelQuickSelect?.IsOpen == true)
+            {
+                PopulateQuickModelFlyout();
+            }
+
+            if (UcPromptEditor?.FlyoutOneShotSend?.IsOpen == true)
+            {
+                PopulateOneShotSendFlyout();
+            }
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"UpdateModelPillVisuals Error: {ex.Message}");
+        }
+    }
+
+    private static string FormatFallbackPillName(string rawModel)
+    {
+        string s = rawModel.Trim();
+        int slashIdx = s.LastIndexOf('/');
+        if (slashIdx >= 0 && slashIdx < s.Length - 1)
+        {
+            s = s.Substring(slashIdx + 1);
+        }
+        if (s.Length > 18)
+        {
+            s = s.Substring(0, 17) + "…";
+        }
+        return s;
+    }
+
+    private void ShowQuickModelSelectFlyout()
+    {
+        try
+        {
+            var flyout = UcPromptEditor?.FlyoutModelQuickSelect;
+            var targetBtn = UcPromptEditor?.BtnModelSelect;
+            if (flyout == null || targetBtn == null) return;
+
+            if (flyout.IsOpen)
+            {
+                flyout.Hide();
+                return;
+            }
+
+            PopulateQuickModelFlyout();
+            flyout.ShouldConstrainToRootBounds = false;
+            flyout.ShowAt(targetBtn, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions
+            {
+                Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.TopEdgeAlignedLeft
+            });
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"ShowQuickModelSelectFlyout Error: {ex.Message}");
+        }
+    }
+
+    private void PopulateQuickModelFlyout()
+    {
+        var listPanel = UcPromptEditor?.PnlQuickModelList;
+        if (listPanel == null) return;
+
+        string effectiveModel = !string.IsNullOrWhiteSpace(_currentModelId) ? _currentModelId : LoadAgyModelFromSettings();
+        if (string.IsNullOrWhiteSpace(effectiveModel))
+        {
+            effectiveModel = "gemini-3.8-flash-high";
+        }
+
+        string activeBaseKey = NormalizeModelBaseKey(effectiveModel);
+        string activeEffort = ExtractEffortLevel(effectiveModel);
+
+        listPanel.Children.Clear();
+
+        foreach (var opt in QuickAgyModels)
+        {
+            bool isActive = string.Equals(opt.BaseKey, activeBaseKey, StringComparison.OrdinalIgnoreCase);
+
+            var rowGrid = new Grid { ColumnSpacing = 8 };
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var leftStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+            leftStack.Children.Add(new TextBlock
+            {
+                Text = opt.DisplayName,
+                FontSize = 13,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = isActive
+                    ? new SolidColorBrush(Color.FromArgb(255, 248, 250, 252))
+                    : (Brush)Application.Current.Resources["AgyTextPrimary"]
+            });
+            leftStack.Children.Add(new TextBlock
+            {
+                Text = opt.Subtitle,
+                FontSize = 11,
+                Foreground = (Brush)Application.Current.Resources["AgyTextMuted"]
+            });
+            Grid.SetColumn(leftStack, 0);
+            rowGrid.Children.Add(leftStack);
+
+            var rightStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+            var ctxBorder = new Border
+            {
+                Background = (Brush)Application.Current.Resources["AgyCardBg"],
+                BorderBrush = (Brush)Application.Current.Resources["AgyBorderStrong"],
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(5, 1, 5, 1),
+                Child = new TextBlock
+                {
+                    Text = opt.ContextBadge,
+                    FontSize = 10,
+                    Foreground = (Brush)Application.Current.Resources["AgyTextMuted"]
+                }
+            };
+            rightStack.Children.Add(ctxBorder);
+
+            if (isActive)
+            {
+                var activeBadge = new Border
+                {
+                    Background = new SolidColorBrush(Color.FromArgb(255, 16, 46, 41)),
+                    BorderBrush = (Brush)Application.Current.Resources["AgyStatusSuccess"],
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(6, 1, 6, 1),
+                    Child = new TextBlock
+                    {
+                        Text = "Aktiv",
+                        FontSize = 10,
+                        FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                        Foreground = (Brush)Application.Current.Resources["AgyStatusSuccess"]
+                    }
+                };
+                rightStack.Children.Add(activeBadge);
+            }
+
+            Grid.SetColumn(rightStack, 1);
+            rowGrid.Children.Add(rightStack);
+
+            var rowBtn = new Button
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(10, 7, 10, 7),
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(1),
+                Background = isActive
+                    ? new SolidColorBrush(Color.FromArgb(35, 16, 185, 129))
+                    : new SolidColorBrush(Color.FromArgb(255, 15, 23, 42)),
+                BorderBrush = isActive
+                    ? new SolidColorBrush(Color.FromArgb(180, 16, 185, 129))
+                    : new SolidColorBrush(Color.FromArgb(255, 30, 41, 59)),
+                Content = rowGrid,
+                Tag = opt.BaseKey
+            };
+
+            string capturedKey = opt.BaseKey;
+            bool capturedSupportsEffort = opt.SupportsEffort;
+            rowBtn.Click += (_, _) =>
+            {
+                string currentEff = ExtractEffortLevel(!string.IsNullOrWhiteSpace(_currentModelId) ? _currentModelId : LoadAgyModelFromSettings());
+                ApplyQuickAgyModelAndEffort(capturedKey, capturedSupportsEffort ? currentEff : "medium", closeFlyout: true);
+            };
+
+            listPanel.Children.Add(rowBtn);
+        }
+
+        bool activeSupportsEffort = !string.Equals(activeBaseKey, "gpt-oss-120b", StringComparison.OrdinalIgnoreCase);
+        if (!activeSupportsEffort)
+        {
+            activeEffort = "medium";
+        }
+
+        StyleEffortButton(UcPromptEditor?.BtnQuickEffortLow, string.Equals(activeEffort, "low", StringComparison.OrdinalIgnoreCase), activeSupportsEffort);
+        StyleEffortButton(UcPromptEditor?.BtnQuickEffortMedium, string.Equals(activeEffort, "medium", StringComparison.OrdinalIgnoreCase), true);
+        StyleEffortButton(UcPromptEditor?.BtnQuickEffortHigh, string.Equals(activeEffort, "high", StringComparison.OrdinalIgnoreCase), activeSupportsEffort);
+
+        if (UcPromptEditor?.TxtQuickEffortBadge != null)
+        {
+            UcPromptEditor.TxtQuickEffortBadge.Text = CapitalizeEffort(activeEffort);
+        }
+
+        if (UcPromptEditor?.TxtQuickEffortDescription != null)
+        {
+            UcPromptEditor.TxtQuickEffortDescription.Text = !activeSupportsEffort
+                ? "GPT-OSS 120B arbeitet fest mit ausgewogenem Effort (Medium)"
+                : activeEffort switch
+                {
+                    "low" => "Schnellste Antworten mit leichtem Reasoning für einfache Aufgaben",
+                    "medium" => "Ausgewogene Geschwindigkeit und Reasoning-Qualität für den Alltag",
+                    _ => "Maximales Reasoning-Budget für komplexe Architektur & Fehlersuche"
+                };
+        }
+    }
+
+    private static void StyleEffortButton(Button? btn, bool isSelected, bool isEnabled)
+    {
+        if (btn == null) return;
+        btn.IsEnabled = isEnabled;
+        if (isSelected)
+        {
+            btn.Background = new SolidColorBrush(Color.FromArgb(65, 79, 70, 229));
+            btn.BorderBrush = new SolidColorBrush(Color.FromArgb(255, 129, 140, 248));
+            btn.Foreground = new SolidColorBrush(Color.FromArgb(255, 224, 231, 255));
+        }
+        else
+        {
+            btn.Background = new SolidColorBrush(Color.FromArgb(255, 15, 23, 42));
+            btn.BorderBrush = new SolidColorBrush(Color.FromArgb(255, 51, 65, 85));
+            btn.Foreground = new SolidColorBrush(Color.FromArgb(255, 148, 163, 184));
+        }
+    }
+
+    private void ApplyQuickAgyModelAndEffort(string baseKey, string effort, bool closeFlyout)
+    {
+        if (string.IsNullOrWhiteSpace(baseKey)) return;
+        if (string.Equals(baseKey, "gpt-oss-120b", StringComparison.OrdinalIgnoreCase))
+        {
+            effort = "medium";
+        }
+
+        string targetSlug = MapOpenRouterToAgyCliModelId(baseKey, $"dummy-{effort}");
+        CurrentModelId = targetSlug;
+
+        var activeTermSession = GetActiveTerminalSession();
+        if (activeTermSession != null && !string.IsNullOrEmpty(activeTermSession.ConversationId))
+        {
+            SaveChatModel(activeTermSession.ConversationId, targetSlug);
+        }
+
+        bool sentToPty = false;
+        try
+        {
+            if (ActiveTerminal?.ConPTYTerm != null)
+            {
+                ActiveTerminal.ConPTYTerm.WriteToTerm($"/model {targetSlug}\r");
+                sentToPty = true;
+            }
+        }
+        catch { }
+
+        if (!sentToPty)
+        {
+            _ = WriteModelToAgySettingsAsync(FormatAgySettingsModelLabel(baseKey, effort));
+        }
+
+        if (closeFlyout)
+        {
+            UcPromptEditor?.FlyoutModelQuickSelect?.Hide();
+            TxtChatInput?.Focus(FocusState.Programmatic);
+        }
+        else
+        {
+            PopulateQuickModelFlyout();
+        }
+    }
+
+    private void BtnQuickEffort_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not string targetEffort) return;
+
+        string effectiveModel = !string.IsNullOrWhiteSpace(_currentModelId) ? _currentModelId : LoadAgyModelFromSettings();
+        string currentBaseKey = NormalizeModelBaseKey(effectiveModel);
+        if (string.IsNullOrWhiteSpace(currentBaseKey))
+        {
+            currentBaseKey = "gemini-3-8-flash";
+        }
+
+        ApplyQuickAgyModelAndEffort(currentBaseKey, targetEffort, closeFlyout: false);
+    }
+
+    private void BtnFlyoutOpenCatalog_Click(object sender, RoutedEventArgs e)
+    {
+        UcPromptEditor?.FlyoutModelQuickSelect?.Hide();
+        _ = ShowModelPickerPanel();
+    }
+
+    private void ShowOneShotSendFlyout()
+    {
+        try
+        {
+            var flyout = UcPromptEditor?.FlyoutOneShotSend;
+            var targetBtn = UcPromptEditor?.BtnSendMessage;
+            if (flyout == null || targetBtn == null)
+            {
+                SendPromptToTerminal(isLongPress: false, oneShotModelId: "gemini-4-argon-high");
+                return;
+            }
+
+            if (flyout.IsOpen)
+            {
+                flyout.Hide();
+                return;
+            }
+
+            PopulateOneShotSendFlyout();
+            flyout.ShouldConstrainToRootBounds = false;
+            flyout.ShowAt(targetBtn, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions
+            {
+                Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.TopEdgeAlignedRight
+            });
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"ShowOneShotSendFlyout Error: {ex.Message}");
+            SendPromptToTerminal(isLongPress: false, oneShotModelId: "gemini-4-argon-high");
+        }
+    }
+
+    private void PopulateOneShotSendFlyout()
+    {
+        var listPanel = UcPromptEditor?.PnlOneShotModelList;
+        if (listPanel == null) return;
+
+        string effectiveModel = !string.IsNullOrWhiteSpace(_currentModelId) ? _currentModelId : LoadAgyModelFromSettings();
+        if (string.IsNullOrWhiteSpace(effectiveModel))
+        {
+            effectiveModel = "gemini-3.8-flash-high";
+        }
+
+        string activeBaseKey = NormalizeModelBaseKey(effectiveModel);
+        string activeEffort = ExtractEffortLevel(effectiveModel);
+        if (string.Equals(activeBaseKey, "gpt-oss-120b", StringComparison.OrdinalIgnoreCase))
+        {
+            activeEffort = "medium";
+        }
+
+        string activeEffortShort = activeEffort switch
+        {
+            "low" => "Low",
+            "medium" => "Med",
+            _ => "High"
+        };
+
+        string activeShortLabel = activeBaseKey switch
+        {
+            "gemini-4-argon" => $"4 Argon · {activeEffortShort}",
+            "gemini-3-8-flash" => $"3.8 Flash · {activeEffortShort}",
+            "claude-opus-5-5" => $"Opus 5.5 · {activeEffortShort}",
+            "claude-sonnet-5-5" => $"Sonnet 5.5 · {activeEffortShort}",
+            "gpt-oss-120b" => "GPT-OSS · Med",
+            _ => FormatFallbackPillName(effectiveModel)
+        };
+
+        if (UcPromptEditor?.TxtOneShotReturnBadge != null)
+        {
+            UcPromptEditor.TxtOneShotReturnBadge.Text = $"Danach: {activeShortLabel}";
+        }
+
+        listPanel.Children.Clear();
+
+        (string Key, string Label)[] effortOptions =
+        {
+            ("low", "Low"),
+            ("medium", "Med"),
+            ("high", "High")
+        };
+
+        foreach (var opt in QuickAgyModels)
+        {
+            bool isCurrentBase = string.Equals(opt.BaseKey, activeBaseKey, StringComparison.OrdinalIgnoreCase);
+            string capturedKey = opt.BaseKey;
+            bool capturedSupportsEffort = opt.SupportsEffort;
+            string defaultEffort = opt.SupportsEffort ? "high" : "medium";
+
+            var rowGrid = new Grid { ColumnSpacing = 8 };
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var leftStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+
+            var titleLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            titleLine.Children.Add(new TextBlock
+            {
+                Text = opt.DisplayName,
+                FontSize = 13,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromArgb(255, 248, 250, 252)),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+
+            var ctxBorder = new Border
+            {
+                Background = (Brush)Application.Current.Resources["AgyCardBg"],
+                BorderBrush = (Brush)Application.Current.Resources["AgyBorderStrong"],
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(5, 1, 5, 1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = opt.ContextBadge,
+                    FontSize = 9.5,
+                    Foreground = (Brush)Application.Current.Resources["AgyTextMuted"]
+                }
+            };
+            titleLine.Children.Add(ctxBorder);
+
+            if (isCurrentBase)
+            {
+                var stdBadge = new Border
+                {
+                    Background = new SolidColorBrush(Color.FromArgb(255, 16, 46, 41)),
+                    BorderBrush = (Brush)Application.Current.Resources["AgyStatusSuccess"],
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(4),
+                    Padding = new Thickness(5, 1, 5, 1),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = new TextBlock
+                    {
+                        Text = "Standard",
+                        FontSize = 9.5,
+                        FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                        Foreground = (Brush)Application.Current.Resources["AgyStatusSuccess"]
+                    }
+                };
+                titleLine.Children.Add(stdBadge);
+            }
+
+            leftStack.Children.Add(titleLine);
+            leftStack.Children.Add(new TextBlock
+            {
+                Text = opt.Subtitle,
+                FontSize = 11,
+                Foreground = (Brush)Application.Current.Resources["AgyTextMuted"],
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+
+            var leftBtn = new Button
+            {
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Padding = new Thickness(4, 2, 4, 2),
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(0),
+                Background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)),
+                Content = leftStack
+            };
+            ToolTipService.SetToolTip(leftBtn, $"Sofort einmalig mit {opt.DisplayName} ({CapitalizeEffort(defaultEffort)}) senden");
+            leftBtn.Click += (_, _) => ExecuteOneShotSend(capturedKey, defaultEffort);
+
+            Grid.SetColumn(leftBtn, 0);
+            rowGrid.Children.Add(leftBtn);
+
+            var effortStack = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            if (opt.SupportsEffort)
+            {
+                foreach (var (effKey, effLabel) in effortOptions)
+                {
+                    bool isCurrentExact = isCurrentBase && string.Equals(activeEffort, effKey, StringComparison.OrdinalIgnoreCase);
+                    bool isHigh = string.Equals(effKey, "high", StringComparison.OrdinalIgnoreCase);
+                    string capturedEff = effKey;
+
+                    var effBtn = new Button
+                    {
+                        MinWidth = 42,
+                        Height = 27,
+                        Padding = new Thickness(7, 0, 7, 0),
+                        CornerRadius = new CornerRadius(6),
+                        BorderThickness = new Thickness(1),
+                        FontSize = 11,
+                        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                        Content = effLabel,
+                        Background = isCurrentExact
+                            ? new SolidColorBrush(Color.FromArgb(45, 16, 185, 129))
+                            : isHigh
+                                ? new SolidColorBrush(Color.FromArgb(60, 79, 70, 229))
+                                : new SolidColorBrush(Color.FromArgb(255, 20, 30, 52)),
+                        BorderBrush = isCurrentExact
+                            ? new SolidColorBrush(Color.FromArgb(200, 16, 185, 129))
+                            : isHigh
+                                ? new SolidColorBrush(Color.FromArgb(210, 129, 140, 248))
+                                : new SolidColorBrush(Color.FromArgb(255, 51, 65, 85)),
+                        Foreground = isCurrentExact
+                            ? new SolidColorBrush(Color.FromArgb(255, 167, 243, 208))
+                            : isHigh
+                                ? new SolidColorBrush(Color.FromArgb(255, 224, 231, 255))
+                                : new SolidColorBrush(Color.FromArgb(255, 203, 213, 225))
+                    };
+                    ToolTipService.SetToolTip(effBtn, $"Einmalig mit {opt.DisplayName} ({CapitalizeEffort(effKey)}) senden");
+                    effBtn.Click += (_, _) => ExecuteOneShotSend(capturedKey, capturedEff);
+                    effortStack.Children.Add(effBtn);
+                }
+            }
+            else
+            {
+                bool isCurrentExact = isCurrentBase;
+                var medBtn = new Button
+                {
+                    MinWidth = 52,
+                    Height = 27,
+                    Padding = new Thickness(8, 0, 8, 0),
+                    CornerRadius = new CornerRadius(6),
+                    BorderThickness = new Thickness(1),
+                    FontSize = 11,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Content = "Med",
+                    Background = isCurrentExact
+                        ? new SolidColorBrush(Color.FromArgb(45, 16, 185, 129))
+                        : new SolidColorBrush(Color.FromArgb(255, 20, 30, 52)),
+                    BorderBrush = isCurrentExact
+                        ? new SolidColorBrush(Color.FromArgb(200, 16, 185, 129))
+                        : new SolidColorBrush(Color.FromArgb(255, 51, 65, 85)),
+                    Foreground = isCurrentExact
+                        ? new SolidColorBrush(Color.FromArgb(255, 167, 243, 208))
+                        : new SolidColorBrush(Color.FromArgb(255, 203, 213, 225))
+                };
+                ToolTipService.SetToolTip(medBtn, $"Einmalig mit {opt.DisplayName} (Medium) senden");
+                medBtn.Click += (_, _) => ExecuteOneShotSend(capturedKey, "medium");
+                effortStack.Children.Add(medBtn);
+            }
+
+            Grid.SetColumn(effortStack, 1);
+            rowGrid.Children.Add(effortStack);
+
+            var rowBorder = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(8, 5, 8, 5),
+                Background = isCurrentBase
+                    ? new SolidColorBrush(Color.FromArgb(22, 16, 185, 129))
+                    : opt.IsFlagship
+                        ? new SolidColorBrush(Color.FromArgb(22, 79, 70, 229))
+                        : new SolidColorBrush(Color.FromArgb(255, 15, 23, 42)),
+                BorderBrush = isCurrentBase
+                    ? new SolidColorBrush(Color.FromArgb(130, 16, 185, 129))
+                    : opt.IsFlagship
+                        ? new SolidColorBrush(Color.FromArgb(95, 99, 102, 241))
+                        : new SolidColorBrush(Color.FromArgb(255, 30, 41, 59)),
+                Child = rowGrid
+            };
+
+            listPanel.Children.Add(rowBorder);
+        }
+    }
+
+    private void ExecuteOneShotSend(string baseKey, string effort)
+    {
+        try { UcPromptEditor?.FlyoutOneShotSend?.Hide(); } catch { }
+
+        if (string.Equals(baseKey, "gpt-oss-120b", StringComparison.OrdinalIgnoreCase))
+        {
+            effort = "medium";
+        }
+
+        string targetSlug = MapOpenRouterToAgyCliModelId(baseKey, $"dummy-{effort}");
+        TelemetryLogger.Log($"[OneShotSend] Selected one-shot model & effort: {targetSlug}");
+        SendPromptToTerminal(isLongPress: false, oneShotModelId: targetSlug);
+    }
+
+    private async Task WriteModelToAgySettingsAsync(string modelLabel)
+    {
+        if (string.IsNullOrWhiteSpace(modelLabel)) return;
+        string settingsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "settings.json");
+
+        try
+        {
+            string? dir = Path.GetDirectoryName(settingsPath);
+            if (dir != null) Directory.CreateDirectory(dir);
+
+            System.Text.Json.Nodes.JsonObject jsonNode;
+            if (File.Exists(settingsPath))
+            {
+                string json = await File.ReadAllTextAsync(settingsPath);
+                jsonNode = System.Text.Json.Nodes.JsonNode.Parse(json) as System.Text.Json.Nodes.JsonObject ?? new System.Text.Json.Nodes.JsonObject();
+            }
+            else
+            {
+                jsonNode = new System.Text.Json.Nodes.JsonObject();
+            }
+
+            jsonNode["model"] = modelLabel;
+            await WriteAllTextAtomicAsync(settingsPath, jsonNode.ToJsonString(_jsonOptions));
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"WriteModelToAgySettingsAsync Error: {ex.Message}");
+        }
     }
 
     private ModelPickerRowViewModel CreateModelRowViewModel(OpenRouterModelItem model, string currentModel, double maxPrice)

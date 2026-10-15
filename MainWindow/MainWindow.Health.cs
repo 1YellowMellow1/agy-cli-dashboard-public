@@ -326,7 +326,13 @@ public sealed partial class MainWindow : Window
                                     continue;
                                 }
 
-                                bool hasNewCompletedStep = !native.IsWorking && native.CompletedStepIdx >= 0 && native.CompletedStepIdx != ts.LastSeenCompletedStepIdx;
+                                if (!native.IsWorking && native.CompletedStepIdx >= 0 && native.CompletedStepIdx < ts.LastSeenCompletedStepIdx)
+                                {
+                                    ts.LastSeenCompletedStepIdx = native.CompletedStepIdx;
+                                }
+
+                                bool hasNewCompletedStep = !native.IsWorking && native.CompletedStepIdx >= 0 &&
+                                                           (ts.LastSeenCompletedStepIdx < 0 || native.CompletedStepIdx > ts.LastSeenCompletedStepIdx);
                                 if (ts.IsWorking != native.IsWorking || (!native.IsWorking && ts.HasPendingTurn) || hasNewCompletedStep)
                                 {
                                     stateUpdates.Add((ts.Id, native.IsWorking, native.CompletedStepIdx, false, $"[WorkingStateWatchdog] Native sync for session {ts.Id} ('{ts.Title}'): IsWorking -> {native.IsWorking} ({native.Details})"));

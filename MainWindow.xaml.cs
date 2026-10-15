@@ -71,10 +71,7 @@ public sealed partial class MainWindow : Window
         set
         {
             _currentModelId = ResolveModelId(value);
-            if (TxtModelName != null)
-            {
-                TxtModelName.Text = "Modell";
-            }
+            UpdateModelPillVisuals();
             UpdateTokenPeakMeter(false);
         }
     }
@@ -300,6 +297,9 @@ public sealed partial class MainWindow : Window
         {
             UcPromptEditor.AttachFilesClick += BtnAttachFiles_Click;
             UcPromptEditor.ModelSelectClick += BtnModelSelect_Click;
+            UcPromptEditor.ModelSelectRightTapped += BtnModelSelect_RightTapped;
+            UcPromptEditor.FlyoutOpenCatalogClick += BtnFlyoutOpenCatalog_Click;
+            UcPromptEditor.QuickEffortClick += BtnQuickEffort_Click;
             UcPromptEditor.DeepThinkClick += BtnDeepThink_Click;
             UcPromptEditor.DeepThinkRightTapped += BtnDeepThink_RightTapped;
             UcPromptEditor.ProjectDocsClick += BtnProjectDocs_Click;
@@ -332,6 +332,8 @@ public sealed partial class MainWindow : Window
             UcPromptEditor.KnowledgeBadgeClick += BtnKnowledgeBadge_Click;
 
             UcPromptEditor.UndoClick += BtnUndo_Click;
+            UcPromptEditor.UndoRightTapped += BtnUndo_RightTapped;
+            UcPromptEditor.FlyoutQuickUndoLastClick += BtnFlyoutQuickUndoLast_Click;
             UcPromptEditor.AutoReflexionClick += TglAutoReflexion_Click;
             UcPromptEditor.AutoReflexionRightTapped += TglAutoReflexion_RightTapped;
             UcPromptEditor.RemoveAttachmentClick += BtnRemoveAttachment_Click;
@@ -576,6 +578,9 @@ public sealed partial class MainWindow : Window
         {
             UcPromptEditor.AttachFilesClick -= BtnAttachFiles_Click;
             UcPromptEditor.ModelSelectClick -= BtnModelSelect_Click;
+            UcPromptEditor.ModelSelectRightTapped -= BtnModelSelect_RightTapped;
+            UcPromptEditor.FlyoutOpenCatalogClick -= BtnFlyoutOpenCatalog_Click;
+            UcPromptEditor.QuickEffortClick -= BtnQuickEffort_Click;
             UcPromptEditor.DeepThinkClick -= BtnDeepThink_Click;
             UcPromptEditor.DeepThinkRightTapped -= BtnDeepThink_RightTapped;
             UcPromptEditor.ProjectDocsClick -= BtnProjectDocs_Click;
@@ -608,6 +613,8 @@ public sealed partial class MainWindow : Window
             UcPromptEditor.KnowledgeBadgeClick -= BtnKnowledgeBadge_Click;
 
             UcPromptEditor.UndoClick -= BtnUndo_Click;
+            UcPromptEditor.UndoRightTapped -= BtnUndo_RightTapped;
+            UcPromptEditor.FlyoutQuickUndoLastClick -= BtnFlyoutQuickUndoLast_Click;
             UcPromptEditor.AutoReflexionClick -= TglAutoReflexion_Click;
             UcPromptEditor.AutoReflexionRightTapped -= TglAutoReflexion_RightTapped;
             UcPromptEditor.RemoveAttachmentClick -= BtnRemoveAttachment_Click;

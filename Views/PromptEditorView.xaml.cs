@@ -10,6 +10,9 @@ public sealed partial class PromptEditorView : UserControl
     // Public Events for Parent (MainWindow) Hookup
     public event RoutedEventHandler? AttachFilesClick;
     public event RoutedEventHandler? ModelSelectClick;
+    public event RightTappedEventHandler? ModelSelectRightTapped;
+    public event RoutedEventHandler? FlyoutOpenCatalogClick;
+    public event RoutedEventHandler? QuickEffortClick;
 
     public event RoutedEventHandler? DeepThinkClick;
     public event RightTappedEventHandler? DeepThinkRightTapped;
@@ -56,6 +59,8 @@ public sealed partial class PromptEditorView : UserControl
     public event RoutedEventHandler? KnowledgeBadgeClick;
 
     public event RoutedEventHandler? UndoClick;
+    public event RightTappedEventHandler? UndoRightTapped;
+    public event RoutedEventHandler? FlyoutQuickUndoLastClick;
     public event RoutedEventHandler? AutoReflexionClick;
     public event RightTappedEventHandler? AutoReflexionRightTapped;
 
@@ -133,6 +138,9 @@ public sealed partial class PromptEditorView : UserControl
 
     private void BtnAttachFiles_Click(object sender, RoutedEventArgs e) => AttachFilesClick?.Invoke(sender, e);
     private void BtnModelSelect_Click(object sender, RoutedEventArgs e) => ModelSelectClick?.Invoke(sender, e);
+    private void BtnModelSelect_RightTapped(object sender, RightTappedRoutedEventArgs e) => ModelSelectRightTapped?.Invoke(sender, e);
+    private void BtnFlyoutOpenCatalog_Click(object sender, RoutedEventArgs e) => FlyoutOpenCatalogClick?.Invoke(sender, e);
+    private void BtnQuickEffort_Click(object sender, RoutedEventArgs e) => QuickEffortClick?.Invoke(sender, e);
 
     private void BtnDeepThink_Click(object sender, RoutedEventArgs e) => DeepThinkClick?.Invoke(sender, e);
     private void BtnDeepThink_RightTapped(object sender, RightTappedRoutedEventArgs e) => DeepThinkRightTapped?.Invoke(sender, e);
@@ -179,6 +187,8 @@ public sealed partial class PromptEditorView : UserControl
     private void BtnKnowledgeBadge_Click(object sender, RoutedEventArgs e) => KnowledgeBadgeClick?.Invoke(sender, e);
 
     private void BtnUndo_Click(object sender, RoutedEventArgs e) => UndoClick?.Invoke(sender, e);
+    private void BtnUndo_RightTapped(object sender, RightTappedRoutedEventArgs e) => UndoRightTapped?.Invoke(sender, e);
+    private void BtnFlyoutQuickUndoLast_Click(object sender, RoutedEventArgs e) => FlyoutQuickUndoLastClick?.Invoke(sender, e);
     private void TglAutoReflexion_Click(object sender, RoutedEventArgs e) => AutoReflexionClick?.Invoke(sender, e);
     private void TglAutoReflexion_RightTapped(object sender, RightTappedRoutedEventArgs e) => AutoReflexionRightTapped?.Invoke(sender, e);
 

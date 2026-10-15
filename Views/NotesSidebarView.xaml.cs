@@ -114,47 +114,45 @@ public sealed partial class NotesSidebarView : UserControl
         ContentChanged?.Invoke(sender, e);
     }
 
-    private async void TxtNotesContent_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    private async void TxtNotesContent_Paste(object sender, TextControlPasteEventArgs e)
     {
-        var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control);
-
-        // Strg+V: Intelligentes Terminal-to-Doc Einfügen
-        if (e.Key == VirtualKey.V && ctrl.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
+        try
         {
-            try
+            var package = Clipboard.GetContent();
+            if (package != null && package.Contains(StandardDataFormats.Text))
             {
-                var package = Clipboard.GetContent();
-                if (package != null && package.Contains(StandardDataFormats.Text))
+                e.Handled = true;
+                string raw = await package.GetTextAsync();
+                if (!string.IsNullOrEmpty(raw))
                 {
-                    string raw = await package.GetTextAsync();
-                    if (!string.IsNullOrEmpty(raw))
-                    {
-                        bool isDirty = TerminalToDocConverter.IsTerminalOrMarkdownContent(raw);
-                        string formatted = TerminalToDocConverter.ConvertToCleanDocText(raw);
+                    bool isDirty = TerminalToDocConverter.IsTerminalOrMarkdownContent(raw);
+                    string formatted = TerminalToDocConverter.ConvertToCleanDocText(raw);
 
-                        e.Handled = true;
-                        int selStart = Math.Clamp(TxtNotesContent.SelectionStart, 0, TxtNotesContent.Text.Length);
-                        int selLength = Math.Clamp(TxtNotesContent.SelectionLength, 0, TxtNotesContent.Text.Length - selStart);
+                    int selStart = Math.Clamp(TxtNotesContent.SelectionStart, 0, TxtNotesContent.Text.Length);
+                    int selLength = Math.Clamp(TxtNotesContent.SelectionLength, 0, TxtNotesContent.Text.Length - selStart);
 
-                        string before = TxtNotesContent.Text.Substring(0, selStart);
-                        string after = TxtNotesContent.Text.Substring(selStart + selLength);
+                    string before = TxtNotesContent.Text.Substring(0, selStart);
+                    string after = TxtNotesContent.Text.Substring(selStart + selLength);
 
-                        TxtNotesContent.Text = before + formatted + after;
-                        TxtNotesContent.SelectionStart = selStart + formatted.Length;
-                        TxtNotesContent.SelectionLength = 0;
+                    TxtNotesContent.Text = before + formatted + after;
+                    TxtNotesContent.SelectionStart = selStart + formatted.Length;
+                    TxtNotesContent.SelectionLength = 0;
 
-                        SetStatusMessage(isDirty 
-                            ? "Terminal-Text als Doc formatiert eingefügt" 
-                            : "Eingefügt");
-                        return;
-                    }
+                    SetStatusMessage(isDirty
+                        ? "Markdown / Terminal-Text als Dokument formatiert eingefügt"
+                        : "Eingefügt");
                 }
             }
-            catch (Exception ex)
-            {
-                TelemetryLogger.Log($"[Notes SmartPaste] Error: {ex.Message}");
-            }
         }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[Notes SmartPaste] Error: {ex.Message}");
+        }
+    }
+
+    private void TxtNotesContent_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control);
 
         // Strg+S: Sofortiges Speichern
         if (e.Key == VirtualKey.S && ctrl.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
@@ -209,8 +207,8 @@ public sealed partial class NotesSidebarView : UserControl
 
 /// <summary>
 /// Wandelt rohen Terminal-Text (ANSI Escape Codes, ConPTY-Wraps, Shell-Prompts, ASCII-Boxen)
-/// sowie Markdown-Syntax (#, ##, **, Backticks, Code-Zäune) eigenständig in sauberen,
-/// lesbaren Dokumententext ohne störende Format-Codes um.
+/// sowie Markdown-Syntax (#, ##, **, *, Backticks, Code-Zäune) eigenständig in sauberen,
+/// lesbaren Dokumententext ohne störende Format-Codes um. Status-Emojis bleiben erhalten.
 /// </summary>
 public static class TerminalToDocConverter
 {
@@ -222,28 +220,24 @@ public static class TerminalToDocConverter
         @"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]",
         RegexOptions.Compiled);
 
-    private static readonly Regex EmojiRegex = new(
-        @"[\uD83C-\uDBFF\uDC00-\uDFFF\u2600-\u27BF\uFE00-\uFE0F\u200D\u20E3]",
-        RegexOptions.Compiled);
-
     private static readonly Regex TerminalPromptRegex = new(
         @"^\s*(?:(?:PS\s+)?[A-Za-z]:\\[^>\r\n]*>|(?:\([^\)]+\)\s+)?[a-zA-Z0-9_.\-]+@[a-zA-Z0-9_.\-]+:[^$#\r\n]*[$#]|(?:❯|\$)\s+)",
         RegexOptions.Compiled | RegexOptions.Multiline);
 
     private static readonly Regex ProgressSpinnerRegex = new(
-        @"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏■□▪▫▲▼►◄]+\s*",
+        @"[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]+\s*",
         RegexOptions.Compiled);
 
     private static readonly Regex MarkdownHeaderRegex = new(
-        @"^[ \t\u00A0\uFEFF]*#{1,6}[ \t\u00A0]*",
+        @"^[ \t\u00A0\uFEFF]*#{1,6}[ \t\u00A0]+",
         RegexOptions.Compiled | RegexOptions.Multiline);
 
     private static readonly Regex MarkdownBoldRegex = new(
-        @"\*\*([^\*\r\n]+)\*\*|__([^_\r\n]+)__",
-        RegexOptions.Compiled);
+        @"\*\*([^\*]+?)\*\*|__([^_]+?)__",
+        RegexOptions.Compiled | RegexOptions.Singleline);
 
     private static readonly Regex MarkdownItalicRegex = new(
-        @"(?<!\*)\*([^\*\r\n]+)\*(?!\*)|(?<!_)_([^_\r\n]+)_(?!_)",
+        @"(?<!\*)\*([^\*\r\n]+?)\*(?!\*)|(?<!\w)_([^_\r\n]+?)_(?!\w)",
         RegexOptions.Compiled);
 
     private static readonly Regex MarkdownInlineCodeRegex = new(
@@ -266,16 +260,20 @@ public static class TerminalToDocConverter
         @"^[ \t]*>[ \t]?",
         RegexOptions.Compiled | RegexOptions.Multiline);
 
-    private static readonly Regex MarkdownCheckboxRegex = new(
-        @"^[ \t]*[-*•][ \t]*\[[ xX]\][ \t]*",
+    private static readonly Regex MarkdownCheckboxUncheckedRegex = new(
+        @"^[ \t]*[-*•][ \t]*\[[ \t]\][ \t]*",
+        RegexOptions.Compiled | RegexOptions.Multiline);
+
+    private static readonly Regex MarkdownCheckboxCheckedRegex = new(
+        @"^[ \t]*[-*•][ \t]*\[[xX]\][ \t]*",
         RegexOptions.Compiled | RegexOptions.Multiline);
 
     private static readonly Regex MarkdownBulletRegex = new(
-        @"^[ \t]*[-*+][ \t]+",
+        @"^([ \t]*)[-*+][ \t]+",
         RegexOptions.Compiled | RegexOptions.Multiline);
 
     private static readonly Regex MarkdownDividerRegex = new(
-        @"^[ \t]*[-*_]{3,}[ \t]*$",
+        @"^[ \t]*[-*_]{3,}[ \t]*\r?$",
         RegexOptions.Compiled | RegexOptions.Multiline);
 
     private static readonly Regex NumberItemRegex = new(
@@ -291,9 +289,12 @@ public static class TerminalToDocConverter
                ProgressSpinnerRegex.IsMatch(input) ||
                MarkdownHeaderRegex.IsMatch(input) ||
                MarkdownBoldRegex.IsMatch(input) ||
+               MarkdownItalicRegex.IsMatch(input) ||
+               MarkdownBulletRegex.IsMatch(input) ||
                MarkdownCodeFenceRegex.IsMatch(input) ||
                MarkdownInlineCodeRegex.IsMatch(input) ||
-               MarkdownCheckboxRegex.IsMatch(input) ||
+               MarkdownCheckboxUncheckedRegex.IsMatch(input) ||
+               MarkdownCheckboxCheckedRegex.IsMatch(input) ||
                MarkdownDividerRegex.IsMatch(input);
     }
 
@@ -301,11 +302,10 @@ public static class TerminalToDocConverter
     {
         if (string.IsNullOrWhiteSpace(input)) return string.Empty;
 
-        // 1. ANSI-Codes, Steuerzeichen, Emojis, BOM und Spinner entfernen
+        // 1. ANSI-Codes, Steuerzeichen, BOM und Braille-Spinner entfernen (Emojis bewusst behalten!)
         string text = input.TrimStart('\uFEFF', '\u200B');
         text = AnsiRegex.Replace(text, string.Empty);
         text = ControlCharRegex.Replace(text, string.Empty);
-        text = EmojiRegex.Replace(text, string.Empty);
         text = ProgressSpinnerRegex.Replace(text, string.Empty);
 
         // 2. Normalisiere alle Zeilenumbrüche vorab auf LF
@@ -318,11 +318,22 @@ public static class TerminalToDocConverter
         // Code-Zäune entfernen (```csharp ...)
         text = MarkdownCodeFenceRegex.Replace(text, string.Empty);
 
+        // Horizontale Linien (--- / ***) ZUERST umwandeln (bevor Bullet- oder Kursiv-Regex greifen)
+        text = MarkdownDividerRegex.Replace(text, "────────────────────────────────");
+
+        // Checkboxen (- [ ] -> ☐ , - [x] -> ☑ )
+        text = MarkdownCheckboxUncheckedRegex.Replace(text, "☐ ");
+        text = MarkdownCheckboxCheckedRegex.Replace(text, "☑ ");
+
+        // Listen-Aufzählungszeichen (* oder - am Zeilenanfang -> • ) VOR Kursiv-Regex umwandeln!
+        text = MarkdownBulletRegex.Replace(text, "$1• ");
+
         // Überschriften-Rauten (#, ##, ###) am Zeilenanfang entfernen
         text = MarkdownHeaderRegex.Replace(text, string.Empty);
 
-        // Fettdruck (**Wort** -> Wort)
+        // Fettdruck (**Wort** -> Wort) und übriggebliebene ** entfernen
         text = MarkdownBoldRegex.Replace(text, m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value);
+        text = text.Replace("**", string.Empty);
 
         // Kursiv (*Wort* -> Wort)
         text = MarkdownItalicRegex.Replace(text, m => m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value);
@@ -330,28 +341,20 @@ public static class TerminalToDocConverter
         // Inline-Code (`code` -> code)
         text = MarkdownInlineCodeRegex.Replace(text, "$1");
 
+        // Bilder (![alt](url) -> entfernen) VOR Links ausführen
+        text = MarkdownImageRegex.Replace(text, string.Empty);
+
         // Links ([Text](url) -> Text)
         text = MarkdownLinkRegex.Replace(text, "$1");
-
-        // Bilder (![alt](url) -> entfernen)
-        text = MarkdownImageRegex.Replace(text, string.Empty);
 
         // Blockzitate (> Zitat -> Zitat)
         text = MarkdownBlockquoteRegex.Replace(text, string.Empty);
 
-        // Checkboxen (- [ ] / - [x] -> • )
-        text = MarkdownCheckboxRegex.Replace(text, "• ");
-
-        // Listen-Aufzählungszeichen vereinheitlichen (* oder - -> • )
-        text = MarkdownBulletRegex.Replace(text, "• ");
-
-        // Horizontale Linien (--- / ***) zu dezentem Divider
-        text = MarkdownDividerRegex.Replace(text, "────────────────────────────────────────");
-
-        // 5. Zeilen durchgehen, Absätze de-wrappen und Einrückungen vereinheitlichen
+        // 5. Zeilen durchgehen, Einrückungen säubern und nur echte harte Terminal-Wraps (>68 Zeichen) zusammenführen
         var rawLines = text.Split('\n');
         var cleanLines = new List<string>(rawLines.Length);
         string currentParagraph = string.Empty;
+        int lastRawLineLength = 0;
 
         for (int i = 0; i < rawLines.Length; i++)
         {
@@ -366,13 +369,14 @@ public static class TerminalToDocConverter
                     currentParagraph = string.Empty;
                 }
                 cleanLines.Add(string.Empty);
+                lastRawLineLength = 0;
                 continue;
             }
 
             string trimmed = line.TrimStart();
             int leadingSpaces = line.Length - trimmed.Length;
 
-            bool isBullet = trimmed.StartsWith('•') || trimmed.StartsWith('-') || trimmed.StartsWith('*');
+            bool isBullet = trimmed.StartsWith('•') || trimmed.StartsWith('☐') || trimmed.StartsWith('☑') || trimmed.StartsWith('-') || trimmed.StartsWith('*');
             bool isNumber = NumberItemRegex.IsMatch(trimmed);
             bool isDivider = trimmed.StartsWith('─');
 
@@ -386,11 +390,10 @@ public static class TerminalToDocConverter
                 }
 
                 // Einrückungs-Normalisierung:
-                // Tief eingerückte Unterebenen (>= 4 Spaces oder Tab) auf exakt 2 Spaces einrücken
-                // Hauptebene (0-3 Spaces) bündig links (0 Spaces)
+                // Unterebenen (>= 2 Spaces oder Tab) auf exakt 2 Spaces einrücken
                 if (isBullet)
                 {
-                    currentParagraph = (leadingSpaces >= 4 || line.StartsWith('\t'))
+                    currentParagraph = (leadingSpaces >= 2 || line.StartsWith('\t'))
                         ? "  " + trimmed
                         : trimmed;
                 }
@@ -398,18 +401,21 @@ public static class TerminalToDocConverter
                 {
                     currentParagraph = trimmed;
                 }
+                lastRawLineLength = trimmed.Length;
             }
             else
             {
-                // Fließtext:
-                // Wenn vorheriger Text existiert und NICHT mit Satzende (. : ! ? { } ;) oder Trenner endet,
-                // handelt es sich um einen harten ConPTY-Terminal-Wrap -> Zusammenführen!
+                // Fließtext vs. bewusste Einzelzeile (Überschrift/Untertitel):
+                // Zusammenführen nur, wenn die Vorzeile ein harter ConPTY-Terminal-Wrap war (>= 68 Zeichen)
+                // und nicht mit Satzzeichen endet. Kurze Zeilen (Überschriften, Datumszeilen) bleiben eigenständig!
                 bool canMerge = !string.IsNullOrEmpty(currentParagraph) &&
+                                lastRawLineLength >= 68 &&
                                 !currentParagraph.EndsWith('.') &&
                                 !currentParagraph.EndsWith(':') &&
                                 !currentParagraph.EndsWith('!') &&
                                 !currentParagraph.EndsWith('?') &&
                                 !currentParagraph.EndsWith(';') &&
+                                !currentParagraph.EndsWith(')') &&
                                 !currentParagraph.EndsWith('{') &&
                                 !currentParagraph.EndsWith('}') &&
                                 !currentParagraph.StartsWith('─');
@@ -417,6 +423,7 @@ public static class TerminalToDocConverter
                 if (canMerge)
                 {
                     currentParagraph += " " + trimmed;
+                    lastRawLineLength = trimmed.Length;
                 }
                 else
                 {
@@ -424,8 +431,8 @@ public static class TerminalToDocConverter
                     {
                         cleanLines.Add(currentParagraph);
                     }
-                    // Neuer Absatz: Willkürliche führende Terminal-Spaces entfernen
                     currentParagraph = trimmed;
+                    lastRawLineLength = trimmed.Length;
                 }
             }
         }

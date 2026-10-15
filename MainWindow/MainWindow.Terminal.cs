@@ -642,6 +642,7 @@ public sealed partial class MainWindow : Window
         session.LastPromptDispatchedUtc = DateTime.UtcNow;
         session.DispatchedAtStepIdx = string.IsNullOrEmpty(session.ConversationId) ? 0 : session.LastSeenCompletedStepIdx;
         session.HasPendingTurn = true;
+        session.HasUnreadCompletion = false;
         if (session.Id == _initialTerminalId)
         {
             _initialTerminalId = null;
@@ -751,7 +752,7 @@ public sealed partial class MainWindow : Window
             {
                 session.LastWorkingStateChangedUtc = DateTime.UtcNow;
             }
-            if (isCurrentlyVisibleTerminalTab && session.HasUnreadCompletion)
+            if (session.HasUnreadCompletion)
             {
                 session.HasUnreadCompletion = false;
             }
@@ -768,7 +769,7 @@ public sealed partial class MainWindow : Window
                 }
                 if (completedStepIdx >= 0)
                 {
-                    session.LastSeenCompletedStepIdx = Math.Max(session.LastSeenCompletedStepIdx, completedStepIdx);
+                    session.LastSeenCompletedStepIdx = completedStepIdx;
                 }
                 if (isCurrentlyVisibleTerminalTab)
                 {
@@ -797,7 +798,7 @@ public sealed partial class MainWindow : Window
 
                 if (completedStepIdx >= 0)
                 {
-                    session.LastSeenCompletedStepIdx = Math.Max(session.LastSeenCompletedStepIdx, completedStepIdx);
+                    session.LastSeenCompletedStepIdx = completedStepIdx;
                 }
                 else if (wasWorking && isCurrentlyVisibleTerminalTab)
                 {

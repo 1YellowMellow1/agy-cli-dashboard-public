@@ -75,8 +75,8 @@
             <TextBox x:Name="TxtNotesContent"
                      AcceptsReturn="True"
                      TextWrapping="Wrap"
-                     FontFamily="Cascadia Code, Consolas, Segoe UI Variable Text, Segoe UI, sans-serif"
-                     FontSize="{StaticResource AgyFontSizeBody}"
+                     FontFamily="Segoe UI Variable Text, Segoe UI, sans-serif"
+                     FontSize="12.5"
                      Background="{StaticResource AgyMainBg}"
                      Foreground="{StaticResource AgyTextPrimary}"
                      BorderBrush="{StaticResource AgyBorderDefault}"
@@ -87,9 +87,10 @@
                      HorizontalAlignment="Stretch"
                      ScrollViewer.VerticalScrollBarVisibility="Auto"
                      ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     Paste="TxtNotesContent_Paste"
                      TextChanged="TxtNotesContent_TextChanged"
                      PreviewKeyDown="TxtNotesContent_PreviewKeyDown"
-                     PlaceholderText="Hier Notizen, Arbeitsstände oder kopierten Terminal-Text erfassen...&#x0a;&#x0a;Eingefügter Terminal-Text (ANSI-Farbcodes, ConPTY-Wraps, Prompts) wird beim Einfügen automatisch in sauberen Dokumenten-Text umgewandelt.&#x0a;&#x0a;Wird automatisch gespeichert und steht der KI zur Verfügung." />
+                     PlaceholderText="Hier Notizen, Arbeitsstände oder kopierten Terminal-Text erfassen...&#x0a;&#x0a;Eingefügter Markdown- &amp; Terminal-Text wird automatisch in gut lesbaren Dokumenten-Text umgewandelt.&#x0a;&#x0a;Wird automatisch gespeichert und steht der KI zur Verfügung." />
         </Grid>
     </Grid>
 </UserControl>

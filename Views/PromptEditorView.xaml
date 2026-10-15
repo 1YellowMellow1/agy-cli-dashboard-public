@@ -108,7 +108,71 @@
                                 </Button>
 
                                 <!-- 2. Model Selector Pill -->
-                                <Button Style="{StaticResource AgyGhostButtonStyle}" Click="BtnModelSelect_Click" Tag="KI-Modell Wählen" Height="32" Padding="10,0" CornerRadius="{StaticResource AgyRadiusPill}" Background="{StaticResource AgySurfaceSubtle}" BorderBrush="{StaticResource AgyBorderFaint}" ToolTipService.ToolTip="KI-Modell wählen (Strg+M · Numpad 0 · Schneller Modellwechsel im laufenden Betrieb zwischen Gemini 3.8 Flash, Claude Sonnet 5.5 und GPT-6.1 Sol Pro)">
+                                <Button Style="{StaticResource AgyGhostButtonStyle}" x:Name="BtnModelSelect" x:FieldModifier="public" Click="BtnModelSelect_Click" RightTapped="BtnModelSelect_RightTapped" Tag="KI-Modell Wählen" Height="32" Padding="10,0" CornerRadius="{StaticResource AgyRadiusPill}" Background="{StaticResource AgySurfaceSubtle}" BorderBrush="{StaticResource AgyBorderFaint}" ToolTipService.ToolTip="KI-Modell &amp; Effort wählen (Strg+M · Numpad 0 · Linksklick: Modell- &amp; Effort-Auswahl · Rechtsklick: Direktwechsel 3.8 Flash ↔ 4 Argon)">
+                                    <FlyoutBase.AttachedFlyout>
+                                        <Flyout x:Name="FlyoutModelQuickSelect" x:FieldModifier="public" Placement="TopEdgeAlignedLeft" ShouldConstrainToRootBounds="False">
+                                            <Flyout.FlyoutPresenterStyle>
+                                                <Style TargetType="FlyoutPresenter">
+                                                    <Setter Property="Background" Value="{StaticResource AgyCardBg}" />
+                                                    <Setter Property="BorderBrush" Value="{StaticResource AgyBorderDefault}" />
+                                                    <Setter Property="BorderThickness" Value="1" />
+                                                    <Setter Property="CornerRadius" Value="{StaticResource AgyRadiusLg}" />
+                                                    <Setter Property="Padding" Value="0" />
+                                                    <Setter Property="MinWidth" Value="400" />
+                                                    <Setter Property="MaxWidth" Value="420" />
+                                                    <Setter Property="ScrollViewer.HorizontalScrollMode" Value="Disabled" />
+                                                    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+                                                </Style>
+                                            </Flyout.FlyoutPresenterStyle>
+                                            <Border Width="398" Padding="14,12">
+                                                <StackPanel Spacing="10">
+                                                    <!-- Header -->
+                                                    <Grid ColumnSpacing="8">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <ImageIcon Grid.Column="0" Source="ms-appx:///Assets/Icons/cpu-indigo.svg" Width="15" Height="15" VerticalAlignment="Center" UseLayoutRounding="True" />
+                                                        <TextBlock Grid.Column="1" Text="KI-Modell &amp; Effort" FontWeight="SemiBold" FontSize="{StaticResource AgyFontSizeBodyLarge}" Foreground="{StaticResource AgyTextPrimary}" VerticalAlignment="Center" />
+                                                        <Button Grid.Column="2" x:Name="BtnFlyoutOpenCatalog" x:FieldModifier="public" Click="BtnFlyoutOpenCatalog_Click" Style="{StaticResource AgyGhostButtonStyle}" Padding="8,2" Height="24" CornerRadius="{StaticResource AgyRadiusSm}" Background="{StaticResource AgySurfaceSubtle}" BorderBrush="{StaticResource AgyBorderFaint}" ToolTipService.ToolTip="Vollständigen OpenRouter-Modellkatalog &amp; Benchmark-Preise in der Seitenleiste öffnen">
+                                                            <TextBlock Text="Katalog ↗" FontSize="{StaticResource AgyFontSizeMicro}" Foreground="{StaticResource AgyTextSecondary}" />
+                                                        </Button>
+                                                    </Grid>
+
+                                                    <!-- Native AGY Models List -->
+                                                    <StackPanel x:Name="PnlQuickModelList" x:FieldModifier="public" Spacing="4" />
+
+                                                    <Rectangle Height="1" Fill="{StaticResource AgyBorderFaint}" Margin="0,2" />
+
+                                                    <!-- Effort Selector Section -->
+                                                    <StackPanel Spacing="6">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <TextBlock Grid.Column="0" Text="Reasoning-Effort (Denkzeit)" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" VerticalAlignment="Center" />
+                                                            <TextBlock Grid.Column="1" x:Name="TxtQuickEffortBadge" x:FieldModifier="public" Text="High" FontSize="{StaticResource AgyFontSizeMicro}" FontWeight="Bold" Foreground="#818CF8" VerticalAlignment="Center" />
+                                                        </Grid>
+
+                                                        <Grid ColumnSpacing="6">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Button Grid.Column="0" x:Name="BtnQuickEffortLow" x:FieldModifier="public" Click="BtnQuickEffort_Click" Tag="low" HorizontalAlignment="Stretch" Height="28" Padding="0" CornerRadius="{StaticResource AgyRadiusSm}" BorderThickness="1" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="SemiBold" Content="Low" />
+                                                            <Button Grid.Column="1" x:Name="BtnQuickEffortMedium" x:FieldModifier="public" Click="BtnQuickEffort_Click" Tag="medium" HorizontalAlignment="Stretch" Height="28" Padding="0" CornerRadius="{StaticResource AgyRadiusSm}" BorderThickness="1" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="SemiBold" Content="Medium" />
+                                                            <Button Grid.Column="2" x:Name="BtnQuickEffortHigh" x:FieldModifier="public" Click="BtnQuickEffort_Click" Tag="high" HorizontalAlignment="Stretch" Height="28" Padding="0" CornerRadius="{StaticResource AgyRadiusSm}" BorderThickness="1" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="SemiBold" Content="High" />
+                                                        </Grid>
+
+                                                        <TextBlock x:Name="TxtQuickEffortDescription" x:FieldModifier="public" Text="Maximales Reasoning-Budget für komplexe Aufgaben" FontSize="{StaticResource AgyFontSizeMicro}" FontStyle="Italic" Foreground="{StaticResource AgyTextMuted}" TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Border>
+                                        </Flyout>
+                                    </FlyoutBase.AttachedFlyout>
                                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                         <ImageIcon Source="ms-appx:///Assets/Icons/cpu-indigo.svg" Width="16" Height="16" UseLayoutRounding="True" />
                                         <TextBlock x:Name="TxtModelName" x:FieldModifier="public" Text="Modell" FontSize="{StaticResource AgyFontSizeBody}" FontWeight="Medium" Foreground="{StaticResource AgyTextSecondary}" />
@@ -233,7 +297,70 @@
                                     <ImageIcon Source="ms-appx:///Assets/Icons/shield-check.svg" Width="16" Height="16" UseLayoutRounding="True" />
                                 </ToggleButton>
 
-                                <Button Style="{StaticResource AgyBorderlessButtonStyle}" x:Name="BtnUndo" x:FieldModifier="public" Click="BtnUndo_Click" Tag="Eingabe Rückgängig" Width="32" Height="32" CornerRadius="{StaticResource AgyRadiusSm}" ToolTipService.ToolTip="Rückgängig (/undo · Setzt den letzten CLI-Turn im Terminal zurück)">
+                                <Button Style="{StaticResource AgyBorderlessButtonStyle}" x:Name="BtnUndo" x:FieldModifier="public" Click="BtnUndo_Click" RightTapped="BtnUndo_RightTapped" Tag="Eingabe Rückgängig" Width="32" Height="32" CornerRadius="{StaticResource AgyRadiusSm}" ToolTipService.ToolTip="Turn-Historie &amp; Rückgängig (/undo · Linksklick: Turn-Auswahl &amp; Rollback-Menü · Rechtsklick: Letzten Turn sofort zurücksetzen)">
+                                    <FlyoutBase.AttachedFlyout>
+                                        <Flyout x:Name="FlyoutUndoHistory" x:FieldModifier="public" Placement="TopEdgeAlignedRight" ShouldConstrainToRootBounds="False">
+                                            <Flyout.FlyoutPresenterStyle>
+                                                <Style TargetType="FlyoutPresenter">
+                                                    <Setter Property="Background" Value="{StaticResource AgyCardBg}" />
+                                                    <Setter Property="BorderBrush" Value="{StaticResource AgyBorderDefault}" />
+                                                    <Setter Property="BorderThickness" Value="1" />
+                                                    <Setter Property="CornerRadius" Value="{StaticResource AgyRadiusLg}" />
+                                                    <Setter Property="Padding" Value="0" />
+                                                    <Setter Property="MinWidth" Value="410" />
+                                                    <Setter Property="MaxWidth" Value="430" />
+                                                    <Setter Property="ScrollViewer.HorizontalScrollMode" Value="Disabled" />
+                                                    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+                                                </Style>
+                                            </Flyout.FlyoutPresenterStyle>
+                                            <Border Width="408" Padding="14,12">
+                                                <StackPanel Spacing="10">
+                                                    <!-- Header -->
+                                                    <Grid ColumnSpacing="8">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <ImageIcon Grid.Column="0" Source="ms-appx:///Assets/Icons/history.svg" Width="15" Height="15" VerticalAlignment="Center" UseLayoutRounding="True" />
+                                                        <TextBlock Grid.Column="1" Text="Turn-Historie &amp; Rückgängig (/undo)" FontWeight="SemiBold" FontSize="{StaticResource AgyFontSizeBodyLarge}" Foreground="{StaticResource AgyTextPrimary}" VerticalAlignment="Center" />
+                                                        <Border Grid.Column="2" Background="{StaticResource AgySurfaceSubtle}" BorderBrush="{StaticResource AgyBorderFaint}" BorderThickness="1" CornerRadius="{StaticResource AgyRadiusSm}" Padding="7,2" VerticalAlignment="Center">
+                                                            <TextBlock x:Name="TxtUndoTurnCountBadge" x:FieldModifier="public" Text="0 Turns" FontSize="{StaticResource AgyFontSizeMicro}" FontWeight="SemiBold" Foreground="#818CF8" />
+                                                        </Border>
+                                                    </Grid>
+
+                                                    <!-- 1-Klick Schnell-Undo des letzten Turns -->
+                                                    <Button x:Name="BtnFlyoutQuickUndoLast" x:FieldModifier="public" Click="BtnFlyoutQuickUndoLast_Click" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="10,8" CornerRadius="{StaticResource AgyRadiusSm}" Background="#263B82F6" BorderBrush="#663B82F6" BorderThickness="1" ToolTipService.ToolTip="Setzt sofort den allerletzten Turn im Terminal zurück und stellt den Prompt im Eingabefeld wieder her (auch per Rechtsklick direkt auf das Uhr-Icon möglich)">
+                                                        <Grid ColumnSpacing="8">
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="*" />
+                                                                <ColumnDefinition Width="Auto" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
+                                                                <TextBlock Text="⚡ Letzten Turn sofort zurücksetzen" FontSize="12.5" FontWeight="SemiBold" Foreground="#F8FAFC" />
+                                                                <TextBlock x:Name="TxtQuickUndoLastSubtitle" x:FieldModifier="public" Text="Setzt den jüngsten Schritt zurück &amp; lädt den Prompt in die Eingabe" FontSize="11" Foreground="{StaticResource AgyTextSecondary}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                                            </StackPanel>
+                                                            <Border Grid.Column="1" Background="#1E293B" BorderBrush="#475569" BorderThickness="1" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
+                                                                <TextBlock Text="Rechtsklick" FontSize="10" FontWeight="SemiBold" Foreground="#94A3B8" />
+                                                            </Border>
+                                                        </Grid>
+                                                    </Button>
+
+                                                    <Rectangle Height="1" Fill="{StaticResource AgyBorderFaint}" Margin="0,1" />
+
+                                                    <!-- Turn-Auswahlliste aus SQLite steps -->
+                                                    <StackPanel Spacing="4">
+                                                        <TextBlock Text="Zu früherem Turn zurückspringen (inkl. Datei- &amp; Artefakt-Snapshot):" FontSize="{StaticResource AgyFontSizeMicro}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" />
+                                                        <ScrollViewer MaxHeight="260" VerticalScrollBarVisibility="Auto" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled">
+                                                            <StackPanel x:Name="PnlUndoHistoryList" x:FieldModifier="public" Spacing="5" Padding="0,2,4,2" />
+                                                        </ScrollViewer>
+                                                    </StackPanel>
+
+                                                    <TextBlock Text="Tipp: Der ausgewählte Prompt wird automatisch zur Bearbeitung in das Dashboard-Eingabefeld übernommen." FontSize="{StaticResource AgyFontSizeMicro}" FontStyle="Italic" Foreground="{StaticResource AgyTextMuted}" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                            </Border>
+                                        </Flyout>
+                                    </FlyoutBase.AttachedFlyout>
                                     <ImageIcon Source="ms-appx:///Assets/Icons/history.svg" Width="16" Height="16" UseLayoutRounding="True" />
                                 </Button>
 
@@ -243,7 +370,48 @@
                                     <ImageIcon x:Name="IconVoice" x:FieldModifier="public" Source="ms-appx:///Assets/Icons/mic.svg" Width="16" Height="16" UseLayoutRounding="True" />
                                 </Button>
 
-                                <Button Style="{StaticResource AgyPrimaryButtonStyle}" x:Name="BtnSendMessage" x:FieldModifier="public" Click="BtnSendMessage_Click" RightTapped="BtnSendMessage_RightTapped" PointerPressed="BtnSendMessage_PointerPressed" PointerReleased="BtnSendMessage_PointerReleased" PointerExited="BtnSendMessage_PointerExited" Width="34" Height="34" Padding="0" CornerRadius="{StaticResource AgyRadiusPill}" ToolTipService.ToolTip="Befehl an Antigravity senden (Eingabetaste: Gemini 3.8 Flash · Rechtsklick: Einmalig mit Gemini 4 Argon senden · Gedrückthalten: mit Schnellaktion senden)">
+                                <Button Style="{StaticResource AgyPrimaryButtonStyle}" x:Name="BtnSendMessage" x:FieldModifier="public" Click="BtnSendMessage_Click" RightTapped="BtnSendMessage_RightTapped" PointerPressed="BtnSendMessage_PointerPressed" PointerReleased="BtnSendMessage_PointerReleased" PointerExited="BtnSendMessage_PointerExited" Width="34" Height="34" Padding="0" CornerRadius="{StaticResource AgyRadiusPill}" ToolTipService.ToolTip="Befehl an Antigravity senden (Eingabetaste: Aktuelles Modell · Rechtsklick: Einmalig mit Modell &amp; Effort senden · Gedrückthalten: mit Schnellaktion senden)">
+                                    <FlyoutBase.AttachedFlyout>
+                                        <Flyout x:Name="FlyoutOneShotSend" x:FieldModifier="public" Placement="TopEdgeAlignedRight" ShouldConstrainToRootBounds="False">
+                                            <Flyout.FlyoutPresenterStyle>
+                                                <Style TargetType="FlyoutPresenter">
+                                                    <Setter Property="Background" Value="{StaticResource AgyCardBg}" />
+                                                    <Setter Property="BorderBrush" Value="{StaticResource AgyBorderDefault}" />
+                                                    <Setter Property="BorderThickness" Value="1" />
+                                                    <Setter Property="CornerRadius" Value="{StaticResource AgyRadiusLg}" />
+                                                    <Setter Property="Padding" Value="0" />
+                                                    <Setter Property="MinWidth" Value="430" />
+                                                    <Setter Property="MaxWidth" Value="450" />
+                                                    <Setter Property="ScrollViewer.HorizontalScrollMode" Value="Disabled" />
+                                                    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+                                                </Style>
+                                            </Flyout.FlyoutPresenterStyle>
+                                            <Border Width="428" Padding="14,12">
+                                                <StackPanel Spacing="10">
+                                                    <!-- Header -->
+                                                    <Grid ColumnSpacing="8">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <ImageIcon Grid.Column="0" Source="ms-appx:///Assets/Icons/zap.svg" Width="15" Height="15" VerticalAlignment="Center" UseLayoutRounding="True" />
+                                                        <TextBlock Grid.Column="1" Text="Einmalig senden mit Power-Modell" FontWeight="SemiBold" FontSize="{StaticResource AgyFontSizeBodyLarge}" Foreground="{StaticResource AgyTextPrimary}" VerticalAlignment="Center" />
+                                                        <Border Grid.Column="2" Background="{StaticResource AgySurfaceSubtle}" BorderBrush="{StaticResource AgyBorderFaint}" BorderThickness="1" CornerRadius="{StaticResource AgyRadiusSm}" Padding="7,2" VerticalAlignment="Center">
+                                                            <TextBlock x:Name="TxtOneShotReturnBadge" x:FieldModifier="public" Text="Danach: 3.8 Flash · High" FontSize="{StaticResource AgyFontSizeMicro}" FontWeight="SemiBold" Foreground="#818CF8" />
+                                                        </Border>
+                                                    </Grid>
+
+                                                    <TextBlock Text="Wähle Modell &amp; Effort für diesen einzelnen Prompt – danach schaltet die Sitzung automatisch auf dein Standardmodell zurück:" FontSize="{StaticResource AgyFontSizeMicro}" Foreground="{StaticResource AgyTextSecondary}" TextWrapping="Wrap" />
+
+                                                    <!-- One-Shot Models + Effort List -->
+                                                    <StackPanel x:Name="PnlOneShotModelList" x:FieldModifier="public" Spacing="5" />
+
+                                                    <TextBlock Text="Tipp: Klick auf den Modellnamen sendet sofort mit High-Effort · Klick auf Low/Med/High sendet mit der gewählten Stufe." FontSize="{StaticResource AgyFontSizeMicro}" FontStyle="Italic" Foreground="{StaticResource AgyTextMuted}" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                            </Border>
+                                        </Flyout>
+                                    </FlyoutBase.AttachedFlyout>
                                     <ImageIcon Source="ms-appx:///Assets/Icons/send-white.svg" Width="16" Height="16" UseLayoutRounding="True" />
                                 </Button>
 

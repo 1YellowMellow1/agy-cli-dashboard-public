@@ -253,7 +253,11 @@ public sealed partial class MainWindow : Window
             if (_isVoiceRecordingActive)
             {
                 _isVoiceRecordingActive = false;
-                UpdateVoiceButtonState(false);
+                UpdateVoiceButtonState(false, isFinalizing: true);
+            }
+            else if (isVoicePending)
+            {
+                UpdateVoiceButtonState(false, isFinalizing: true);
             }
             _isVoicePendingInTerminal = false;
 
@@ -454,6 +458,7 @@ public sealed partial class MainWindow : Window
         bool isFreshSessionBooting = isFirstDispatch && activeSession != null && (DateTime.UtcNow - activeSession.CreatedAt).TotalMilliseconds < 3500;
         if (targetControl == null || (targetControl.ConPTYTerm == null && !isFreshSessionBooting))
         {
+            UpdateVoiceButtonState(false);
             ShowNotice("Kein aktives Terminal", "Bitte öffne zuerst einen Terminal-Tab.", InfoBarSeverity.Warning);
             return;
         }
@@ -469,6 +474,10 @@ public sealed partial class MainWindow : Window
             UpdateFilesTab(_lastFilesIsGlobal, _lastFilesProjectPath, _lastFilesProjectName ?? "");
         }
         ResetModeToggles();
+        if (isVoicePending)
+        {
+            UpdateVoiceButtonState(false, isFinalizing: true);
+        }
 
         // Dynamischer Readiness-Puffer für frische Tabs:
         // Verhindert den Schreibmaschinen-Effekt und Reflow-Abrisse, falls ConPTY den
@@ -533,44 +542,54 @@ public sealed partial class MainWindow : Window
         {
             if (isVoicePending)
             {
-                if (wasVoiceRecording)
+                await WaitForVoiceTranscriptionToFinishAsync(targetControl.ConPTYTerm, wasVoiceRecording, voiceWaitMs);
+
+                // Tab-Lifecycle Guard nach dem Voice-Wait
+                if ((activeSession != null && !_terminalSessions.Contains(activeSession)) || targetControl.ConPTYTerm == null)
                 {
-                    targetControl.ConPTYTerm.WriteToTerm("\x1b[15~");
-                    TelemetryLogger.Log("[Voice] Dispatched F5 (\\x1b[15~) to stop recording in CLI (from SendPromptToTerminal).");
-                    if (voiceWaitMs > 0)
-                    {
-                        await Task.Delay(voiceWaitMs);
-                    }
+                    return;
                 }
-                else if (voiceWaitMs > 0)
-                {
-                    await Task.Delay(voiceWaitMs);
-                }
+
                 // Im Voice-Modus ohne zusätzlichen getippten Text: Reines Enter (\r) an ConPTY senden,
-                // um die bereits im CLI-Terminal transkribierte Spracheingabe sauber auszuführen!
+                // sobald AudioModel State 0 erreicht hat und writeDictation den Text in EditArea geschrieben hat!
                 targetControl.ConPTYTerm.WriteToTerm("\r");
                 TelemetryLogger.Log("[Voice] Dispatched \\r to ConPTY for voice submission (from SendPromptToTerminal).");
             }
         }
         else
         {
-            if (wasVoiceRecording)
+            if (isVoicePending)
             {
-                targetControl.ConPTYTerm.WriteToTerm("\x1b[15~");
-                TelemetryLogger.Log("[Voice] Dispatched F5 (\\x1b[15~) to stop recording in CLI (from SendPromptToTerminal with text).");
-                if (voiceWaitMs > 0)
+                await WaitForVoiceTranscriptionToFinishAsync(targetControl.ConPTYTerm, wasVoiceRecording, voiceWaitMs);
+
+                // Tab-Lifecycle Guard nach dem Voice-Wait
+                if ((activeSession != null && !_terminalSessions.Contains(activeSession)) || targetControl.ConPTYTerm == null)
                 {
-                    await Task.Delay(voiceWaitMs);
+                    return;
                 }
             }
-            else if (voiceWaitMs > 0)
-            {
-                await Task.Delay(voiceWaitMs);
-            }
+
             // Bracketed Paste Mode mit Vorbereitung & Bereinigung typografischer Sonderzeichen
             string payloadText = isVoicePending && !text.StartsWith(" ") ? " " + text : text;
             targetControl.ConPTYTerm.WriteToTerm(PrepareConPtyPayload(payloadText));
-            TelemetryLogger.Log($"[SendPromptToTerminal] Dispatched prompt ({payloadText.Length} chars) via Bracketed Paste to ConPTY.");
+            TelemetryLogger.Log($"[SendPromptToTerminal] Dispatched prompt ({payloadText.Length} chars, isVoicePending={isVoicePending}) via Bracketed Paste to ConPTY.");
+
+            if (isVoicePending)
+            {
+                // Kurzer Sicherheits-Impuls nach Bracketed Paste im Voice-Modus:
+                // Stellt sicher, dass BubbleTea nach dem Einfügen eines mehrzeiligen Suffixes (z. B. [Nutze für diese Aufgabe...])
+                // das abschließende Enter zuverlässig als Submit verarbeitet.
+                await Task.Delay(120);
+                if ((activeSession == null || _terminalSessions.Contains(activeSession)) && targetControl.ConPTYTerm != null)
+                {
+                    int postPhase = Helpers.TerminalBufferManager.GetTerminalVoiceBannerPhase(targetControl.ConPTYTerm);
+                    if (postPhase == 0 && Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(targetControl.ConPTYTerm))
+                    {
+                        targetControl.ConPTYTerm.WriteToTerm("\r");
+                        TelemetryLogger.Log("[Voice] Dispatched follow-up \\r after Bracketed Paste to guarantee prompt submission.");
+                    }
+                }
+            }
         }
         _lastPromptSendTime = DateTime.Now;
 
@@ -604,6 +623,10 @@ public sealed partial class MainWindow : Window
     }
     finally
     {
+        if (!_isVoiceRecordingActive)
+        {
+            UpdateVoiceButtonState(false);
+        }
         _isPromptDispatching = false;
     }
 }
@@ -1288,7 +1311,7 @@ public sealed partial class MainWindow : Window
         bool isShiftPressed = isShiftPressedOverride
             ?? InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
-        if (isShiftPressed || !string.IsNullOrWhiteSpace(TxtChatInput?.Text))
+        if (isShiftPressed || !string.IsNullOrWhiteSpace(TxtChatInput?.Text) || _isVoiceRecordingActive || _isVoicePendingInTerminal)
         {
             modeFlag = !modeFlag;
             UpdateModeButtonVisuals();
@@ -1362,6 +1385,19 @@ public sealed partial class MainWindow : Window
                 !shiftStateD.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
             {
                 ToggleTerminalDocumentMode();
+                e.Handled = true;
+                return;
+            }
+        }
+
+        if (key == VirtualKey.M)
+        {
+            var ctrlStateM = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control);
+            var shiftStateM = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift);
+            if (ctrlStateM.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down) &&
+                !shiftStateM.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
+            {
+                BtnModelSelect_Click(this, new RoutedEventArgs());
                 e.Handled = true;
                 return;
             }
@@ -1938,10 +1974,6 @@ public sealed partial class MainWindow : Window
     private void TxtChatInput_TextChanged(object sender, TextChangedEventArgs e)
     {
         string text = TxtChatInput?.Text ?? string.Empty;
-        if (text.Length > 0)
-        {
-            _isVoicePendingInTerminal = false;
-        }
         UpdateChatInputPulse(string.IsNullOrWhiteSpace(text));
         UpdateTokenPeakMeter(false);
     }
@@ -2796,7 +2828,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void UpdateVoiceButtonState(bool isRecording)
+    private void UpdateVoiceButtonState(bool isRecording, bool isFinalizing = false)
     {
         if (BtnVoice == null) return;
 
@@ -2808,7 +2840,17 @@ public sealed partial class MainWindow : Window
             {
                 IconVoice.Source = CreateHighResSvg("ms-appx:///Assets/Icons/mic-white.svg");
             }
-            ToolTipService.SetToolTip(BtnVoice, "Sprachaufnahme aktiv! Erneut klicken oder F5 drücken zum Beenden.");
+            ToolTipService.SetToolTip(BtnVoice, "Sprachaufnahme aktiv! Enter oder F5 drücken zum Beenden & Absenden.");
+        }
+        else if (isFinalizing)
+        {
+            BtnVoice.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(180, 245, 158, 11));
+            BtnVoice.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 251, 191, 36));
+            if (IconVoice != null)
+            {
+                IconVoice.Source = CreateHighResSvg("ms-appx:///Assets/Icons/mic-white.svg");
+            }
+            ToolTipService.SetToolTip(BtnVoice, "Sprachtranskription wird im Terminal abgeschlossen und automatisch abgesendet...");
         }
         else
         {
@@ -2819,6 +2861,122 @@ public sealed partial class MainWindow : Window
                 IconVoice.Source = CreateHighResSvg("ms-appx:///Assets/Icons/mic.svg");
             }
             ToolTipService.SetToolTip(BtnVoice, "Sprach-Diktat (F5 oder /voice)");
+        }
+    }
+
+    /// <summary>
+    /// Synchronisiert das Beenden der Sprachaufnahme deterministisch mit der internen State-Machine
+    /// von agy.exe (AudioModel.Banner @ 0x142f3f820 &amp; finishAudio @ 0x142f3fe80):
+    /// - Solange AudioModel in State 1..3 ist, blockiert InputModel.Dictating() jeglichen normalen Submit.
+    /// - Ein vorzeitiges '\r' während State 3 ("Finishing up... · enter or f5 to insert what you have")
+    ///   würde von AudioModel.HandleKey als "insert what you have" abgefangen (Abbruch ohne Submit!).
+    /// - Ein vorzeitiges Einfügen von Suffix-Text vor State 0 würde durch writeDictation überschrieben!
+    /// Deshalb wartet diese Methode nach dem Senden von F5 (\x1b[15~), bis das Banner im ConPTY-Puffer
+    /// tatsächlich aus State 2/3 nach State 0 verschwunden ist und der Text im EditArea bereitsteht.
+    /// </summary>
+    private async Task WaitForVoiceTranscriptionToFinishAsync(dynamic conPty, bool wasVoiceRecording, int fallbackWaitMs)
+    {
+        try
+        {
+            object? conPtyObj = (object?)conPty;
+            int prePhase = Helpers.TerminalBufferManager.GetTerminalVoiceBannerPhase(conPtyObj);
+            int initialLen = Helpers.TerminalBufferManager.GetOutputLogLength(conPtyObj);
+
+            if (wasVoiceRecording)
+            {
+                if (prePhase == 1 || prePhase == 2 || prePhase == 0)
+                {
+                    // Sende F5 (\x1b[15~), um State 2 (Recording) regulär in State 3 (Finishing up...) zu überführen.
+                    // Falls prePhase bereits 3 ("Finishing up...") ist, KEIN weiteres F5 senden, da F5 in State 3
+                    // die restliche Server-Transkription abbrechen würde ("insert what you have")!
+                    conPty.WriteToTerm("\x1b[15~");
+                    TelemetryLogger.Log($"[Voice] Dispatched F5 (\\x1b[15~) to stop recording in CLI (prePhase={prePhase}, fallbackWait={fallbackWaitMs}ms).");
+                }
+                else
+                {
+                    TelemetryLogger.Log($"[Voice] CLI already in phase {prePhase} ('Finishing up...'). Skipping duplicate F5 to avoid premature abort.");
+                }
+            }
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            // finishAudio in agy.exe hat ein 10-Sekunden-Flush-Timeout (0x2540be400 ns) plus Close-Overhead.
+            int maxTimeoutMs = Math.Clamp(Math.Max(fallbackWaitMs + 4000, 11500), 4000, 25000);
+            bool sawTransitionAfterStop = !wasVoiceRecording || prePhase == 3;
+            int lastLoggedPhase = prePhase;
+
+            while (sw.ElapsedMilliseconds < maxTimeoutMs)
+            {
+                await Task.Delay(85);
+
+                int phase = Helpers.TerminalBufferManager.GetTerminalVoiceBannerPhase(conPtyObj);
+                int curLen = Helpers.TerminalBufferManager.GetOutputLogLength(conPtyObj);
+
+                if (phase != lastLoggedPhase)
+                {
+                    TelemetryLogger.Log($"[Voice] AudioModel banner phase transition: {lastLoggedPhase} -> {phase} at {sw.ElapsedMilliseconds}ms (lenDelta={curLen - initialLen}).");
+                    lastLoggedPhase = phase;
+                }
+
+                if (phase == 3 || curLen > initialLen + 15)
+                {
+                    sawTransitionAfterStop = true;
+                }
+
+                // Solange "Recording" (2) oder "Connecting..." (1) noch sichtbar ist:
+                // Kurz warten, bis die TUI auf das F5-Signal reagiert hat (bis ~650 ms).
+                if (phase == 1 || phase == 2)
+                {
+                    if (wasVoiceRecording && sw.ElapsedMilliseconds >= 650 && sw.ElapsedMilliseconds < 750)
+                    {
+                        // Sicherheits-Retry falls das erste F5 verschluckt wurde, während noch "Recording" aktiv ist
+                        conPty.WriteToTerm("\x1b[15~");
+                        TelemetryLogger.Log("[Voice] Still in Recording phase after 650ms; re-sent F5 (\\x1b[15~).");
+                    }
+                    continue;
+                }
+
+                // Solange "Finishing up..." (State 3) im aktuellen TUI-Frame steht:
+                // ZWINGEND weiterwarten! Niemals während State 3 Enter oder Text senden!
+                if (phase == 3)
+                {
+                    continue;
+                }
+
+                // phase == 0: Weder "Recording" noch "Finishing up..." ist im aktuellen Frame sichtbar!
+                if (sawTransitionAfterStop && sw.ElapsedMilliseconds >= 350)
+                {
+                    // Prüfe durch kurzes Nach-Sampling (220 ms), ob der Puffer stabil in Phase 0 bleibt
+                    // (d. h. writeDictation hat das finale Transkript fertig in das EditArea-Feld gerendert).
+                    int lenBeforeSettle = curLen;
+                    await Task.Delay(220);
+                    int phaseAfterSettle = Helpers.TerminalBufferManager.GetTerminalVoiceBannerPhase(conPtyObj);
+                    int lenAfterSettle = Helpers.TerminalBufferManager.GetOutputLogLength(conPtyObj);
+
+                    if (phaseAfterSettle == 0 && lenAfterSettle == lenBeforeSettle)
+                    {
+                        TelemetryLogger.Log($"[Voice] Transcription finalized & settled in EditArea after {sw.ElapsedMilliseconds}ms (lenDelta={lenAfterSettle - initialLen}).");
+                        return;
+                    }
+                }
+
+                // Fallback für den Fall, dass der ConPTY-Puffer keine Banner-Strings enthielt:
+                // Nach Ablauf der adaptiven Mindestwartezeit (fallbackWaitMs) freigeben, sofern Phase == 0 ist.
+                if (phase == 0 && sw.ElapsedMilliseconds >= Math.Max(900, fallbackWaitMs))
+                {
+                    TelemetryLogger.Log($"[Voice] Fallback wait completed after {sw.ElapsedMilliseconds}ms in phase 0.");
+                    return;
+                }
+            }
+
+            TelemetryLogger.Log($"[Voice] Max wait timeout ({maxTimeoutMs}ms) reached (lastPhase={lastLoggedPhase}). Proceeding with dispatch.");
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[Voice Wait ERROR] {ex.Message}");
+            if (fallbackWaitMs > 0)
+            {
+                await Task.Delay(fallbackWaitMs);
+            }
         }
     }
 
@@ -2881,11 +3039,11 @@ public sealed partial class MainWindow : Window
 
     private void BtnSendMessage_RightTapped(object sender, RightTappedRoutedEventArgs e)
     {
-        TelemetryLogger.Log($"[Click Trace] {nameof(BtnSendMessage_RightTapped)} triggered (One-Shot Gemini 4 Argon).");
+        TelemetryLogger.Log($"[Click Trace] {nameof(BtnSendMessage_RightTapped)} triggered (One-Shot Model & Effort Flyout).");
         e.Handled = true;
         _sendBtnPointerDownTime = DateTime.MinValue;
         StopLongPressTimer();
-        SendPromptToTerminal(isLongPress: false, oneShotModelId: "gemini-4-argon-high");
+        ShowOneShotSendFlyout();
     }
 
     private void StartLongPressTimer()
@@ -2999,20 +3157,41 @@ public sealed partial class MainWindow : Window
             }
             else
             {
-                try
-                {
-                    if (ActiveTerminal?.ConPTYTerm != null)
-                    {
-                        ActiveTerminal.ConPTYTerm.WriteToTerm("/model\r");
-                        FocusTerminalAndSetUserPause();
-                    }
-                }
-                catch { }
+                ShowQuickModelSelectFlyout();
             }
         }
         catch (Exception ex)
         {
             TelemetryLogger.Log($"BtnModelSelect_Click Error: {ex.Message}");
+        }
+    }
+
+    private void BtnModelSelect_RightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        TelemetryLogger.Log($"[RightClick Trace] {nameof(BtnModelSelect_RightTapped)} triggered.");
+        e.Handled = true;
+        try
+        {
+            var activeSession = GetActiveTerminalSession();
+            if (activeSession?.AgentType == "clawcode")
+            {
+                _ = ShowModelPickerPanel();
+                return;
+            }
+
+            string effectiveModel = !string.IsNullOrWhiteSpace(_currentModelId) ? _currentModelId : LoadAgyModelFromSettings();
+            string curBase = NormalizeModelBaseKey(effectiveModel);
+            string curEffort = ExtractEffortLevel(effectiveModel);
+            string nextBase = string.Equals(curBase, "gemini-4-argon", StringComparison.OrdinalIgnoreCase)
+                ? "gemini-3-8-flash"
+                : "gemini-4-argon";
+
+            ApplyQuickAgyModelAndEffort(nextBase, curEffort, closeFlyout: true);
+            ShowNotice("Modell gewechselt", $"Aktiv: {FormatAgySettingsModelLabel(nextBase, curEffort)}", InfoBarSeverity.Informational);
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"BtnModelSelect_RightTapped Error: {ex.Message}");
         }
     }
 

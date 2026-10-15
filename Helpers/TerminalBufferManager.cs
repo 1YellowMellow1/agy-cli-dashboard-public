@@ -178,4 +178,72 @@ public static class TerminalBufferManager
 
         return false;
     }
+
+    /// <summary>
+    /// Gibt die aktuelle Zeichenlänge des ConPTY-Ausgabepuffers zurück (0 falls nicht verfügbar).
+    /// </summary>
+    public static int GetOutputLogLength(object? conPty)
+    {
+        if (conPty == null) return 0;
+        try
+        {
+            PropertyInfo? prop = GetConsoleOutputLogProperty(conPty);
+            if (prop?.GetValue(conPty) is StringBuilder sb)
+            {
+                lock (sb)
+                {
+                    return sb.Length;
+                }
+            }
+        }
+        catch { }
+        return 0;
+    }
+
+    /// <summary>
+    /// Ermittelt den aktuellen Zustand der nativen agy.exe AudioModel-State-Machine anhand der zuletzt
+    /// gerenderten Zeilen am ConPTY-Puffer-Ende (AudioModel.Banner @ 0x142f3f820):
+    /// 0 = Inaktiv / Transkription vollständig in EditArea eingefügt (Banner leer)
+    /// 1 = Connecting ("Connecting..." / "esc to cancel")
+    /// 2 = Recording ("Recording" / "enter or f5 to finish")
+    /// 3 = Finishing / Flushing ("Finishing up..." / "insert what you have")
+    /// </summary>
+    public static int GetTerminalVoiceBannerPhase(object? conPty)
+    {
+        string? rawTail = GetOutputLogTail(conPty, 1600);
+        if (string.IsNullOrWhiteSpace(rawTail)) return 0;
+
+        string tail = AnsiRegex.Replace(rawTail, "");
+        string[] lines = tail.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        if (lines.Length == 0) return 0;
+
+        // Untersuche das aktuellste gerenderte Screen-Frame am Puffer-Ende (die letzten bis zu 6 nicht-leeren Zeilen).
+        // Da BubbleTea den Footer ("? for shortcuts") und die Input-Box bei jedem Frame-Update neu zeichnet,
+        // befindet sich das aktive AudioModel-Banner immer in den allerletzten Zeilen des Streams.
+        int startIdx = Math.Max(0, lines.Length - 6);
+        for (int i = lines.Length - 1; i >= startIdx; i--)
+        {
+            string line = lines[i];
+            if (line.Contains("Finishing up...", StringComparison.Ordinal) ||
+                line.Contains("insert what you have", StringComparison.OrdinalIgnoreCase))
+            {
+                return 3;
+            }
+            if ((line.Contains("Recording", StringComparison.Ordinal) &&
+                 (line.Contains("esc to discard", StringComparison.OrdinalIgnoreCase) ||
+                  line.Contains("f5 to finish", StringComparison.OrdinalIgnoreCase))) ||
+                line.Contains("enter or f5 to finish", StringComparison.OrdinalIgnoreCase))
+            {
+                return 2;
+            }
+            if (line.Contains("Connecting...", StringComparison.Ordinal) &&
+                line.Contains("esc to cancel", StringComparison.OrdinalIgnoreCase))
+            {
+                return 1;
+            }
+        }
+
+        return 0;
+    }
 }
+
