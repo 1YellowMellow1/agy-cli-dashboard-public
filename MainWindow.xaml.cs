@@ -569,7 +569,7 @@ public sealed partial class MainWindow : Window
         }
 
         DisposePromptsSidebar();
-        try { DisposeGeminiSidebar(); } catch { }
+        
         try { _coBrowserPopOutWindow?.Close(); } catch { }
         try { DisposeCoBrowserEvents(); } catch { }
         try { UcCoBrowser?.Dispose(); } catch { }
@@ -985,7 +985,6 @@ public sealed partial class MainWindow : Window
         if (TabDocsBtn != null) ToolTipService.SetToolTip(TabDocsBtn, Loc.Tr("Nav.DocsTooltip"));
         if (TabGitBtn != null) ToolTipService.SetToolTip(TabGitBtn, Loc.Tr("Nav.GitTooltip"));
         if (TabNotesBtn != null) ToolTipService.SetToolTip(TabNotesBtn, Loc.Tr("Nav.NotesTooltip", "Notizen (Strg+6 · Projekt-Notizen & KI-Kontext)"));
-        if (TabGeminiBtn != null) ToolTipService.SetToolTip(TabGeminiBtn, Loc.Tr("Nav.GeminiTooltip", "Gemini Web & Projekt-Brücke (Strg+7 · Direktzugriff & Kontext-Injektion)"));
 
         if (TxtProjectsHeader != null) TxtProjectsHeader.Text = Loc.Tr("Toolbar.ProjectsHeader", "PROJEKTE");
         if (BtnNewChat != null) ToolTipService.SetToolTip(BtnNewChat, Loc.Tr("Toolbar.NewChatTooltip", "Neuen Chat starten (/clear · Setzt das Gespräch zurück und leert den Prompt-Verlauf)"));
@@ -1030,4 +1029,5 @@ public sealed partial class MainWindow : Window
         TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver()
     };
 }
+
 

@@ -296,7 +296,7 @@ public sealed partial class MainWindow : Window
             "git" => TabGitBtn,
             "notes" => TabNotesBtn,
             "todos" => TabNotesBtn,
-            "gemini" => TabGeminiBtn,
+            
             _ => TabChatsBtn
         };
 
@@ -986,4 +986,5 @@ public sealed partial class MainWindow : Window
         }
     }
 }
+
 

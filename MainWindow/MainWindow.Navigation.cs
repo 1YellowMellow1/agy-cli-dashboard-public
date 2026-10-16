@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -186,8 +186,7 @@ public sealed partial class MainWindow : Window
             (Btn: TabFilesBtn, Indicator: TabFilesIndicator, Tag: "files"),
             (Btn: TabDocsBtn, Indicator: TabDocsIndicator, Tag: "docs"),
             (Btn: TabGitBtn, Indicator: TabGitIndicator, Tag: "git"),
-            (Btn: TabNotesBtn, Indicator: TabNotesIndicator, Tag: "notes"),
-            (Btn: TabGeminiBtn, Indicator: TabGeminiIndicator, Tag: "gemini")
+            (Btn: TabNotesBtn, Indicator: TabNotesIndicator, Tag: "notes")
         };
 
         var activeBg = (Brush)Application.Current.Resources["AgyAccentSubtle"];
@@ -226,12 +225,6 @@ public sealed partial class MainWindow : Window
             UcDocsSidebar.Visibility = tabTag == "docs" ? Visibility.Visible : Visibility.Collapsed;
             UcGitSidebar.Visibility = tabTag == "git" ? Visibility.Visible : Visibility.Collapsed;
             UcNotesSidebar.Visibility = tabTag == "notes" ? Visibility.Visible : Visibility.Collapsed;
-            UcGeminiSidebar.Visibility = tabTag == "gemini" ? Visibility.Visible : Visibility.Collapsed;
-
-            if (tabTag == "gemini")
-            {
-                _ = UcGeminiSidebar?.EnsureInitializedAsync();
-            }
 
             if (tabTag == "prompts")
             {
@@ -251,3 +244,4 @@ public sealed partial class MainWindow : Window
         }
     }
 }
+

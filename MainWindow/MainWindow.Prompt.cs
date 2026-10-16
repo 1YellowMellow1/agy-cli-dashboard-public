@@ -110,12 +110,12 @@ public sealed partial class MainWindow : Window
     /// ansonsten lautlos verschluckt oder verfälscht werden.
     /// </summary>
     /// <summary>
-    /// Bricht überlange Zeilen (> maxLineLength) an Wortgrenzen (Leerzeichen)
+    /// Bricht überlange Zeilen (> maxLineLength, Standard 60 Spalten) an Wortgrenzen (Leerzeichen)
     /// sauber um, damit ConPTY-Terminals und die CLI-TUI nicht in den Treppen-Effekt
     /// (Double-Wrap Clash) geraten.
     /// Einzelne lange Tokens (z. B. ununterbrochene URLs oder Pfade) bleiben unzerteilt.
     /// </summary>
-    public static string WrapLongLinesForTerminal(string text, int maxLineLength = 75)
+    public static string WrapLongLinesForTerminal(string text, int maxLineLength = 60)
     {
         if (string.IsNullOrEmpty(text) || maxLineLength <= 20) return text;
 
@@ -197,7 +197,7 @@ public sealed partial class MainWindow : Window
                               .Replace('’', '\'')  // Typografischer Apostroph (U+2019)
                               .Replace('‘', '\''); // Typografischer Apostroph (U+2018)
 
-        string wrapped = WrapLongLinesForTerminal(safeText, maxLineLength: 75);
+        string wrapped = WrapLongLinesForTerminal(safeText, maxLineLength: 60);
         string normalized = wrapped.Replace("\r\n", "\r").Replace("\n", "\r");
         return $"\x1b[200~{normalized}\x1b[201~\r";
     }
@@ -764,36 +764,56 @@ public sealed partial class MainWindow : Window
 
     private static readonly string RefactoringAuditPromptText =
         "[Architektur- & Refactoring-Bedarfsanalyse]\n" +
-        "Führe eine tiefgehende, ehrliche Architektur- und Refactoring-Analyse für dieses Projekt in zwei Phasen durch:\n\n" +
-        "Phase 1 (Tiefenanalyse via Read-Only Subagents – OHNE Codeänderungen):\n" +
-        "- Lies die zentralen Kernmodule und Datenflüsse ein (nutze bei größeren Projekten parallele Read-Only Subagents) und prüfe auf echten Refactoring-Bedarf in 4 Dimensionen:\n" +
-        "  1. Architektur & Kopplung: Zu große Dateien („God-Classes“), unsaubere Vermischung von UI, Geschäftslogik und I/O oder zirkuläre Abhängigkeiten.\n" +
-        "  2. Komplexität & Redundanz: Doppelter Code (DRY), unnötige Sonderlocken oder historisch gewachsene Altlasten, die sich drastisch vereinfachen lassen.\n" +
-        "  3. Performance & Ressourcen: Unnötige Festplatten-/Netzwerk-I/O, fehlendes Caching, UI-Blockaden oder Speicher-/Event-Leaks.\n" +
-        "  4. Stabilität & Fehlerquellen: Fragile Zustandslogik, Race-Conditions oder verschluckte Fehler.\n" +
-        "- HISTORISCHER REGRESSIONS-GUARD: Gleiche jeden Vorschlag zwingend mit docs/knowledge.md und docs/protocol.md ab! Scheinbar „umständliche“ Schutz-Locks oder Workarounds, die historische Bugfixes sind, dürfen keinesfalls entfernt werden.\n" +
-        "- KEIN OVER-ENGINEERING & KEINE KOSMETIK: Schlage keine theoretischen Lehrbuch-Abstraktionen oder 1:1-Dummy-Interfaces ohne Mehrwert vor. Ignoriere reine Stil-, Namens- oder Formatierungsfragen.\n" +
+        "Führe eine tiefgehende Architektur- und Refactoring-Analyse\n" +
+        "für dieses Projekt in zwei Phasen durch:\n\n" +
+        "Phase 1 (Tiefenanalyse via Read-Only Subagents – KEIN Code):\n" +
+        "- Lies Kernmodule und Datenflüsse ein (bei großen Projekten\n" +
+        "  parallele Read-Only Subagents) und prüfe 4 Dimensionen:\n" +
+        "  1. Architektur & Kopplung: Zu große Dateien, unsaubere\n" +
+        "     Vermischung von UI/Logik/IO, zirkuläre Abhängigkeiten.\n" +
+        "  2. Komplexität & Redundanz: DRY-Verletzungen, unnötige\n" +
+        "     Sonderlocken oder historisch gewachsene Altlasten.\n" +
+        "  3. Performance & Ressourcen: Unnötige IO, fehlendes\n" +
+        "     Caching, UI-Blockaden oder Speicher-/Event-Leaks.\n" +
+        "  4. Stabilität & Fehler: Fragile Zustände, Race-Conditions\n" +
+        "     oder verschluckte Exceptions.\n" +
+        "- HISTORISCHER REGRESSIONS-GUARD: Gleiche jeden Vorschlag mit\n" +
+        "  docs/knowledge.md und docs/protocol.md ab! Schutz-Locks\n" +
+        "  oder Workarounds dürfen keinesfalls entfernt werden.\n" +
+        "- KEIN OVER-ENGINEERING: Schlage keine akademischen Dummy-\n" +
+        "  Interfaces vor. Ignoriere reine Formatierungsfragen.\n" +
         "- ERGEBNIS-FORMAT (WICHTIG: Noch keinerlei Code ändern!):\n" +
-        "  Präsentiere eine priorisierte, nummerierte Liste der Top-Baustellen (1 bis max. 7, vertikal strukturiert ohne Markdown-Tabellen) jeweils mit:\n" +
+        "  Präsentiere eine priorisierte, vertikal strukturierte\n" +
+        "  Liste der Top-Baustellen (1 bis max. 7, keine Tabellen):\n" +
         "  • Problem & betroffene Dateien\n" +
-        "  • Konkreter Lösungsvorschlag (wie wird es einfacher, schneller oder robuster?)\n" +
-        "  • Bewertung: Nutzen (Hoch/Mittel) vs. Umbaurisiko (Gering/Mittel/Hoch)\n" +
-        "  Warte danach zwingend auf meine Auswahl und Freigabe („go“).\n\n" +
+        "  • Konkreter Lösungsvorschlag\n" +
+        "  • Nutzen (Hoch/Mittel) vs. Risiko (Gering/Mittel/Hoch)\n" +
+        "  Warte danach zwingend auf meine Freigabe („go“).\n\n" +
         "Phase 2 (Beweispflichtige Umsetzung nach Freigabe):\n" +
-        "- Sobald ich Punkte freigebe (z. B. „1 und 3 go“): Setze die genehmigten Refactorings schrittweise und atomar um, ohne bestehende Public APIs oder altes Verhalten zu brechen, und verifiziere alles per Compiler-Build und Test-Suite.";
+        "- Setze genehmigte Punkte atomar um, ohne APIs zu brechen,\n" +
+        "  und verifiziere per Compiler-Build und Test-Suite.";
 
     private static readonly string SimplifyPromptText =
         "[Overengineering, KISS-Audit & Regressions-Check]\n" +
-        "Führe eine strukturierte Code-Vereinfachung in zwei getrennten Phasen durch:\n\n" +
+        "Führe eine strukturierte Code-Vereinfachung in zwei\n" +
+        "getrennten Phasen durch:\n\n" +
         "Phase 1 (Analyse via Read-Only Subagents):\n" +
-        "- Setze neutrale Read-Only Subagents ein, um das Projekt bzw. die relevanten Module auf Overengineering, akzidentelle Komplexität und Rube-Goldberg-Logik zu scannen.\n" +
-        "- Identifiziere redundante Abstraktionen, überflüssige Wrapper, tote Codepfade und unverhältnismäßig aufgeblähte Datenstrukturen.\n" +
-        "- REGRESSIONS-GUARD: Gleiche jeden Vorschlag zwingend mit docs/knowledge.md und docs/protocol.md ab! Prüfe, ob scheinbar 'überflüssige' Prüfungen in Wahrheit historische Bugfixes für Race Conditions, ConPTY-Deadlocks, UI-Threading oder File-Locks sind. Solche Guards dürfen keinesfalls entfernt werden!\n" +
-        "- WICHTIG: Führe in Phase 1 noch KEINERLEI Codeänderungen durch!\n" +
-        "- Präsentiere eine vertikal strukturierte, nummerierte Liste der Vereinfachungskandidaten (keine Markdown-Tabellen) mit konkretem Nutzen (z. B. 'spart X Zeilen', 'beseitigt unnötige Indirektion') und warte zwingend auf meine Freigabe ('go').\n\n" +
+        "- Scanne das Projekt via Read-Only Subagents auf akzidentelle\n" +
+        "  Komplexität, unnötige Indirektion und Rube-Goldberg-Logik.\n" +
+        "- Identifiziere redundante Abstraktionen, tote Wrapper\n" +
+        "  und aufgeblähte Datenstrukturen.\n" +
+        "- REGRESSIONS-GUARD: Gleiche Vorschläge mit docs/knowledge.md\n" +
+        "  und docs/protocol.md ab! Historische Guards gegen Race-\n" +
+        "  Conditions oder ConPTY-Deadlocks dürfen nie weichen!\n" +
+        "- WICHTIG: In Phase 1 noch KEINERLEI Code ändern!\n" +
+        "- Präsentiere eine vertikale Liste (keine Tabellen) mit\n" +
+        "  Nutzen ('spart X Zeilen', 'beseitigt Indirektion') und\n" +
+        "  warte zwingend auf meine Freigabe ('go').\n\n" +
         "Phase 2 (Beweispflichtige Umsetzung nach Freigabe):\n" +
-        "- Sobald ich die Umsetzung freigebe: Refaktoriere die genehmigten Stellen schrittweise auf die einfachste, robuste Lösung, ohne alte Fehler erneut einzuführen.\n" +
-        "- BEWEISPFLICHT: Führe nach der Änderung die Test-Suite und Verifikations-Checks aus. Beweise anhand der Testausgaben zweifelsfrei, dass alle Funktionen voll intakt sind und keinerlei Seiteneffekte oder Regressionen entstanden sind.";
+        "- Refaktoriere genehmigte Stellen schrittweise auf die\n" +
+        "  einfachste robuste Lösung, ohne alte Fehler einzubauen.\n" +
+        "- BEWEISPFLICHT: Beweise anhand der Testausgaben zweifelsfrei,\n" +
+        "  dass alle Funktionen intakt sind und 0 Fehler auftreten.";
 
     private void SendDirectSimplify()
     {
@@ -801,38 +821,36 @@ public sealed partial class MainWindow : Window
     }
 
     private static readonly string ZeroBugPromptText =
-        "[Zero-Bug-Audit & Reliability-Exterminator: Vollständige Codebase-Prüfung]\n" +
-        "Führe einen systematischen, deterministischen Bug-Beseitigungs-Lauf für das aktuelle Projekt durch.\n" +
-        "Arbeite streng phasenbasiert nach dem TDD- und Verification-in-the-Loop-Prinzip:\n\n" +
-        "PHASE 1: Read-Only Schwachstellen-Audit (Isolierte Subagents)\n" +
-        "- Setze neutrale Read-Only Subagents ein, um die Module des Projekts parallel und unabhängig auf folgende 5 Fehlerkategorien zu analysieren:\n" +
-        "  1. Concurrency & Thread-Safety: Race Conditions, Deadlocks, Thread-Konflikte (z.B. UI-Thread-Verletzungen), ungesicherte Timer-/Watcher-Lifecycles.\n" +
-        "  2. Grenzwerte & Nullability: NullReference/NullPointer-Vektoren, Off-by-one, ungültige Collections-Zugriffe, fehlende Bounds-Checks.\n" +
-        "  3. Resource Leaks: Nicht freigegebene Streams, Pipes, File-Handles, Event-Subscriptions oder FileSystemWatcher.\n" +
-        "  4. State- & Logikbrüche: Ungültige Zustandsübergänge, asynchrone Race Conditions bei User-Inputs, Broken Invariants.\n" +
-        "  5. Historische Regressionen: Gleiche gefundene Stellen zwingend mit docs/knowledge.md und docs/protocol.md ab! Prüfe, ob bekannte alte Fehler oder Anti-Patterns erneut eingebaut wurden.\n" +
-        "- SCHUTZ VOR FEHLINTERPRETATION: Bestehende Guards (Thread-Locks, Exception-Handler, Fallbacks, Scroll-Guards) dürfen keinesfalls als 'überflüssig' eingestuft werden!\n" +
-        "- WICHTIG: FÜHRE IN PHASE 1 NOCH KEINERLEI CODE-ÄNDERUNGEN DURCH UND ERSTELLE NOCH KEINE TESTDATEIEN!\n" +
-        "- Präsentiere eine vertikal strukturierte Liste (keine Markdown-Tabellen wegen Terminal-Kollaps) aller Fundstellen:\n" +
+        "[Zero-Bug-Audit & Reliability-Exterminator]\n" +
+        "Führe einen systematischen Bug-Beseitigungs-Lauf für das\n" +
+        "aktuelle Projekt durch (TDD & Verification in the Loop):\n\n" +
+        "PHASE 1: Read-Only Schwachstellen-Audit (Subagents)\n" +
+        "- Setze neutrale Read-Only Subagents ein, um Module auf\n" +
+        "  folgende 5 Fehlerkategorien unabhängig zu prüfen:\n" +
+        "  1. Concurrency: Race Conditions, Deadlocks, Locks,\n" +
+        "     UI-Thread-Verletzungen, ungesicherte Timer/Watcher.\n" +
+        "  2. Grenzwerte & Nullability: NullReference, Bounds,\n" +
+        "     Off-by-One, ungültige Collections-Zugriffe.\n" +
+        "  3. Resource Leaks: Streams, Pipes, Handles, Events.\n" +
+        "  4. State & Invariants: Ungültige Zustandsübergänge,\n" +
+        "     asynchrone Input-Races, gebrochene Invarianten.\n" +
+        "  5. Regressionen: Gleiche Fundstellen mit docs/knowledge.md\n" +
+        "     und docs/protocol.md ab! Anti-Patterns prüfen.\n" +
+        "- SCHUTZ: Bestehende Guards niemals voreilig entfernen!\n" +
+        "- WICHTIG: In Phase 1 KEINERLEI Code-Änderungen vornehmen!\n" +
+        "- Präsentiere eine vertikale Liste (keine Tabellen):\n" +
         "  • Priorität (P0 Blocker bis P3 Minor)\n" +
         "  • Datei & Zeilennummer\n" +
-        "  • Konkrete Fehlerursache & Fehlerszenario\n" +
-        "  • Vorgeschlagener Fix & Benötigter Repro-Test\n" +
-        "- STOPPE NACH PHASE 1 VOLLSTÄNDIG und warte zwingend auf meine ausdrückliche Freigabe ('go'), bevor du mit Phase 2 bis 4 beginnst!\n\n" +
-        "PHASE 2: Failure Reproduction (TDD Red-Phase – erst nach 'go')\n" +
-        "- Erstelle vor dem Ändern von Quellcode für jeden genehmigten Fehler einen isolierten, automatisierten Unit- oder Integrationstest (oder ein minimales Repro-Skript).\n" +
-        "- Führe den Test aus und belege, dass er im aktuellen Zustand fehlschlägt (Red).\n\n" +
-        "PHASE 3: Minimal-Invasive Behebung (Green-Phase – nach 'go')\n" +
-        "- Behebe die Ursache mit dem kleinstmöglichen chirurgischen Eingriff (KISS).\n" +
-        "- Bestehende öffentliche Schnittstellen, Verträge und das Gesamtverhalten müssen vollständig erhalten bleiben.\n" +
-        "- Führe keine kosmetischen Stiländerungen oder ungefragten Refactorings durch.\n\n" +
-        "PHASE 4: Deterministische Verifikation & Regressions-Beweis (nach 'go')\n" +
-        "- Führe die gesamte Test-Suite und den projektspezifischen Compiler/Build-Check aus (z. B. dotnet build -c Debug, npm test, pytest).\n" +
-        "- Verifiziere:\n" +
-        "  1. Der neue Test aus Phase 2 läuft erfolgreich durch (Green).\n" +
-        "  2. Alle bestehenden Regressionstests bleiben intakt (0 Fehler).\n" +
-        "  3. Es entstehen keinerlei neue Linter- oder Compiler-Warnungen (Exit-Code 0).\n" +
-        "- Fasse das Ergebnis in einer kurzen vertikalen Liste mit Vorher-Nachher-Status zusammen.";
+        "  • Fehlerursache & Szenario\n" +
+        "  • Fix-Vorschlag & Repro-Test-Idee\n" +
+        "- STOPPE NACH PHASE 1 und warte zwingend auf Freigabe ('go')!\n\n" +
+        "PHASE 2: Failure Reproduction (TDD Red – erst nach 'go')\n" +
+        "- Erstelle für genehmigte Fehler isolierte Repro-Tests (Red).\n\n" +
+        "PHASE 3: Minimal-Invasive Behebung (Green – nach 'go')\n" +
+        "- Behebe die Ursache minimal-invasiv ohne API-Brüche (KISS).\n\n" +
+        "PHASE 4: Deterministische Verifikation (nach 'go')\n" +
+        "- Führe Test-Suite und Debug-Build aus (Green, 0 Fehler).\n" +
+        "- Fasse Ergebnis vertikal mit Vorher-Nachher-Status zusammen.";
 
     private void SendDirectZeroBug()
     {
@@ -841,27 +859,30 @@ public sealed partial class MainWindow : Window
 
     private static readonly string DauTestPromptText =
         "[DAU- & Robustheits-Audit: Real-User & Chaos-Testing]\n" +
-        "Führe einen zielgruppen-bewussten DAU- und Robustheits-Stresstest durch, um alle Stellen aufzudecken, an denen fehlerhafte, ungeduldige oder unerwartete Nutzereingaben Probleme verursachen können:\n\n" +
-        "SCHRITT 1: Kontext- & Zielgruppen-Klassifikation (Read-Only)\n" +
-        "- Scanne die betroffenen Masken, Routen, Dialoge und Komponenten des Projekts und klassifiziere sie:\n" +
-        "  A) Öffentliche Benutzer-UI (B2C / Bürger / Kunden): Prüfe Sprachbarrieren (RTL / Arabisch ٠-٩, Kyrillisch, Diakritika), mobile Eingaben, 200% Zoom, Autocomplete-Fallen, Zeitverzögerungen bei OTP, Grenzwerte (Alter 0 bis 120) und instabile Verbindungen.\n" +
-        "  B) Interne Mitarbeiter-UI (B2E / Verwaltung / Dashboards): Prüfe Doppelklick-Spam (Rage-Clicks), versehentliches Löschen ohne Sicherheitsabfrage, Fokusverlust, abgebrochene Dialoge, vergessene aktive Filter sowie Trennzeichen-/Datumsformat-Konflikte.\n" +
-        "  C) Partner- & Firmen-Portale (B2B): Prüfe Teil-Kontingente, Überbuchung, Stornierung nach Zusage, Druck-/Barcode-Skalierung und strikte Mandantentrennung.\n\n" +
-        "SCHRITT 2: Fokussierte Read-Only-Analyse (Ressourcenschonend)\n" +
-        "- Setze gezielt 3 bis maximal 5 fokussierte Read-Only Subagents ein (kein massiver Schwarm-Overkill, um API-Rate-Limits und Token-Verschwendung zu vermeiden).\n" +
-        "- Jeder Subagent prüft einen klaren Bereich auf: Validierungsfallen, UI-Deadlocks, Datenverlust bei Fehlern, unklare Fehlermeldungen und Race Conditions.\n\n" +
-        "SCHRITT 3: Koordinierte Live-Verifikation (Ohne Single-Browser-Konflikte & Ohne Datenverlust)\n" +
-        "- Handelt es sich um ein Web-Projekt oder Frontend, führt ausschließlich der Hauptagent (niemals mehrere Subagents gleichzeitig!) einen koordinierten Check im Dashboard KI-Co-Browser durch:\n" +
-        "  * Öffne den Co-Browser im Split-Screen und prüfe die Masken mit typischen Fehleingaben (Whitespace, Sonderzeichen, Grenzwerte, Doppelklicks) sowie cobrowser_console / cobrowser_network.\n" +
-        "  * SCHUTZ PRODUKTIVER DATEN: Verändere oder lösche niemals echte Produktivdaten! Nutze nur harmlose Validierungstests oder nachweislich isolierte Test-Einträge, die sofort rückstandslos bereinigt werden.\n" +
-        "- Handelt es sich um eine Desktop-App (wie das AGY CLI Dashboard): Beachte zwingend die Dogfooding-Regel (laufende App niemals schließen oder abschießen!).\n\n" +
-        "SCHRITT 4: Priorisiertes Qualitäts-Protokoll & Freigabe-Pflicht\n" +
-        "- Fasse alle gefundenen Schwachstellen vertikal strukturiert zusammen (keine Markdown-Tabellen wegen ConPTY-Kollaps):\n" +
-        "  • P0 Blocker: Crashes, 500er, unbehandelte Exceptions, Deadlocks\n" +
-        "  • P1 Datenverlust: Eingaben gehen bei Validierungsfehlern oder Tab-Wechseln verloren\n" +
-        "  • P2 Frustrationsfalle: Submit gesperrt ohne ersichtlichen Grund, irreführende Meldungen\n" +
-        "  • P3 Usability: Skalierungsprobleme, Textüberlauf, unklare Buttons\n" +
-        "- WICHTIG: Nimm noch KEINERLEI Codeänderungen an Quellcode-Dateien vor, sondern warte nach dem Bericht zwingend auf meine Freigabe ('go')!";
+        "Führe einen zielgruppen-bewussten Robustheits-Test durch,\n" +
+        "um fehlerhafte oder unerwartete Eingaben aufzudecken:\n\n" +
+        "SCHRITT 1: Kontext & Klassifikation (Read-Only)\n" +
+        "- Scanne Masken, Routen, Dialoge und klassifiziere:\n" +
+        "  A) Öffentliche UI: RTL/Sonderzeichen, Diakritika, Zoom,\n" +
+        "     Autocomplete, Zeitverzögerungen, Grenzwerte.\n" +
+        "  B) Interne UI: Doppelklicks (Rage-Clicks), Löschen ohne\n" +
+        "     Warnung, Fokusverlust, Trennzeichen-Konflikte.\n" +
+        "  C) Partner/B2B: Teil-Kontingente, Überbuchung, Druck.\n\n" +
+        "SCHRITT 2: Fokussierte Read-Only-Analyse (3-5 Subagents)\n" +
+        "- Prüfe Validierungsfallen, UI-Deadlocks, Datenverlust,\n" +
+        "  unklare Fehlermeldungen und Race Conditions.\n\n" +
+        "SCHRITT 3: Koordinierte Live-Verifikation (Co-Browser)\n" +
+        "- Web/Frontend: Koordiniert über KI-Co-Browser im Split-\n" +
+        "  Screen mit cobrowser_console und cobrowser_network.\n" +
+        "  SCHUTZ: Niemals echte Produktivdaten modifizieren!\n" +
+        "- Desktop-App: Dogfooding beachten (niemals App killen!).\n\n" +
+        "SCHRITT 4: Qualitäts-Protokoll & Freigabe-Pflicht\n" +
+        "- Fasse Fundstellen vertikal zusammen (keine Tabellen):\n" +
+        "  • P0 Blocker: Crashes, 500er, unbehandelte Exceptions\n" +
+        "  • P1 Datenverlust: Verlorene Eingaben bei Validierung\n" +
+        "  • P2 Frustrationsfalle: Submit blockiert, unklare Texte\n" +
+        "  • P3 Usability: Skalierungsprobleme, unklare Buttons\n" +
+        "- WICHTIG: Noch KEINE Codeänderungen – warte auf 'go'!";
 
     private void SendDirectDauTest()
     {
@@ -869,43 +890,30 @@ public sealed partial class MainWindow : Window
     }
 
     private static readonly string ProjectCleanupPromptText =
-        "Führe einen vollständigen Projekt-Hygiene-Audit über alle Projekte durch:\n\n" +
-        "Setze für jedes Projekt im Workspace/Projekte-Ordner einen eigenen Subagenten ein, um die folgenden Schritte isoliert und parallel durchzuführen:\n\n" +
+        "Führe einen vollständigen Projekt-Hygiene-Audit durch:\n\n" +
+        "Setze für jedes Projekt im Workspace einen Subagenten ein:\n\n" +
         "Phase 1 (Struktur-Check pro Projekt):\n" +
-        "- Prüfe in jedem Projekt das Vorhandensein von:\n" +
-        "  1. `_archive/` Ordner\n" +
-        "  2. `.gitignore` Datei\n" +
-        "  3. `.geminiignore` Datei\n" +
-        "- Lege fehlende Ordner/Dateien mit sinnvollen Standard-Einträgen an.\n\n" +
+        "- Prüfe _archive/, .gitignore, .geminiignore.\n" +
+        "- Lege fehlende Ordner/Dateien mit Standards an.\n\n" +
         "Phase 2 (Mülldateien & Aufräumen pro Projekt):\n" +
-        "- Scanne das Projekt nach Mülldateien (*.tmp, *.bak, *.log, alten Dumps/Artefakten).\n" +
-        "- Verschiebe identifizierte Mülldateien sicher in den `_archive/` Ordner des jeweiligen Projekts.\n\n" +
+        "- Scanne nach Mülldateien (*.tmp, *.bak, alte Dumps).\n" +
+        "- Verschiebe Müll sicher nach _archive/ im Projekt.\n\n" +
         "Phase 3 (Ignore-Pflege pro Projekt):\n" +
-        "- WICHTIG: Trage den `_archive/`-Ordner ZWINGEND in die `.gitignore` UND `.geminiignore` ein!\n" +
-        "- Prüfe, welche weiteren Dateien/Ordner auf die `.geminiignore` oder `.gitignore` gehören.\n" +
+        "- Trage _archive/ in .gitignore und .geminiignore ein!\n" +
         "- Aktualisiere beide Ignore-Dateien präzise.\n\n" +
-        "Phase 4 (Regel-Hygiene & Wildwuchs-Audit pro Projekt):\n" +
-        "- Das Antigravity CLI Dashboard ist die einzige erlaubte Quelle für Projektregeln (Single Source of Truth).\n" +
-        "- Spüre wilde, veraltete oder nicht vom Dashboard injizierte Regeldateien auf und bereinige sie sicher:\n" +
-        "  1. Veraltete `.gemini/GEMINI.md` in Unterordnern (ins Archiv verschieben oder nach Bestätigung löschen).\n" +
-        "  2. Nicht vom Dashboard verwaltete Duplikate oder veraltete Artefakte im Projekt prüfen und auflisten.\n" +
-        "  3. Manuelle Legacy-Blöcke in Root-`GEMINI.md` (nur die vom Dashboard synchronisierten `<rules>`-Tags sind erlaubt).\n" +
-        "- Stelle sicher, dass ausschließlich die vom Dashboard verwalteten Regeln aktiv sind.\n\n" +
-        "Phase 5 (Globale AGY-System- & Chat-Hygiene):\n" +
-        "- Führe eine gründliche, sichere Bereinigung unter ~/.gemini/antigravity-cli und im Temp-Verzeichnis durch:\n" +
-        "  1. Temporäre Anhänge & Screenshots (`temp_attachments/`):\n" +
-        "     - Scanne die Ordner `$env:TEMP/agy-cli-dashboard/temp_attachments/` sowie veraltete Legacy-Dateien unter `~/.gemini/antigravity-cli/temp_attachments/`.\n" +
-        "     - SICHERHEITS-FILTER: Nur Dateien erfassen, die älter als 7 Tage sind (aktuelle Screenshots/Puffer bleiben 100 % erhalten).\n" +
-        "     - Liste gefundene Alt-Dateien und die freizugebende Megabyte-Zahl auf.\n" +
-        "  2. Verwaiste Chat-Einträge (`conversation_summaries.db`):\n" +
-        "     - Gleiche die SQLite-Datenbank `~/.gemini/antigravity-cli/conversation_summaries.db` gegen das Brain-Verzeichnis `~/.gemini/antigravity-cli/brain/` ab.\n" +
-        "     - SICHERHEITS-FILTER: Nur Datensätze erfassen, zu denen kein physischer Brain-Ordner existiert UND deren `last_modified_time` älter als 1 Stunde ist (Schutz vor frisch startenden Chats!).\n" +
-        "     - BACKUP-PFLICHT: Erstelle vor jedem Schreibzugriff zwingend ein Backup: `conversation_summaries.db.bak_<timestamp>`.\n" +
-        "     - Entferne nach Freigabe die verwaisten IDs und führe ein `VACUUM;` zur Defragmentierung aus.\n" +
-        "  3. Verwaiste Locks & Annotationen (`presence/` und `annotations/`):\n" +
-        "     - Entferne verwaiste `.lock`- und `.pbtxt`-Dateien, zu denen kein Brain-Ordner mehr existiert.\n\n" +
+        "Phase 4 (Regel-Hygiene & Wildwuchs-Audit):\n" +
+        "- Dashboard ist die einzige Regel-Quelle (SSOT).\n" +
+        "- Bereinige wilde GEMINI.md in Unterordnern und\n" +
+        "  nicht verwaltete Duplikate.\n\n" +
+        "Phase 5 (Globale System- & Chat-Hygiene):\n" +
+        "- Gründliche Bereinigung unter ~/.gemini/antigravity-cli:\n" +
+        "  1. Temp-Anhänge/Screenshots älter als 7 Tage.\n" +
+        "  2. Verwaiste Chats in conversation_summaries.db\n" +
+        "     (vorab Backup anlegen, VACUUM ausführen).\n" +
+        "  3. Verwaiste .lock und .pbtxt Dateien aufräumen.\n\n" +
         "SICHERHEITS-SCHRANKE VOR AUSFÜHRUNG:\n" +
-        "- Jeder Subagent meldet seine Ergebnisse zurück. Zeige vor dem Verschieben, Anlegen oder Löschen eine strukturierte, vertikale Gesamtzusammenfassung als Liste (keine Markdown-Tabellen; Phase 1 bis 5) und warte auf meine ausdrückliche Freigabe ('go').";
+        "- Zeige vertikale Zusammenfassung (keine Tabellen)\n" +
+        "  und warte zwingend auf meine Freigabe ('go').";
 
     private void SendDirectProjectCleanup()
     {
@@ -914,36 +922,28 @@ public sealed partial class MainWindow : Window
 
     public static string BuildSingleProjectCleanupPrompt(string projectName)
     {
-        string projStr = !string.IsNullOrWhiteSpace(projectName) ? $"für das aktuelle Projekt ('{projectName}')" : "für das aktuelle Projekt";
+        string projStr = !string.IsNullOrWhiteSpace(projectName) ? $"für '{projectName}'" : "für das Projekt";
         return
-            $"Führe einen vollständigen Projekt-Hygiene-Audit {projStr} durch:\n\n" +
+            $"Führe einen Projekt-Hygiene-Audit {projStr} durch:\n\n" +
             "Phase 1 (Struktur-Check):\n" +
-            "- Prüfe im Projekt das Vorhandensein von:\n" +
-            "  1. `_archive/` Ordner\n" +
-            "  2. `.gitignore` Datei\n" +
-            "  3. `.geminiignore` Datei\n" +
-            "- Lege fehlende Ordner/Dateien mit sinnvollen Standard-Einträgen an.\n\n" +
+            "- Prüfe _archive/, .gitignore, .geminiignore.\n" +
+            "- Lege fehlende Ordner/Dateien mit Standards an.\n\n" +
             "Phase 2 (Mülldateien & Aufräumen):\n" +
-            "- Scanne das Projekt nach Mülldateien (*.tmp, *.bak, *.log, alten Dumps/Artefakten).\n" +
-            "- Verschiebe identifizierte Mülldateien sicher in den `_archive/` Ordner des Projekts.\n\n" +
+            "- Scanne nach Mülldateien (*.tmp, *.bak, alte Dumps).\n" +
+            "- Verschiebe Müll sicher in den _archive/-Ordner.\n\n" +
             "Phase 3 (Ignore-Pflege):\n" +
-            "- WICHTIG: Trage den `_archive/`-Ordner ZWINGEND in die `.gitignore` UND `.geminiignore` ein!\n" +
-            "- Prüfe, welche weiteren Dateien/Ordner auf die `.geminiignore` oder `.gitignore` gehören.\n" +
+            "- Trage _archive/ in .gitignore und .geminiignore ein!\n" +
             "- Aktualisiere beide Ignore-Dateien präzise.\n\n" +
             "Phase 4 (Regel-Hygiene & Wildwuchs-Audit):\n" +
-            "- Das Antigravity CLI Dashboard ist die einzige erlaubte Quelle für Projektregeln (Single Source of Truth).\n" +
-            "- Spüre wilde, veraltete oder nicht vom Dashboard injizierte Regeldateien auf und bereinige sie sicher:\n" +
-            "  1. Veraltete `.gemini/GEMINI.md` in Unterordnern (ins Archiv verschieben oder nach Bestätigung löschen).\n" +
-            "  2. Nicht vom Dashboard verwaltete Duplikate oder veraltete Artefakte im Projekt prüfen und auflisten.\n" +
-            "  3. Manuelle Legacy-Blöcke in Root-`GEMINI.md` (nur die vom Dashboard synchronisierten `<rules>`-Tags sind erlaubt).\n" +
-            "- Stelle sicher, dass ausschließlich die vom Dashboard verwalteten Regeln aktiv sind.\n\n" +
-            "Phase 5 (Projektbezogene Chat- & System-Hygiene):\n" +
-            "- Bereinige verwaiste Einträge in ~/.gemini/antigravity-cli und im Temp-Verzeichnis mit Bezug zu diesem Projekt:\n" +
-            "  1. Verwaiste Chat-Einträge in `conversation_summaries.db` (Backup anlegen, Datensätze ohne Brain-Ordner tilgen, VACUUM).\n" +
-            "  2. Temporäre Anhänge & Screenshots in `$env:TEMP/agy-cli-dashboard/temp_attachments/` und Legacy-Dateien in `~/.gemini/antigravity-cli/temp_attachments/`, die älter als 7 Tage sind.\n" +
-            "  3. Verwaiste `.lock`-Dateien in `presence/` und `.pbtxt` in `annotations/`.\n\n" +
+            "- Dashboard ist einzige Quelle für Regeln (SSOT).\n" +
+            "- Bereinige wilde GEMINI.md in Unterordnern und\n" +
+            "  manuelle Blöcke in Root-GEMINI.md.\n\n" +
+            "Phase 5 (Projektbezogene Chat- & Temp-Hygiene):\n" +
+            "- Verwaiste Einträge in conversation_summaries.db\n" +
+            "  (Backup anlegen, VACUUM) und Temp-Anhänge > 7 Tage.\n\n" +
             "SICHERHEITS-SCHRANKE VOR AUSFÜHRUNG:\n" +
-            "- Zeige vor dem Verschieben, Anlegen oder Löschen eine strukturierte, vertikale Zusammenfassung als Liste (keine Markdown-Tabellen; Phase 1 bis 5) und warte auf meine ausdrückliche Freigabe ('go').";
+            "- Zeige vertikale Zusammenfassung (keine Tabellen)\n" +
+            "  und warte zwingend auf meine Freigabe ('go').";
     }
 
     private void SendDirectSingleProjectCleanup(string promptText, string projectName)

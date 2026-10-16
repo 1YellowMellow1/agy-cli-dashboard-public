@@ -308,7 +308,13 @@ public sealed partial class MainWindow : Window
 
             if (TxtChatInput != null)
             {
-                TxtChatInput.Text = "[Recherchiere tiefgehend im Internet nach aktuellen Updates fuer die installierten Frameworks und Entwicklungswerkzeuge. Fasse die wichtigsten Neuerungen, Breaking Changes und Best Practices praezise zusammen.]";
+                string customKnowledgePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "skills", "knowledge-base", "custom-knowledge").Replace('\\', '/');
+                TxtChatInput.Text =
+                    "[Globale Wissens-Aktualisierung]\n" +
+                    "Recherchiere tiefgehend im Internet und aktualisiere das\n" +
+                    $"globale Wissen unter:\n{customKnowledgePath}\n" +
+                    "Setze hierfür parallele Subagenten ein, um die Infos\n" +
+                    "zu prüfen und auf den neuesten Stand zu bringen!";
                 TxtChatInput.Focus(FocusState.Programmatic);
                 TxtChatInput.SelectionStart = TxtChatInput.Text.Length;
             }
@@ -328,7 +334,14 @@ public sealed partial class MainWindow : Window
             RecordMaintenanceTimestamp("update_model_specs");
             if (TxtChatInput != null)
             {
-                string prompt = "Pruefe per CLI-Befehl 'agy models', welche KI-Modelle aktuell verfuegbar sind. Recherchiere anschliessend im Internet nach den genauen Kontextgrenzen und Output-Limits fuer jedes gefundene Modell und gib eine strukturierte Uebersicht im Terminal aus.";
+                string prompt =
+                    "[Modell- & Skalen-Kalibrierung]\n" +
+                    "1. Prüfe per 'agy models', welche KI-Modelle in\n" +
+                    "   Antigravity aktuell verfügbar sind.\n" +
+                    "2. Recherchiere im Internet nach Kontextgrenzen,\n" +
+                    "   Attention-Zonen und Output-Limits der Modelle.\n" +
+                    "3. Aktualisiere unsere Skalierungs- und Zonenlogik\n" +
+                    "   in MainWindow.Prompt.cs für den Token-Monitor.";
                 TxtChatInput.Text = prompt;
                 TxtChatInput.Focus(FocusState.Programmatic);
                 TxtChatInput.SelectionStart = TxtChatInput.Text.Length;

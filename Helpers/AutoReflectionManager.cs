@@ -24,33 +24,75 @@ public static class AutoReflectionManager
     private static readonly object _templateLock = new();
 
     private const string FallbackPromptTemplate =
-        "[Prüfe deine letzte Arbeit adaptiv nach Risiko, Aufwand und erbrachter Verifikation:\n" +
+        "[Prüfe deine letzte Arbeit adaptiv nach Risiko, Aufwand\n" +
+        "und erbrachter Verifikation:\n" +
         "- Kein Check (Stufe 1):\n" +
-        "  * Ausschließlich bei reinen Dokumentations-, Text-, Kommentar-, Asset- oder Konfigurationsänderungen (0 Quellcode-Dateien geändert).\n" +
-        "- Einzelcheck ohne Subagent (Stufe 2 – Schnell-Modus für Kleinigkeiten):\n" +
-        "  * Geringer Aufwand (<= 2 Quellcode-Dateien und <= 80 Zeilen Diff, ODER reine UI/Styles/Markup bis 80 Zeilen, keine Concurrency-Konstrukte im Diff).\n" +
-        "  * Verifiziere per schnellem Build/Syntaxcheck oder präzisem Selbstcheck in 1–3 Sätzen – strikt OHNE Subagent (spart Zeit und Tokens)!\n" +
-        "- 1 Subagent (Stufe 3 – Sicherheits-Audit für echte Logik):\n" +
-        "  * Mittlerer Aufwand (ab 3 Quellcode-Dateien ODER > 80 Zeilen Logik ODER Concurrency/Locks/PInvoke im Diff).\n" +
-        "  * VOR der finalen Antwort zwingend genau 1 neutralen Subagenten (Read-Only Code Auditor) beauftragen. Ein reiner Compiler-Build ersetzt bei echter Logik niemals das Vier-Augen-Audit!\n" +
-        "  * Diff-Mitgabe: Gib dem Auditor im Prompt direkt die Liste der geänderten Dateien und den kompakten 'git diff' mit (bei sehr großen Diffs die Dateiliste), damit er sofort ohne Dateisystem-Suchaufwand prüfen kann.\n" +
-        "  * Zweistufige Fehlerbewertung: Der Auditor bewertet Funde strikt zweistufig: Blocker (Kritisch/Regression/Leak/Logikfehler – zwingend vor Abschluss zu beheben) vs. Hinweis (Kosmetik/Style/Optional – blockiert den Abschluss nicht).\n" +
+        "  * Ausschließlich bei reinen Dokumentations-, Text-,\n" +
+        "    Kommentar-, Asset- oder Konfigurationsänderungen\n" +
+        "    (0 Quellcode-Dateien geändert).\n" +
+        "- Einzelcheck ohne Subagent (Stufe 2 – Schnell-Modus):\n" +
+        "  * Geringer Aufwand (<= 2 Quellcode-Dateien und <= 80\n" +
+        "    Zeilen Diff, ODER reine UI/Styles/Markup bis 80 Zeilen,\n" +
+        "    keine Concurrency-Konstrukte im Diff).\n" +
+        "  * Verifiziere per schnellem Build/Syntaxcheck oder\n" +
+        "    präzisem Selbstcheck in 1–3 Sätzen – strikt OHNE\n" +
+        "    Subagent (spart Zeit und Tokens)!\n" +
+        "- 1 Subagent (Stufe 3 – Sicherheits-Audit für Logik):\n" +
+        "  * Mittlerer Aufwand (ab 3 Quellcode-Dateien ODER > 80\n" +
+        "    Zeilen Logik ODER Concurrency/Locks/PInvoke im Diff).\n" +
+        "  * VOR der finalen Antwort zwingend genau 1 neutralen\n" +
+        "    Subagenten (Read-Only Code Auditor) beauftragen.\n" +
+        "    Ein Compiler-Build ersetzt niemals das 4-Augen-Audit!\n" +
+        "  * Diff-Mitgabe: Gib dem Auditor direkt die Liste der\n" +
+        "    geänderten Dateien und den kompakten 'git diff' mit,\n" +
+        "    damit er sofort ohne Suchaufwand prüfen kann.\n" +
+        "  * Zweistufige Fehlerbewertung: Der Auditor bewertet Funde\n" +
+        "    strikt zweistufig: Blocker (Kritisch/Regression/Leak –\n" +
+        "    zwingend vor Abschluss beheben) vs. Hinweis (Kosmetik/\n" +
+        "    Style/Optional – blockiert den Abschluss nicht).\n" +
         "- Schwarm (Stufe 4 – Systemweites Schwarm-Audit):\n" +
-        "  * Hoher Aufwand (komplexe Architektur, systemweite Refactorings, >= 5 Dateien oder > 150 Zeilen über mehrere Kernmodule). Beauftrage parallele neutrale Subagents mit geteiltem Fokus, Diff-Mitgabe und zweistufiger Fehlerbewertung.\n\n" +
-        "- DIFF-BEWERTUNG STATT DATEINAMEN: Maßgeblich ist ausschließlich, WAS im Diff geändert wurde. Tauchen in den geänderten Zeilen keine echten Concurrency-Primitiven (lock, Semaphore, Interlocked, unmanaged Speicher, P/Invoke) auf, ist bei kleinen Änderungen (<= 2 Dateien, <= 80 Zeilen) Stufe 2 die vorgesehene Wahl.\n" +
-        "- FEHLER- & RANDFALL-CHECK: Prüfe die Änderungen auf funktionale Fehler, Null-Checks, Randfälle, Exception-Handling und neue Bugs.\n" +
-        "- WISSENS- & REGRESSIONS-GUARD: Prüfe zwingend, ob durch die Änderung bestehende Features beeinträchtigt wurden oder dokumentierte historische Fehler aus docs/knowledge.md oder docs/protocol.md erneut aufgetreten sind.\n" +
-        "- ASYNCHRONE TASKS / WAKEUPS: Wurdest du lediglich durch einen fertiggestellten Hintergrund-Task (z. B. Build, PM2-Restart) ohne neue Codeänderungen geweckt, entfällt der gesamte Abschlussblock vollständig.\n" +
-        "(Kein kosmetisches Nitpicking. Korrigiere berechtigte Fehler sofort (go).)\n\n" +
-        "Beende deine finale Antwort verbindlich mit dem einheitlichen 4-teiligen Abschlussblock in exakt dieser Reihenfolge (nur EINE Trennlinie ganz am Anfang):\n" +
+        "  * Hoher Aufwand (komplexe Architektur, systemweite\n" +
+        "    Refactorings, >= 5 Dateien oder > 150 Zeilen über\n" +
+        "    mehrere Kernmodule). Beauftrage parallele neutrale\n" +
+        "    Subagents mit geteiltem Fokus, Diff-Mitgabe und\n" +
+        "    zweistufiger Fehlerbewertung.\n\n" +
+        "- DIFF-BEWERTUNG STATT DATEINAMEN: Maßgeblich ist nur, WAS\n" +
+        "  im Diff geändert wurde. Tauchen in den geänderten Zeilen\n" +
+        "  keine Concurrency-Primitiven (lock, Semaphore, unmanaged\n" +
+        "  Speicher, P/Invoke) auf, ist bei kleinen Änderungen\n" +
+        "  (<= 2 Dateien, <= 80 Zeilen) Stufe 2 die richtige Wahl.\n" +
+        "- FEHLER- & RANDFALL-CHECK: Prüfe Änderungen auf funktionale\n" +
+        "  Fehler, Null-Checks, Randfälle, Exception-Handling.\n" +
+        "- WISSENS- & REGRESSIONS-GUARD: Prüfe zwingend, ob durch\n" +
+        "  die Änderung bestehende Features beeinträchtigt wurden\n" +
+        "  oder dokumentierte historische Fehler aus docs/knowledge.md\n" +
+        "  oder docs/protocol.md erneut aufgetreten sind.\n" +
+        "- ASYNCHRONE TASKS / WAKEUPS: Wurdest du lediglich durch\n" +
+        "  einen fertiggestellten Hintergrund-Task (z. B. Build,\n" +
+        "  PM2-Restart) ohne neue Codeänderungen geweckt, entfällt\n" +
+        "  der gesamte Abschlussblock vollständig.\n" +
+        "(Kein kosmetisches Nitpicking. Korrigiere Fehler sofort (go).)\n\n" +
+        "Beende deine finale Antwort verbindlich mit dem 4-teiligen\n" +
+        "Abschlussblock in exakt dieser Reihenfolge (nur EINE\n" +
+        "Trennlinie ganz am Anfang):\n" +
         "---\n" +
         "1. Auto-Reflexion mit der zutreffenden Aufwandstufe:\n" +
-        "   - Stufe 1 (Doku/Analyse/Kein Code): \"🔍 **Auto-Reflexion:** Übersprungen\" (bzw. \"🔍 **Auto-Reflexion (Kein Check):** Prüfung übersprungen – keine Codeänderungen\")\n" +
-        "   - Stufe 2 (Schnell-Modus): \"🔍 **Auto-Reflexion:** Gering (0 Fehler)\" (bzw. \"🔍 **Auto-Reflexion:** Gering (X Fehler behoben)\")\n" +
-        "   - Stufe 3 (Sicherheits-Audit): \"🔍 **Auto-Reflexion:** Freigabe (0 Blocker im 4-Augen-Audit)\" (bzw. \"🔍 **Auto-Reflexion:** X Blocker behoben (<Kurzhinweis>)\")\n" +
-        "   - Stufe 4 (Schwarm): \"🔍 **Auto-Reflexion:** Hoch (0 Blocker im Schwarm-Audit)\" (bzw. \"🔍 **Auto-Reflexion:** X Blocker behoben (<Kurzhinweis>)\")\n" +
+        "   - Stufe 1 (Doku/Analyse/Kein Code):\n" +
+        "     \"🔍 **Auto-Reflexion:** Übersprungen\"\n" +
+        "     (bzw. \"🔍 **Auto-Reflexion (Kein Check):** Prüfung übersprungen – keine Codeänderungen\")\n" +
+        "   - Stufe 2 (Schnell-Modus):\n" +
+        "     \"🔍 **Auto-Reflexion:** Gering (0 Fehler)\"\n" +
+        "     (bzw. \"🔍 **Auto-Reflexion:** Gering (X Fehler behoben)\")\n" +
+        "   - Stufe 3 (Sicherheits-Audit):\n" +
+        "     \"🔍 **Auto-Reflexion:** Freigabe (0 Blocker im 4-Augen-Audit)\"\n" +
+        "     (bzw. \"🔍 **Auto-Reflexion:** X Blocker behoben (<Kurzhinweis>)\")\n" +
+        "   - Stufe 4 (Schwarm):\n" +
+        "     \"🔍 **Auto-Reflexion:** Hoch (0 Blocker im Schwarm-Audit)\"\n" +
+        "     (bzw. \"🔍 **Auto-Reflexion:** X Blocker behoben (<Kurzhinweis>)\")\n" +
         "2. Freigabe-Status (Ampel):\n" +
-        "   \"🚦 **Freigabe-Status:** 🔴 **'go' erforderlich**\" | \"🟢 **'go' ausgeführt**\" | \"🟢 **Nicht erforderlich**\" | \"🟡 **'deploy' erforderlich**\"\n" +
+        "   \"🚦 **Freigabe-Status:** 🔴 **'go' erforderlich**\" |\n" +
+        "   \"🟢 **'go' ausgeführt**\" | \"🟢 **Nicht erforderlich**\" |\n" +
+        "   \"🟡 **'deploy' erforderlich**\"\n" +
         "3. Zusammenfassung (Allerletzte Zeile):\n" +
         "   \"💡  **Einfach gesagt: <Text>** (<DD.MM.YYYY, HH:mm:ss Uhr>)\"{MODIFIED_FILES_BLOCK}]";
 
@@ -257,14 +299,20 @@ public static class AutoReflectionManager
         // TIER 1: Rein nicht-funktionaler Code oder minimale Änderung (<= 10 Zeilen)
         if (totalChangedLines == 0 || (codeCount == 0 && (totalChangedLines < 0 || totalChangedLines <= 10)))
         {
-            return "\n\n[AUFWAND-CHECK: KEIN CHECK NÖTIG (Stufe 1). Grund: Ausschließlich Dokumentations-, Text-, Style- oder Konfigurationsdateien geändert ('🔍 **Auto-Reflexion:** Übersprungen').]";
+            return "\n\n[AUFWAND-CHECK: KEIN CHECK NÖTIG (Stufe 1)\n" +
+                   "Grund: Nur Doku-, Text-, Style- oder Konfigurationsdateien\n" +
+                   "geändert ('🔍 **Auto-Reflexion:** Übersprungen').]";
         }
 
         // TIER 4: Schwarm
         if (codeCount >= 5 || (totalChangedLines > 150))
         {
             string linesInfo = totalChangedLines > 0 ? $"{totalChangedLines} Zeilen in " : "";
-            return $"\n\n[AUFWAND-CHECK: HOHER AUFWAND (Schwarm)\nGrund: Umfangreiche Änderung ({linesInfo}{list.Count} Datei(en)).\nDIREKTIVE: Beauftrage parallele neutrale Subagents mit geteiltem Fokus (Schwarm-Audit) und schließe mit Stufe 4 ('🔍 **Auto-Reflexion:** Hoch (0 Blocker im Schwarm-Audit)') ab.]";
+            return $"\n\n[AUFWAND-CHECK: HOHER AUFWAND (Schwarm)\n" +
+                   $"Grund: Umfangreiche Änderung ({linesInfo}{list.Count} Datei(en)).\n" +
+                   "DIREKTIVE: Beauftrage parallele neutrale Subagents mit\n" +
+                   "geteiltem Fokus (Schwarm-Audit) und schließe mit Stufe 4\n" +
+                   "('🔍 **Auto-Reflexion:** Hoch (0 Blocker im Schwarm-Audit)') ab.]";
         }
 
         // TIER 2: Einzelcheck ohne Subagent (Schnell-Modus für <= 2 Code-Dateien und <= 80 Zeilen ohne Concurrency, oder UI/Markup <= 80 Zeilen)
@@ -272,13 +320,23 @@ public static class AutoReflectionManager
             (codeCount == 0 && totalChangedLines <= 80 && !hasConcurrency))
         {
             string linesInfo = totalChangedLines > 0 ? $"{totalChangedLines} Zeilen in " : "";
-            return $"\n\n[AUFWAND-CHECK: GERINGER AUFWAND (Einzelcheck ohne Subagent)\nGrund: Überschaubare Änderung ({linesInfo}{list.Count} Datei(en), keine Concurrency-Eingriffe im Diff).\nDIREKTIVE: KEIN Subagent erforderlich! Verifiziere die Änderungen im Schnell-Modus (Build-/Syntaxcheck oder 1–3 Sätze Selbstprüfung) und schließe mit Stufe 2 ('🔍 **Auto-Reflexion:** Gering (0 Fehler)') ab.]";
+            return $"\n\n[AUFWAND-CHECK: GERINGER AUFWAND (Einzelcheck ohne Subagent)\n" +
+                   $"Grund: Überschaubare Änderung ({linesInfo}{list.Count} Datei(en),\n" +
+                   "keine Concurrency-Eingriffe im Diff).\n" +
+                   "DIREKTIVE: KEIN Subagent erforderlich! Verifiziere per\n" +
+                   "Schnell-Modus (Build/Syntax oder 1–3 Sätze Selbstprüfung)\n" +
+                   "und schließe mit Stufe 2 ('🔍 **Auto-Reflexion:** Gering (0 Fehler)') ab.]";
         }
 
         // TIER 3: 1 Subagent (Sicherheits-Audit für echte Logik)
-        string concurrencyReason = hasConcurrency ? " (inkl. Concurrency-Eingriff im Diff)" : "";
+        string concurrencyReason = hasConcurrency ? " (inkl. Concurrency-Eingriff)" : "";
         string linesReason = totalChangedLines > 0 ? $"{totalChangedLines} Zeilen in " : "";
-        return $"\n\n[AUFWAND-CHECK: MITTLERER AUFWAND (1 Subagent)\nGrund: Signifikanter Änderungsumfang ({linesReason}{list.Count} Datei(en){concurrencyReason}).\nDIREKTIVE: Beauftrage genau 1 neutralen Subagenten (Read-Only Code Auditor) mit dem aktuellen Arbeitsstand und schließe nach dem Audit mit Stufe 3 ('🔍 **Auto-Reflexion:** Freigabe (0 Blocker im 4-Augen-Audit)') ab.]";
+        return $"\n\n[AUFWAND-CHECK: MITTLERER AUFWAND (1 Subagent)\n" +
+               $"Grund: Signifikanter Umfang ({linesReason}{list.Count} Datei(en){concurrencyReason}).\n" +
+               "DIREKTIVE: Beauftrage genau 1 neutralen Subagenten\n" +
+               "(Read-Only Code Auditor) mit dem aktuellen Arbeitsstand\n" +
+               "und schließe nach dem Audit mit Stufe 3\n" +
+               "('🔍 **Auto-Reflexion:** Freigabe (0 Blocker im 4-Augen-Audit)') ab.]";
     }
 
     /// <summary>

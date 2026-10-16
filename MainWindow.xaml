@@ -295,7 +295,6 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
 
                             <!-- Chats Tab -->
@@ -345,14 +344,6 @@
                                     <Border x:Name="TabNotesIndicator" Height="2.5" Background="{StaticResource AgyAccentLight}" CornerRadius="1.25" VerticalAlignment="Bottom" Margin="6,0,6,1" Visibility="Collapsed" />
                                 </Grid>
                             </Button>
-
-                            <!-- Gemini Tab -->
-                            <Button Grid.Column="6" HorizontalAlignment="Stretch" AllowFocusOnInteraction="False" x:Name="TabGeminiBtn" Click="TabNav_Click" PointerEntered="TabNav_PointerEntered" PointerExited="TabNav_PointerExited" Tag="gemini" Height="32" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusMd}" Style="{StaticResource AgyTabButtonStyle}" ToolTipService.ToolTip="Gemini Web &amp; Projekt-Brücke (Strg+7 · Direktzugriff &amp; Kontext-Injektion)">
-                                <Grid HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
-                                    <ImageIcon Source="ms-appx:///Assets/Icons/gemini-sparkle.svg" Width="16" Height="16" UseLayoutRounding="True" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,2" />
-                                    <Border x:Name="TabGeminiIndicator" Height="2.5" Background="{StaticResource AgyAccentLight}" CornerRadius="1.25" VerticalAlignment="Bottom" Margin="6,0,6,1" Visibility="Collapsed" />
-                                </Grid>
-                            </Button>
                         </Grid>
                     </Border>
 
@@ -376,9 +367,6 @@
 
                         <!-- NOTES & NOTIZEN TAB USERCONTROL -->
                         <views:NotesSidebarView x:Name="UcNotesSidebar" Visibility="Collapsed" />
-
-                        <!-- GEMINI WEB TAB USERCONTROL -->
-                        <views:GeminiSidebarView x:Name="UcGeminiSidebar" Visibility="Collapsed" />
                     </Grid>
 
                     <!-- ==================== MODEL PICKER PANEL USERCONTROL ==================== -->
@@ -1098,6 +1086,7 @@
 
     </Grid>
 </Window>
+
 
 
 
