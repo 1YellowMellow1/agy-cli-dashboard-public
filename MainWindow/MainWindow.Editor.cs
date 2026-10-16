@@ -559,12 +559,17 @@ public sealed partial class MainWindow : Window
 
     private void SplitterEditor_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (sender is UIElement border)
+        if (sender is UIElement border && this.Content != null && ColEditor != null)
         {
-            border.CapturePointer(e.Pointer);
-            _isEditorSplitterDragging = true;
-            _editorSplitterStartX = e.GetCurrentPoint(this.Content).Position.X;
-            _editorSplitterStartWidth = ColEditor?.ActualWidth ?? 300;
+            var pt = e.GetCurrentPoint(this.Content);
+            if (!pt.Properties.IsLeftButtonPressed) return;
+
+            if (border.CapturePointer(e.Pointer))
+            {
+                _isEditorSplitterDragging = true;
+                _editorSplitterStartX = pt.Position.X;
+                _editorSplitterStartWidth = ColEditor.ActualWidth;
+            }
             e.Handled = true;
         }
     }
@@ -589,8 +594,61 @@ public sealed partial class MainWindow : Window
         if (_isEditorSplitterDragging && sender is UIElement border)
         {
             border.ReleasePointerCapture(e.Pointer);
-            _isEditorSplitterDragging = false;
+        }
+        EndEditorSplitterDrag();
+        e.Handled = true;
+    }
+
+    private void SplitterEditor_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        EndEditorSplitterDrag();
+    }
+
+    private void EndEditorSplitterDrag()
+    {
+        if (!_isEditorSplitterDragging) return;
+        _isEditorSplitterDragging = false;
+        ResetEditorSplitterVisual();
+    }
+
+    private void SplitterEditor_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        HighlightEditorSplitterVisual();
+    }
+
+    private void SplitterEditor_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isEditorSplitterDragging)
+        {
+            ResetEditorSplitterVisual();
+        }
+    }
+
+    private void SplitterEditor_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (ColEditor != null && ColTerminal != null)
+        {
+            double workspaceWidth = ColMainWorkspace?.ActualWidth ?? 800;
+            double halfWidth = Math.Max(240, (workspaceWidth - 14) / 2);
+            ColEditor.Width = new GridLength(halfWidth, GridUnitType.Pixel);
+            ColTerminal.Width = new GridLength(1, GridUnitType.Star);
             e.Handled = true;
+        }
+    }
+
+    private void HighlightEditorSplitterVisual()
+    {
+        if (BdrSplitterEditorIndicator != null && Application.Current.Resources.TryGetValue("AgyAccent", out var accent) && accent is Brush accentBrush)
+        {
+            BdrSplitterEditorIndicator.Background = accentBrush;
+        }
+    }
+
+    private void ResetEditorSplitterVisual()
+    {
+        if (BdrSplitterEditorIndicator != null && Application.Current.Resources.TryGetValue("AgyBorderDefault", out var border) && border is Brush borderBrush)
+        {
+            BdrSplitterEditorIndicator.Background = borderBrush;
         }
     }
 

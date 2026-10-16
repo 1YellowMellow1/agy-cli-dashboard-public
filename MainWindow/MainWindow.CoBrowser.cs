@@ -142,23 +142,28 @@ public sealed partial class MainWindow : Window
 
     private void SplitterCoBrowser_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (sender is UIElement border)
+        if (sender is UIElement border && this.Content != null && ColCoBrowser != null)
         {
-            border.CapturePointer(e.Pointer);
-            _isSplitterDragging = true;
-            _splitterStartX = e.GetCurrentPoint(this.Content).Position.X;
-            _splitterStartWidth = ColCoBrowser.ActualWidth;
+            var pt = e.GetCurrentPoint(this.Content);
+            if (!pt.Properties.IsLeftButtonPressed) return;
+
+            if (border.CapturePointer(e.Pointer))
+            {
+                _isSplitterDragging = true;
+                _splitterStartX = pt.Position.X;
+                _splitterStartWidth = ColCoBrowser.ActualWidth;
+            }
             e.Handled = true;
         }
     }
 
     private void SplitterCoBrowser_PointerMoved(object sender, PointerRoutedEventArgs e)
     {
-        if (_isSplitterDragging && this.Content != null)
+        if (_isSplitterDragging && this.Content != null && ColCoBrowser != null && ColMainWorkspace != null)
         {
             double currentX = e.GetCurrentPoint(this.Content).Position.X;
             double delta = currentX - _splitterStartX;
-            double totalWidth = this.Content.ActualSize.X - ColSidebar.ActualWidth;
+            double totalWidth = this.Content.ActualSize.X - (ColSidebar?.ActualWidth ?? 0);
             double newWidth = Math.Max(280, Math.Min(totalWidth - 320, _splitterStartWidth - delta));
 
             ColCoBrowser.Width = new GridLength(newWidth, GridUnitType.Pixel);
@@ -172,8 +177,61 @@ public sealed partial class MainWindow : Window
         if (_isSplitterDragging && sender is UIElement border)
         {
             border.ReleasePointerCapture(e.Pointer);
-            _isSplitterDragging = false;
+        }
+        EndCoBrowserSplitterDrag();
+        e.Handled = true;
+    }
+
+    private void SplitterCoBrowser_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+    {
+        EndCoBrowserSplitterDrag();
+    }
+
+    private void EndCoBrowserSplitterDrag()
+    {
+        if (!_isSplitterDragging) return;
+        _isSplitterDragging = false;
+        ResetCoBrowserSplitterVisual();
+    }
+
+    private void SplitterCoBrowser_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        HighlightCoBrowserSplitterVisual();
+    }
+
+    private void SplitterCoBrowser_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isSplitterDragging)
+        {
+            ResetCoBrowserSplitterVisual();
+        }
+    }
+
+    private void SplitterCoBrowser_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
+    {
+        if (this.Content != null && ColCoBrowser != null && ColMainWorkspace != null)
+        {
+            double totalWidth = this.Content.ActualSize.X - (ColSidebar?.ActualWidth ?? 0);
+            double halfWidth = Math.Max(280, (totalWidth - 14) / 2);
+            ColCoBrowser.Width = new GridLength(halfWidth, GridUnitType.Pixel);
+            ColMainWorkspace.Width = new GridLength(1, GridUnitType.Star);
             e.Handled = true;
+        }
+    }
+
+    private void HighlightCoBrowserSplitterVisual()
+    {
+        if (BdrSplitterCoBrowserIndicator != null && Application.Current.Resources.TryGetValue("AgyAccent", out var accent) && accent is Brush accentBrush)
+        {
+            BdrSplitterCoBrowserIndicator.Background = accentBrush;
+        }
+    }
+
+    private void ResetCoBrowserSplitterVisual()
+    {
+        if (BdrSplitterCoBrowserIndicator != null && Application.Current.Resources.TryGetValue("AgyBorderDefault", out var border) && border is Brush borderBrush)
+        {
+            BdrSplitterCoBrowserIndicator.Background = borderBrush;
         }
     }
 

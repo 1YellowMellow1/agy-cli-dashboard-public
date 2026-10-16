@@ -711,10 +711,12 @@
                 </Grid>
             </Border>
 
-            <!-- Draggable Sidebar Resize Handle (links innerhalb der Sidebar-Spalte; Doppelklick = Standardbreite) -->
+            <!-- Draggable Sidebar Resize Handle (zentriert über der Trennkante; Doppelklick = Standardbreite) -->
             <local:ResizeHandle x:Name="SplitterSidebar"
                                   Grid.Column="1"
-                                  Width="8"
+                                  Width="16"
+                                  Margin="-8,0,0,0"
+                                  Canvas.ZIndex="100"
                                   HorizontalAlignment="Left"
                                   Background="Transparent"
                                   ToolTipService.ToolTip="Ziehen: Breite ändern · Doppelklick: zurücksetzen"
@@ -725,11 +727,13 @@
                                   PointerEntered="SplitterSidebar_PointerEntered"
                                   PointerExited="SplitterSidebar_PointerExited"
                                   DoubleTapped="SplitterSidebar_DoubleTapped">
-                <Border x:Name="BdrSplitterSidebarIndicator"
-                        Width="2"
-                        HorizontalAlignment="Center"
-                        Background="Transparent"
-                        CornerRadius="1" />
+                <Grid Background="Transparent" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                    <Border x:Name="BdrSplitterSidebarIndicator"
+                            Width="2"
+                            HorizontalAlignment="Center"
+                            Background="Transparent"
+                            CornerRadius="1" />
+                </Grid>
             </local:ResizeHandle>
 
             <!-- ==================== MAIN CONTENT AREA ==================== -->
@@ -922,14 +926,21 @@
                         <!-- SPLITTER DIVIDER FOR EDITOR SPLIT -->
                         <local:ResizeHandle x:Name="SplitterEditor" 
                                               Grid.Column="1" 
-                                              Width="6" 
+                                              Width="14" 
+                                              Canvas.ZIndex="100"
                                               Background="Transparent" 
                                               Visibility="Collapsed"
-                                              ToolTipService.ToolTip="Ziehen: Breite anpassen"
+                                              ToolTipService.ToolTip="Ziehen: Breite anpassen · Doppelklick: 50/50 Split"
                                               PointerPressed="SplitterEditor_PointerPressed"
                                               PointerMoved="SplitterEditor_PointerMoved"
-                                              PointerReleased="SplitterEditor_PointerReleased">
-                            <Border Width="1" Background="{StaticResource AgyBorderDefault}" HorizontalAlignment="Center" VerticalAlignment="Stretch" />
+                                              PointerReleased="SplitterEditor_PointerReleased"
+                                              PointerCaptureLost="SplitterEditor_PointerCaptureLost"
+                                              PointerEntered="SplitterEditor_PointerEntered"
+                                              PointerExited="SplitterEditor_PointerExited"
+                                              DoubleTapped="SplitterEditor_DoubleTapped">
+                            <Grid Background="Transparent" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                                <Border x:Name="BdrSplitterEditorIndicator" Width="2" Background="{StaticResource AgyBorderDefault}" HorizontalAlignment="Center" VerticalAlignment="Stretch" CornerRadius="1" />
+                            </Grid>
                         </local:ResizeHandle>
 
                         <!-- FILE EDITOR CONTAINER USERCONTROL -->
@@ -1051,13 +1062,21 @@
                     <!-- Draggable Splitter Divider -->
                     <local:ResizeHandle x:Name="SplitterCoBrowser" 
                             Grid.Column="1" 
-                            Width="6" 
+                            Width="14" 
+                            Canvas.ZIndex="100"
                             Background="Transparent" 
                             Visibility="Collapsed"
+                            ToolTipService.ToolTip="Ziehen: Breite anpassen · Doppelklick: 50/50 Split"
                             PointerPressed="SplitterCoBrowser_PointerPressed"
                             PointerMoved="SplitterCoBrowser_PointerMoved"
-                            PointerReleased="SplitterCoBrowser_PointerReleased">
-                        <Border Width="1" Background="{StaticResource AgyBorderDefault}" HorizontalAlignment="Center" VerticalAlignment="Stretch" />
+                            PointerReleased="SplitterCoBrowser_PointerReleased"
+                            PointerCaptureLost="SplitterCoBrowser_PointerCaptureLost"
+                            PointerEntered="SplitterCoBrowser_PointerEntered"
+                            PointerExited="SplitterCoBrowser_PointerExited"
+                            DoubleTapped="SplitterCoBrowser_DoubleTapped">
+                        <Grid Background="Transparent" HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                            <Border x:Name="BdrSplitterCoBrowserIndicator" Width="2" Background="{StaticResource AgyBorderDefault}" HorizontalAlignment="Center" VerticalAlignment="Stretch" CornerRadius="1" />
+                        </Grid>
                     </local:ResizeHandle>
 
                     <!-- Co-Browser UserControl (Rechts) -->

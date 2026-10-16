@@ -569,6 +569,7 @@ public sealed partial class MainWindow : Window
         }
 
         DisposePromptsSidebar();
+        try { DisposeGeminiSidebar(); } catch { }
         try { _coBrowserPopOutWindow?.Close(); } catch { }
         try { DisposeCoBrowserEvents(); } catch { }
         try { UcCoBrowser?.Dispose(); } catch { }

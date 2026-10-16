@@ -16,5 +16,7 @@ public sealed class ResizeHandle : UserControl
         ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeWestEast);
         // Kein Fokus-/Tab-Verhalten für einen reinen Maus-Griff
         IsTabStop = false;
+        // Transparenten Hintergrund erzwingen, damit WinUI 3 die gesamte Fläche für Hit-Testing und Cursor erfasst
+        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
     }
 }

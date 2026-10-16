@@ -26,6 +26,18 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    public void DisposeGeminiSidebar()
+    {
+        if (UcGeminiSidebar != null)
+        {
+            UcGeminiSidebar.InjectProjectRequested -= UcGeminiSidebar_InjectProjectRequested;
+            UcGeminiSidebar.InjectFileRequested -= UcGeminiSidebar_InjectFileRequested;
+            UcGeminiSidebar.InjectGitDiffRequested -= UcGeminiSidebar_InjectGitDiffRequested;
+            UcGeminiSidebar.ExpandSplitRequested -= UcGeminiSidebar_ExpandSplitRequested;
+            UcGeminiSidebar.Dispose();
+        }
+    }
+
     public void UpdateGeminiTab(bool isGlobal, string projectPath, string projectName)
     {
         try
@@ -180,6 +192,13 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
+            var fi = new FileInfo(targetFile);
+            if (fi.Length > 2_000_000)
+            {
+                UcGeminiSidebar?.ShowStatusMessage("Datei zu groß (> 2 MB)");
+                return;
+            }
+
             string fileName = Path.GetFileName(targetFile);
             string content = await File.ReadAllTextAsync(targetFile);
             if (content.Length > 30000)
@@ -241,6 +260,12 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
+            if (!Directory.Exists(Path.Combine(projPath, ".git")))
+            {
+                UcGeminiSidebar?.ShowStatusMessage("Kein Git-Repository");
+                return;
+            }
+
             string status = await RunGitCommandSilentAsync(projPath, "status --short");
             string diff = await RunGitCommandSilentAsync(projPath, "diff");
 
@@ -293,32 +318,19 @@ public sealed partial class MainWindow : Window
 
     private static async Task<string> RunGitCommandSilentAsync(string workingDir, string arguments)
     {
-        return await Task.Run(() =>
+        try
         {
-            try
+            var psi = new ProcessStartInfo("git", arguments)
             {
-                using var p = new Process();
-                p.StartInfo = new ProcessStartInfo
-                {
-                    FileName = "git",
-                    Arguments = arguments,
-                    WorkingDirectory = workingDir,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    StandardOutputEncoding = Encoding.UTF8
-                };
-                p.Start();
-                string output = p.StandardOutput.ReadToEnd();
-                p.WaitForExit(3000);
-                return output;
-            }
-            catch
-            {
-                return string.Empty;
-            }
-        });
+                WorkingDirectory = workingDir
+            };
+            var res = await Helpers.ProcessRunner.RunAsync(psi, TimeSpan.FromSeconds(4));
+            return res.ExitCode == 0 ? res.StandardOutput : string.Empty;
+        }
+        catch
+        {
+            return string.Empty;
+        }
     }
 
     private async void UcGeminiSidebar_ExpandSplitRequested(object? sender, EventArgs e)
