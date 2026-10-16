@@ -33,7 +33,6 @@ public sealed partial class MainWindow : Window
         ActiveTerminal?.ConPTYTerm?.WriteToTerm("\x03");
     }
 
-
     private bool _isUpdatingTglAutoReflexion = false;
 
     private void TglAutoReflexion_Click(object sender, RoutedEventArgs e)

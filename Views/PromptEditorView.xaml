@@ -45,28 +45,26 @@
                         <RowDefinition Height="Auto" /> <!-- Integrierte Aktionsleiste -->
                     </Grid.RowDefinitions>
 
-                    <!-- Row 0: Staged Attachments & Gemini Context -->
-                    <StackPanel Grid.Row="0" Margin="14,10,14,0" Orientation="Horizontal" Spacing="8">
-                        <ItemsControl x:Name="AttachmentStagingControl" x:FieldModifier="public" Visibility="Collapsed">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <StackPanel Orientation="Horizontal" Spacing="8" />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Border Background="{StaticResource AgySurfaceSubtle}" BorderBrush="{StaticResource AgyBorderFaint}" BorderThickness="1" CornerRadius="{StaticResource AgyRadiusMd}" Padding="4,4,8,4">
-                                        <StackPanel Orientation="Horizontal" Spacing="6">
-                                            <Button Style="{StaticResource AgyBorderlessButtonStyle}" Width="18" Height="18" Click="BtnRemoveAttachment_Click" Tag="{Binding FilePath}" ToolTipService.ToolTip="Datei-Anhang entfernen">
-                                                <ImageIcon Source="ms-appx:///Assets/Icons/x.svg" Width="10" Height="10" Foreground="{StaticResource AgyTextSecondary}" />
-                                            </Button>
-                                            <TextBlock Text="{Binding FileName}" FontSize="{StaticResource AgyFontSizeCaption}" Foreground="{StaticResource AgyTextSecondary}" VerticalAlignment="Center" MaxWidth="150" TextTrimming="CharacterEllipsis" />
-                                        </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </StackPanel>
+                    <!-- Row 0: Staged Attachments -->
+                    <ItemsControl x:Name="AttachmentStagingControl" x:FieldModifier="public" Grid.Row="0" Margin="14,10,14,0" Visibility="Collapsed">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" Spacing="8" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border Background="{StaticResource AgySurfaceSubtle}" BorderBrush="{StaticResource AgyBorderFaint}" BorderThickness="1" CornerRadius="{StaticResource AgyRadiusMd}" Padding="4,4,8,4">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <Button Style="{StaticResource AgyBorderlessButtonStyle}" Width="18" Height="18" Click="BtnRemoveAttachment_Click" Tag="{Binding FilePath}" ToolTipService.ToolTip="Datei-Anhang entfernen">
+                                            <ImageIcon Source="ms-appx:///Assets/Icons/x.svg" Width="10" Height="10" Foreground="{StaticResource AgyTextSecondary}" />
+                                        </Button>
+                                        <TextBlock Text="{Binding FileName}" FontSize="{StaticResource AgyFontSizeCaption}" Foreground="{StaticResource AgyTextSecondary}" VerticalAlignment="Center" MaxWidth="150" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
 
                     <!-- Row 1: Chat Input TextBox -->
                     <TextBox x:Name="TxtChatInput" x:FieldModifier="public" Grid.Row="1"

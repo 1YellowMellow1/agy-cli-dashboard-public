@@ -21,78 +21,36 @@ public static class AutoReflectionManager
 
     private static string? _cachedPromptTemplate = null;
     private static DateTime _promptTemplateLastWrite = DateTime.MinValue;
-    private static readonly object _templateLock = new();
+    private static readonly System.Threading.Lock _templateLock = new();
 
     private const string FallbackPromptTemplate =
-        "[Prüfe deine letzte Arbeit adaptiv nach Risiko, Aufwand\n" +
-        "und erbrachter Verifikation:\n" +
+        "[Prüfe deine letzte Arbeit adaptiv nach Risiko, Aufwand und erbrachter Verifikation:\n" +
         "- Kein Check (Stufe 1):\n" +
-        "  * Ausschließlich bei reinen Dokumentations-, Text-,\n" +
-        "    Kommentar-, Asset- oder Konfigurationsänderungen\n" +
-        "    (0 Quellcode-Dateien geändert).\n" +
-        "- Einzelcheck ohne Subagent (Stufe 2 – Schnell-Modus):\n" +
-        "  * Geringer Aufwand (<= 2 Quellcode-Dateien und <= 80\n" +
-        "    Zeilen Diff, ODER reine UI/Styles/Markup bis 80 Zeilen,\n" +
-        "    keine Concurrency-Konstrukte im Diff).\n" +
-        "  * Verifiziere per schnellem Build/Syntaxcheck oder\n" +
-        "    präzisem Selbstcheck in 1–3 Sätzen – strikt OHNE\n" +
-        "    Subagent (spart Zeit und Tokens)!\n" +
-        "- 1 Subagent (Stufe 3 – Sicherheits-Audit für Logik):\n" +
-        "  * Mittlerer Aufwand (ab 3 Quellcode-Dateien ODER > 80\n" +
-        "    Zeilen Logik ODER Concurrency/Locks/PInvoke im Diff).\n" +
-        "  * VOR der finalen Antwort zwingend genau 1 neutralen\n" +
-        "    Subagenten (Read-Only Code Auditor) beauftragen.\n" +
-        "    Ein Compiler-Build ersetzt niemals das 4-Augen-Audit!\n" +
-        "  * Diff-Mitgabe: Gib dem Auditor direkt die Liste der\n" +
-        "    geänderten Dateien und den kompakten 'git diff' mit,\n" +
-        "    damit er sofort ohne Suchaufwand prüfen kann.\n" +
-        "  * Zweistufige Fehlerbewertung: Der Auditor bewertet Funde\n" +
-        "    strikt zweistufig: Blocker (Kritisch/Regression/Leak –\n" +
-        "    zwingend vor Abschluss beheben) vs. Hinweis (Kosmetik/\n" +
-        "    Style/Optional – blockiert den Abschluss nicht).\n" +
+        "  * Ausschließlich bei reinen Dokumentations-, Text-, Kommentar-, Asset- oder Konfigurationsänderungen (0 Quellcode-Dateien geändert).\n" +
+        "- Einzelcheck ohne Subagent (Stufe 2 – Schnell-Modus für Kleinigkeiten):\n" +
+        "  * Geringer Aufwand (<= 2 Quellcode-Dateien und <= 80 Zeilen Diff, ODER reine UI/Styles/Markup bis 80 Zeilen, keine Concurrency-Konstrukte im Diff).\n" +
+        "  * Verifiziere per schnellem Build/Syntaxcheck oder präzisem Selbstcheck in 1–3 Sätzen – strikt OHNE Subagent (spart Zeit und Tokens)!\n" +
+        "- 1 Subagent (Stufe 3 – Sicherheits-Audit für echte Logik):\n" +
+        "  * Mittlerer Aufwand (ab 3 Quellcode-Dateien ODER > 80 Zeilen Logik ODER Concurrency/Locks/PInvoke im Diff).\n" +
+        "  * VOR der finalen Antwort zwingend genau 1 neutralen Subagenten (Read-Only Code Auditor) beauftragen. Ein reiner Compiler-Build ersetzt bei echter Logik niemals das Vier-Augen-Audit!\n" +
+        "  * Diff-Mitgabe: Gib dem Auditor im Prompt direkt die Liste der geänderten Dateien und den kompakten 'git diff' mit (bei sehr großen Diffs die Dateiliste), damit er sofort ohne Dateisystem-Suchaufwand prüfen kann.\n" +
+        "  * Zweistufige Fehlerbewertung: Der Auditor bewertet Funde strikt zweistufig: Blocker (Kritisch/Regression/Leak/Logikfehler – zwingend vor Abschluss zu beheben) vs. Hinweis (Kosmetik/Style/Optional – blockiert den Abschluss nicht).\n" +
         "- Schwarm (Stufe 4 – Systemweites Schwarm-Audit):\n" +
-        "  * Hoher Aufwand (komplexe Architektur, systemweite\n" +
-        "    Refactorings, >= 5 Dateien oder > 150 Zeilen über\n" +
-        "    mehrere Kernmodule). Beauftrage parallele neutrale\n" +
-        "    Subagents mit geteiltem Fokus, Diff-Mitgabe und\n" +
-        "    zweistufiger Fehlerbewertung.\n\n" +
-        "- DIFF-BEWERTUNG STATT DATEINAMEN: Maßgeblich ist nur, WAS\n" +
-        "  im Diff geändert wurde. Tauchen in den geänderten Zeilen\n" +
-        "  keine Concurrency-Primitiven (lock, Semaphore, unmanaged\n" +
-        "  Speicher, P/Invoke) auf, ist bei kleinen Änderungen\n" +
-        "  (<= 2 Dateien, <= 80 Zeilen) Stufe 2 die richtige Wahl.\n" +
-        "- FEHLER- & RANDFALL-CHECK: Prüfe Änderungen auf funktionale\n" +
-        "  Fehler, Null-Checks, Randfälle, Exception-Handling.\n" +
-        "- WISSENS- & REGRESSIONS-GUARD: Prüfe zwingend, ob durch\n" +
-        "  die Änderung bestehende Features beeinträchtigt wurden\n" +
-        "  oder dokumentierte historische Fehler aus docs/knowledge.md\n" +
-        "  oder docs/protocol.md erneut aufgetreten sind.\n" +
-        "- ASYNCHRONE TASKS / WAKEUPS: Wurdest du lediglich durch\n" +
-        "  einen fertiggestellten Hintergrund-Task (z. B. Build,\n" +
-        "  PM2-Restart) ohne neue Codeänderungen geweckt, entfällt\n" +
-        "  der gesamte Abschlussblock vollständig.\n" +
-        "(Kein kosmetisches Nitpicking. Korrigiere Fehler sofort (go).)\n\n" +
-        "Beende deine finale Antwort verbindlich mit dem 4-teiligen\n" +
-        "Abschlussblock in exakt dieser Reihenfolge (nur EINE\n" +
-        "Trennlinie ganz am Anfang):\n" +
+        "  * Hoher Aufwand (komplexe Architektur, systemweite Refactorings, >= 5 Dateien oder > 150 Zeilen über mehrere Kernmodule). Beauftrage parallele neutrale Subagents mit geteiltem Fokus, Diff-Mitgabe und zweistufiger Fehlerbewertung.\n\n" +
+        "- DIFF-BEWERTUNG STATT DATEINAMEN: Maßgeblich ist ausschließlich, WAS im Diff geändert wurde. Tauchen in den geänderten Zeilen keine echten Concurrency-Primitiven (lock, Semaphore, Interlocked, unmanaged Speicher, P/Invoke) auf, ist bei kleinen Änderungen (<= 2 Dateien, <= 80 Zeilen) Stufe 2 die vorgesehene Wahl.\n" +
+        "- FEHLER- & RANDFALL-CHECK: Prüfe die Änderungen auf funktionale Fehler, Null-Checks, Randfälle, Exception-Handling und neue Bugs.\n" +
+        "- WISSENS- & REGRESSIONS-GUARD: Prüfe zwingend, ob durch die Änderung bestehende Features beeinträchtigt wurden oder dokumentierte historische Fehler aus docs/knowledge.md oder docs/protocol.md erneut aufgetreten sind.\n" +
+        "- ASYNCHRONE TASKS / WAKEUPS: Wurdest du lediglich durch einen fertiggestellten Hintergrund-Task (z. B. Build, PM2-Restart) ohne neue Codeänderungen geweckt, entfällt der gesamte Abschlussblock vollständig.\n" +
+        "(Kein kosmetisches Nitpicking. Korrigiere berechtigte Fehler sofort (go).)\n\n" +
+        "Beende deine finale Antwort verbindlich mit dem einheitlichen 4-teiligen Abschlussblock in exakt dieser Reihenfolge (nur EINE Trennlinie ganz am Anfang):\n" +
         "---\n" +
         "1. Auto-Reflexion mit der zutreffenden Aufwandstufe:\n" +
-        "   - Stufe 1 (Doku/Analyse/Kein Code):\n" +
-        "     \"🔍 **Auto-Reflexion:** Übersprungen\"\n" +
-        "     (bzw. \"🔍 **Auto-Reflexion (Kein Check):** Prüfung übersprungen – keine Codeänderungen\")\n" +
-        "   - Stufe 2 (Schnell-Modus):\n" +
-        "     \"🔍 **Auto-Reflexion:** Gering (0 Fehler)\"\n" +
-        "     (bzw. \"🔍 **Auto-Reflexion:** Gering (X Fehler behoben)\")\n" +
-        "   - Stufe 3 (Sicherheits-Audit):\n" +
-        "     \"🔍 **Auto-Reflexion:** Freigabe (0 Blocker im 4-Augen-Audit)\"\n" +
-        "     (bzw. \"🔍 **Auto-Reflexion:** X Blocker behoben (<Kurzhinweis>)\")\n" +
-        "   - Stufe 4 (Schwarm):\n" +
-        "     \"🔍 **Auto-Reflexion:** Hoch (0 Blocker im Schwarm-Audit)\"\n" +
-        "     (bzw. \"🔍 **Auto-Reflexion:** X Blocker behoben (<Kurzhinweis>)\")\n" +
+        "   - Stufe 1 (Doku/Analyse/Kein Code): \"🔍 **Auto-Reflexion:** Übersprungen\" (bzw. \"🔍 **Auto-Reflexion (Kein Check):** Prüfung übersprungen – keine Codeänderungen\")\n" +
+        "   - Stufe 2 (Schnell-Modus): \"🔍 **Auto-Reflexion:** Gering (0 Fehler)\" (bzw. \"🔍 **Auto-Reflexion:** Gering (X Fehler behoben)\")\n" +
+        "   - Stufe 3 (Sicherheits-Audit): \"🔍 **Auto-Reflexion:** Freigabe (0 Blocker im 4-Augen-Audit)\" (bzw. \"🔍 **Auto-Reflexion:** X Blocker behoben (<Kurzhinweis>)\")\n" +
+        "   - Stufe 4 (Schwarm): \"🔍 **Auto-Reflexion:** Hoch (0 Blocker im Schwarm-Audit)\" (bzw. \"🔍 **Auto-Reflexion:** X Blocker behoben (<Kurzhinweis>)\")\n" +
         "2. Freigabe-Status (Ampel):\n" +
-        "   \"🚦 **Freigabe-Status:** 🔴 **'go' erforderlich**\" |\n" +
-        "   \"🟢 **'go' ausgeführt**\" | \"🟢 **Nicht erforderlich**\" |\n" +
-        "   \"🟡 **'deploy' erforderlich**\"\n" +
+        "   \"🚦 **Freigabe-Status:** 🔴 **'go' erforderlich**\" | \"🟢 **'go' ausgeführt**\" | \"🟢 **Nicht erforderlich**\" | \"🟡 **'deploy' erforderlich**\"\n" +
         "3. Zusammenfassung (Allerletzte Zeile):\n" +
         "   \"💡  **Einfach gesagt: <Text>** (<DD.MM.YYYY, HH:mm:ss Uhr>)\"{MODIFIED_FILES_BLOCK}]";
 
@@ -193,53 +151,57 @@ public static class AutoReflectionManager
     public static string GetDeterministicRiskDirective(IEnumerable<string>? files, string? projectCwd = null)
     {
         if (files == null) return string.Empty;
-        var list = files.Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f.Trim()).ToList();
+        var list = files.Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f.Trim().Replace('\\', '/')).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         if (list.Count == 0) return string.Empty;
 
         var codeExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             ".cs", ".go", ".ts", ".js", ".py", ".rs", ".c", ".cpp", ".java", ".kt", ".swift", ".rb", ".php",
-            ".tsx", ".jsx", ".vue", ".svelte", ".razor", ".proto", ".sql", ".prisma"
+            ".tsx", ".jsx", ".vue", ".svelte", ".razor", ".proto", ".sql", ".prisma",
+            ".ps1", ".sh", ".cmd", ".bat", ".csproj", ".targets", ".props", ".slnx"
+        };
+
+        var uiMarkupExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".xaml", ".css", ".scss", ".less", ".html"
         };
 
         int codeCount = 0;
+        int uiCount = 0;
         foreach (var f in list)
         {
             string ext = Path.GetExtension(f);
             if (codeExts.Contains(ext)) codeCount++;
+            else if (uiMarkupExts.Contains(ext)) uiCount++;
         }
 
-        // Versuche Git-Diff-Zeilen zu ermitteln, falls projectCwd vorhanden
+        // STUFE 1 (Kein Check): Greift IMMER und NUR DANN, wenn 0 Code- und 0 UI-Dateien betroffen sind (unabhängig von der Zeilenanzahl!)
+        if (codeCount == 0 && uiCount == 0)
+        {
+            return "\n\n[AUFWAND-CHECK: KEIN CHECK NÖTIG (Stufe 1). Grund: Ausschließlich Dokumentations-, Text-, Asset- oder Konfigurationsdateien geändert ('🔍 **Auto-Reflexion:** Übersprungen').]";
+        }
+
         int totalChangedLines = -1;
         bool hasConcurrency = false;
+        var matchedInGit = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        const string ConcurrencyPattern = @"(?i)(?:\b(?:lock\s*\(|System\.Threading\.Lock\b|SemaphoreSlim|Interlocked\.|Monitor\.|ReaderWriterLockSlim|Channel<|BlockingCollection<|ConcurrentDictionary<|Task\.Run\b|Parallel\.For|DllImport|PInvoke|AllocHGlobal|SetWindowLong|sync\.(?:Mutex|RWMutex|WaitGroup|Once)|SharedArrayBuffer|Atomics\.|async-mutex|(?:threading|asyncio)\.(?:Lock|Semaphore|Event)|tokio::sync::Mutex|BackgroundWorker)\b|\.EnterScope\s*\(|\bchan\s*<-\s*|\bchan\s+(?:\w|\*|\[)|\bgo\s+(?:func\b|[a-zA-Z_]\w*\s*\()|\bnew\s+(?:Shared)?Worker\s*\()";
 
         if (!string.IsNullOrWhiteSpace(projectCwd) && Directory.Exists(Path.Combine(projectCwd, ".git")))
         {
             try
             {
-                string output = RunGitCommandSafe(projectCwd, "diff --numstat HEAD", 500);
-
+                string output = RunGitCommandSafe(projectCwd, "diff --numstat HEAD", 800);
                 if (string.IsNullOrWhiteSpace(output))
-                {
-                    // Fallback 1: Wurde im aktuellen Turn committet? Prüfe HEAD~1 gegen HEAD
-                    output = RunGitCommandSafe(projectCwd, "diff --numstat HEAD~1 HEAD", 500);
-                }
-
+                    output = RunGitCommandSafe(projectCwd, "diff --numstat HEAD~1 HEAD", 800);
                 if (string.IsNullOrWhiteSpace(output))
-                {
-                    // Fallback 2: Ungestagete Änderungen
-                    output = RunGitCommandSafe(projectCwd, "diff --numstat", 500);
-                }
-
+                    output = RunGitCommandSafe(projectCwd, "diff --numstat", 800);
                 if (string.IsNullOrWhiteSpace(output))
-                {
-                    // Fallback 3: Multi-Commit Turn-History (bis HEAD~5)
-                    output = RunGitCommandSafe(projectCwd, "diff --numstat HEAD~5 HEAD", 500);
-                }
+                    output = RunGitCommandSafe(projectCwd, "diff --numstat HEAD~5 HEAD", 800);
 
+                int sum = 0;
                 if (!string.IsNullOrWhiteSpace(output))
                 {
-                    int sum = 0;
                     foreach (var line in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
                     {
                         var parts = line.Split('\t');
@@ -256,39 +218,70 @@ public static class AutoReflectionManager
                                     if (arrowParts.Length > 1) fName = arrowParts[1].Trim();
                                 }
                             }
-                            if (list.Any(x => fName.Equals(x, StringComparison.OrdinalIgnoreCase) ||
-                                              fName.EndsWith("/" + x, StringComparison.OrdinalIgnoreCase) ||
-                                              x.EndsWith("/" + fName, StringComparison.OrdinalIgnoreCase)))
+                            var matchedItem = list.FirstOrDefault(x =>
+                                fName.Equals(x, StringComparison.OrdinalIgnoreCase) ||
+                                fName.EndsWith("/" + x, StringComparison.OrdinalIgnoreCase) ||
+                                x.EndsWith("/" + fName, StringComparison.OrdinalIgnoreCase));
+
+                            if (matchedItem != null)
                             {
-                                int a = 0, d = 0;
-                                int.TryParse(parts[0], out a);
-                                int.TryParse(parts[1], out d);
+                                matchedInGit.Add(matchedItem);
+                                int.TryParse(parts[0], out int a);
+                                int.TryParse(parts[1], out int d);
                                 sum += (a + d);
                             }
                         }
                     }
-                    if (sum > 0) totalChangedLines = sum;
-                    else if (!string.IsNullOrWhiteSpace(output)) totalChangedLines = 0;
                 }
 
-                // Check Concurrency in Diff (inklusive gelöschter Synchronisationsprimitive)
-                string diffOut = RunGitCommandSafe(projectCwd, "diff -U0 HEAD", 500);
-                if (string.IsNullOrWhiteSpace(diffOut))
+                // Schlupfloch schließen: Neue (untracked) Dateien sind nicht in 'git diff' enthalten -> Zeilen & Concurrency direkt aus Datei lesen
+                foreach (var f in list)
                 {
-                    diffOut = RunGitCommandSafe(projectCwd, "diff -U0 HEAD~1 HEAD", 500);
-                }
-
-                foreach (var dLine in diffOut.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-                {
-                    if ((dLine.StartsWith("+") || dLine.StartsWith("-")) && !dLine.StartsWith("+++") && !dLine.StartsWith("---"))
+                    if (!matchedInGit.Contains(f))
                     {
-                        string codeLine = dLine.Substring(1).Trim();
-                        if (codeLine.StartsWith("//") || codeLine.StartsWith("/*") || codeLine.StartsWith("*") || codeLine.StartsWith("#")) continue;
-
-                        if (Regex.IsMatch(codeLine, @"(?i)(?:\b(?:lock\s*\(|SemaphoreSlim|Interlocked\.|Monitor\.|ReaderWriterLockSlim|Channel<|BlockingCollection<|ConcurrentDictionary<|DllImport|PInvoke|AllocHGlobal|SetWindowLong|sync\.(?:Mutex|RWMutex|WaitGroup|Once)|SharedArrayBuffer|Atomics\.|async-mutex|(?:threading|asyncio)\.(?:Lock|Semaphore|Event)|tokio::sync::Mutex|BackgroundWorker)\b|\bchan\s*<-\s*|\bchan\s+(?:\w|\*|\[)|\bgo\s+(?:func\b|[a-zA-Z_]\w*\s*\()|\bnew\s+(?:Shared)?Worker\s*\()"))
+                        string fullPath = Path.IsPathRooted(f) ? f : Path.Combine(projectCwd, f);
+                        if (File.Exists(fullPath))
                         {
-                            hasConcurrency = true;
-                            break;
+                            var fileLines = ReadAllLinesShared(fullPath);
+                            sum += fileLines.Length;
+                            if (!hasConcurrency && codeCount > 0)
+                            {
+                                foreach (var fl in fileLines)
+                                {
+                                    string trimmed = fl.Trim();
+                                    if (trimmed.StartsWith("//") || trimmed.StartsWith("/*") || trimmed.StartsWith("*") || trimmed.StartsWith("#")) continue;
+                                    if (Regex.IsMatch(trimmed, ConcurrencyPattern))
+                                    {
+                                        hasConcurrency = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (sum > 0) totalChangedLines = sum;
+
+                // Concurrency-Prüfung im Git-Diff (nur wenn echter Code geändert wurde)
+                if (!hasConcurrency && codeCount > 0)
+                {
+                    string diffOut = RunGitCommandSafe(projectCwd, "diff -U0 HEAD", 800);
+                    if (string.IsNullOrWhiteSpace(diffOut))
+                        diffOut = RunGitCommandSafe(projectCwd, "diff -U0 HEAD~1 HEAD", 800);
+
+                    foreach (var dLine in diffOut.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        if ((dLine.StartsWith("+") || dLine.StartsWith("-")) && !dLine.StartsWith("+++") && !dLine.StartsWith("---"))
+                        {
+                            string codeLine = dLine.Substring(1).Trim();
+                            if (codeLine.StartsWith("//") || codeLine.StartsWith("/*") || codeLine.StartsWith("*") || codeLine.StartsWith("#")) continue;
+
+                            if (Regex.IsMatch(codeLine, ConcurrencyPattern))
+                            {
+                                hasConcurrency = true;
+                                break;
+                            }
                         }
                     }
                 }
@@ -296,47 +289,24 @@ public static class AutoReflectionManager
             catch { }
         }
 
-        // TIER 1: Rein nicht-funktionaler Code oder minimale Änderung (<= 10 Zeilen)
-        if (totalChangedLines == 0 || (codeCount == 0 && (totalChangedLines < 0 || totalChangedLines <= 10)))
-        {
-            return "\n\n[AUFWAND-CHECK: KEIN CHECK NÖTIG (Stufe 1)\n" +
-                   "Grund: Nur Doku-, Text-, Style- oder Konfigurationsdateien\n" +
-                   "geändert ('🔍 **Auto-Reflexion:** Übersprungen').]";
-        }
-
-        // TIER 4: Schwarm
-        if (codeCount >= 5 || (totalChangedLines > 150))
+        // STUFE 4: Schwarm (ab 5 Code-Dateien oder > 150 geänderten Code-/UI-Zeilen)
+        if (codeCount >= 5 || totalChangedLines > 150)
         {
             string linesInfo = totalChangedLines > 0 ? $"{totalChangedLines} Zeilen in " : "";
-            return $"\n\n[AUFWAND-CHECK: HOHER AUFWAND (Schwarm)\n" +
-                   $"Grund: Umfangreiche Änderung ({linesInfo}{list.Count} Datei(en)).\n" +
-                   "DIREKTIVE: Beauftrage parallele neutrale Subagents mit\n" +
-                   "geteiltem Fokus (Schwarm-Audit) und schließe mit Stufe 4\n" +
-                   "('🔍 **Auto-Reflexion:** Hoch (0 Blocker im Schwarm-Audit)') ab.]";
+            return $"\n\n[AUFWAND-CHECK: HOHER AUFWAND (Schwarm)\nGrund: Umfangreiche Änderung ({linesInfo}{list.Count} Datei(en)).\nDIREKTIVE: Beauftrage parallele neutrale Subagents mit geteiltem Fokus (Schwarm-Audit) und schließe mit Stufe 4 ('🔍 **Auto-Reflexion:** Hoch (0 Blocker im Schwarm-Audit)') ab.]";
         }
 
-        // TIER 2: Einzelcheck ohne Subagent (Schnell-Modus für <= 2 Code-Dateien und <= 80 Zeilen ohne Concurrency, oder UI/Markup <= 80 Zeilen)
-        if ((codeCount <= 2 && (totalChangedLines < 0 || totalChangedLines <= 80) && !hasConcurrency) ||
-            (codeCount == 0 && totalChangedLines <= 80 && !hasConcurrency))
+        // STUFE 2: Schnell-Modus ohne Subagent (NUR wenn Zeilenanzahl bekannt (> 0 und <= 80), keine Concurrency, und <= 2 Code-Dateien bzw. reine UI)
+        if (!hasConcurrency && totalChangedLines > 0 && totalChangedLines <= 80 &&
+            ((codeCount > 0 && codeCount <= 2) || (codeCount == 0 && uiCount > 0)))
         {
-            string linesInfo = totalChangedLines > 0 ? $"{totalChangedLines} Zeilen in " : "";
-            return $"\n\n[AUFWAND-CHECK: GERINGER AUFWAND (Einzelcheck ohne Subagent)\n" +
-                   $"Grund: Überschaubare Änderung ({linesInfo}{list.Count} Datei(en),\n" +
-                   "keine Concurrency-Eingriffe im Diff).\n" +
-                   "DIREKTIVE: KEIN Subagent erforderlich! Verifiziere per\n" +
-                   "Schnell-Modus (Build/Syntax oder 1–3 Sätze Selbstprüfung)\n" +
-                   "und schließe mit Stufe 2 ('🔍 **Auto-Reflexion:** Gering (0 Fehler)') ab.]";
+            return $"\n\n[AUFWAND-CHECK: GERINGER AUFWAND (Einzelcheck ohne Subagent)\nGrund: Überschaubare Änderung ({totalChangedLines} Zeilen in {list.Count} Datei(en), keine Concurrency-Eingriffe im Diff).\nDIREKTIVE: KEIN Subagent erforderlich! Verifiziere die Änderungen im Schnell-Modus (Build-/Syntaxcheck oder 1–3 Sätze Selbstprüfung) und schließe mit Stufe 2 ('🔍 **Auto-Reflexion:** Gering (0 Fehler)') ab.]";
         }
 
-        // TIER 3: 1 Subagent (Sicherheits-Audit für echte Logik)
-        string concurrencyReason = hasConcurrency ? " (inkl. Concurrency-Eingriff)" : "";
+        // STUFE 3: 1 Subagent (Sicherheits-Audit für echte Logik, Concurrency oder wenn Zeilenanzahl wegen Git-Timeout/Löschung unbekannt ist)
+        string concurrencyReason = hasConcurrency ? " (inkl. Concurrency-Eingriff im Diff)" : "";
         string linesReason = totalChangedLines > 0 ? $"{totalChangedLines} Zeilen in " : "";
-        return $"\n\n[AUFWAND-CHECK: MITTLERER AUFWAND (1 Subagent)\n" +
-               $"Grund: Signifikanter Umfang ({linesReason}{list.Count} Datei(en){concurrencyReason}).\n" +
-               "DIREKTIVE: Beauftrage genau 1 neutralen Subagenten\n" +
-               "(Read-Only Code Auditor) mit dem aktuellen Arbeitsstand\n" +
-               "und schließe nach dem Audit mit Stufe 3\n" +
-               "('🔍 **Auto-Reflexion:** Freigabe (0 Blocker im 4-Augen-Audit)') ab.]";
+        return $"\n\n[AUFWAND-CHECK: MITTLERER AUFWAND (1 Subagent)\nGrund: Signifikanter Änderungsumfang ({linesReason}{list.Count} Datei(en){concurrencyReason}).\nDIREKTIVE: Beauftrage genau 1 neutralen Subagenten (Read-Only Code Auditor) mit dem aktuellen Arbeitsstand und schließe nach dem Audit mit Stufe 3 ('🔍 **Auto-Reflexion:** Freigabe (0 Blocker im 4-Augen-Audit)') ab.]";
     }
 
     /// <summary>
@@ -658,7 +628,7 @@ public static class AutoReflectionManager
 
     private static DateTime _globalIgnoreLastWrite = DateTime.MinValue;
     private static ReflectionIgnoreConfig _cachedGlobalConfig = new();
-    private static readonly object _globalConfigLock = new();
+    private static readonly System.Threading.Lock _globalConfigLock = new();
 
     private static readonly ConcurrentDictionary<string, (DateTime LastWrite, HashSet<string> Files, List<string> PathPatterns)> _projectIgnoreCache = new(StringComparer.OrdinalIgnoreCase);
 
@@ -719,6 +689,8 @@ public static class AutoReflectionManager
                 sb.AppendLine("docs/error-tracker.json");
                 sb.AppendLine("docs/fehlerhistorie.md");
                 sb.AppendLine("docs/error-reports/");
+                sb.AppendLine("_archive/");
+                sb.AppendLine("scripts/right_loop_lab.py");
                 sb.AppendLine();
                 sb.AppendLine("# Temporäre Logs & Auswertungen");
                 sb.AppendLine("*.log");
@@ -1104,7 +1076,7 @@ public static class AutoReflectionManager
 
         string shell = hasPwsh ? "pwsh" : "powershell";
         string scriptPath = GlobalHookScriptPath.Replace('\\', '/');
-        return $"{shell} -NoProfile -ExecutionPolicy Bypass -File {scriptPath}";
+        return $"{shell} -NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\"";
     }
 
     private static void EnsureHookInConfigFile(string configPath)
@@ -1146,17 +1118,22 @@ public static class AutoReflectionManager
                 string existing = File.ReadAllText(configPath);
                 bool needsUpdate = false;
 
+                string escapedCmd = hookCmd.Replace("\"", "\\\"");
+
                 if (!existing.Contains("auto-reflection", StringComparison.OrdinalIgnoreCase) &&
                     !existing.Contains("auto_reflection", StringComparison.OrdinalIgnoreCase))
                 {
                     needsUpdate = true;
                 }
-                else if (existing.Contains("%USERPROFILE%", StringComparison.OrdinalIgnoreCase) ||
-                         existing.Contains("\\\"%USERPROFILE%", StringComparison.OrdinalIgnoreCase) ||
-                         existing.Contains("-File \\\"", StringComparison.OrdinalIgnoreCase) ||
-                         existing.Contains("-File \"", StringComparison.OrdinalIgnoreCase))
+                else if (existing.Contains(hookCmd, StringComparison.OrdinalIgnoreCase) ||
+                         existing.Contains(escapedCmd, StringComparison.OrdinalIgnoreCase))
                 {
-                    // Fix outdated/broken quoting command
+                    // Befehl mit gequotetem Pfad ist bereits aktuell und gültig
+                    needsUpdate = false;
+                }
+                else
+                {
+                    // Fix outdated/broken quoting command oder abweichender Befehl
                     needsUpdate = true;
                 }
 

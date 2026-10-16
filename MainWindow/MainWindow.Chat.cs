@@ -20,7 +20,7 @@ public sealed partial class MainWindow : Window
 
     private static readonly System.Threading.SemaphoreSlim _dashboardChatConfigLock = new(1, 1);
 
-    private sealed record DashboardChatConfigCacheEntry(string SelectedModel, bool? IsAutoReflexionEnabled, string? AutoReflexionEngine);
+    private sealed record DashboardChatConfigCacheEntry(string SelectedModel, bool? IsAutoReflexionEnabled);
 
     internal static string SanitizePersistedModelName(string? model)
     {
@@ -55,13 +55,7 @@ public sealed partial class MainWindow : Window
             {
                 isAutoReflexion = autoElem.GetBoolean();
             }
-            string? autoEngine = null;
-            if (doc.RootElement.TryGetProperty("AutoReflexionEngine", out JsonElement engineElem) &&
-                engineElem.ValueKind == JsonValueKind.String)
-            {
-                autoEngine = engineElem.GetString();
-            }
-            return new DashboardChatConfigCacheEntry(selectedModel, isAutoReflexion, autoEngine);
+            return new DashboardChatConfigCacheEntry(selectedModel, isAutoReflexion);
         });
     }
 
@@ -100,7 +94,7 @@ public sealed partial class MainWindow : Window
         return _projectSettings?.LastSelectedProject;
     }
 
-    private async Task UpdateDashboardChatConfigAsync(string convId, string? newModel = null, bool? newAutoReflexion = null, string? newAutoReflexionEngine = null)
+    private async Task UpdateDashboardChatConfigAsync(string convId, string? newModel = null, bool? newAutoReflexion = null)
     {
         if (string.IsNullOrWhiteSpace(convId)) return;
         await _dashboardChatConfigLock.WaitAsync();
@@ -112,11 +106,9 @@ public sealed partial class MainWindow : Window
 
             var openTerm = _terminalSessions.FirstOrDefault(t => string.Equals(t.ConversationId, convId, StringComparison.OrdinalIgnoreCase));
             bool? effectiveAutoReflexion = newAutoReflexion ?? openTerm?.IsAutoReflexionEnabled;
-            string? effectiveEngine = newAutoReflexionEngine ?? openTerm?.AutoReflexionEngine;
 
             string selectedModel = SanitizePersistedModelName(newModel);
             bool isAutoReflexion = effectiveAutoReflexion ?? GetProjectAutoReflexionDefault(ResolveProjectNameForConversation(convId));
-            string autoEngine = !string.IsNullOrWhiteSpace(effectiveEngine) ? effectiveEngine : "cli";
 
             if (File.Exists(path))
             {
@@ -134,24 +126,17 @@ public sealed partial class MainWindow : Window
                     {
                         isAutoReflexion = autoElem.GetBoolean();
                     }
-                    if (string.IsNullOrWhiteSpace(newAutoReflexionEngine) &&
-                        doc.RootElement.TryGetProperty("AutoReflexionEngine", out JsonElement engElem) &&
-                        engElem.ValueKind == JsonValueKind.String)
-                    {
-                        string? readEng = engElem.GetString();
-                        if (!string.IsNullOrWhiteSpace(readEng)) autoEngine = readEng;
-                    }
                 }
                 catch (Exception readEx)
                 {
                     // Gespeicherten Schalter nicht blind mit dem Projekt-Default überschreiben.
                     TelemetryLogger.Log($"[AutoReflexion] dashboard_chat.json unlesbar (convId: '{convId}'): {readEx.Message}");
-                    if (!effectiveAutoReflexion.HasValue && string.IsNullOrWhiteSpace(newAutoReflexionEngine)) return;
+                    if (!effectiveAutoReflexion.HasValue) return;
                 }
             }
 
-            TelemetryLogger.Log($"[AutoReflexion] Schreibe dashboard_chat.json (convId: '{convId}', IsAutoReflexionEnabled={isAutoReflexion}, AutoReflexionEngine='{autoEngine}', explizit={newAutoReflexion.HasValue}, openTab={openTerm != null})");
-            var data = new { SelectedModel = selectedModel, IsAutoReflexionEnabled = isAutoReflexion, AutoReflexionEngine = autoEngine };
+            TelemetryLogger.Log($"[AutoReflexion] Schreibe dashboard_chat.json (convId: '{convId}', IsAutoReflexionEnabled={isAutoReflexion}, explizit={newAutoReflexion.HasValue}, openTab={openTerm != null})");
+            var data = new { SelectedModel = selectedModel, IsAutoReflexionEnabled = isAutoReflexion };
             await WriteAllTextAtomicAsync(path, JsonSerializer.Serialize(data));
             Services.FileTimestampCache.Invalidate(path);
         }
@@ -179,31 +164,6 @@ public sealed partial class MainWindow : Window
     public void SaveChatAutoReflexion(string convId, bool isEnabled)
     {
         _ = SaveChatAutoReflexionAsync(convId, isEnabled);
-    }
-
-    public Task SaveChatAutoReflexionEngineAsync(string convId, string engine)
-        => UpdateDashboardChatConfigAsync(convId, newAutoReflexionEngine: engine);
-
-    public void SaveChatAutoReflexionEngine(string convId, string engine)
-    {
-        _ = SaveChatAutoReflexionEngineAsync(convId, engine);
-    }
-
-    public string LoadChatAutoReflexionEngine(string? convId)
-    {
-        if (!string.IsNullOrWhiteSpace(convId))
-        {
-            try
-            {
-                var cached = LoadDashboardChatConfigCached(convId);
-                if (!string.IsNullOrWhiteSpace(cached?.AutoReflexionEngine))
-                {
-                    return cached.AutoReflexionEngine;
-                }
-            }
-            catch (Exception ex) { System.Diagnostics.Debug.WriteLine($"LoadChatAutoReflexionEngine Error: {ex.Message}"); }
-        }
-        return "cli";
     }
 
     public bool LoadChatAutoReflexion(string? convId, string? projectName = null)

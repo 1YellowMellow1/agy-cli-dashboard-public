@@ -504,7 +504,6 @@ public sealed partial class MainWindow : Window
             IsUsed = !string.IsNullOrEmpty(conversationId) || customStartupCommand != null,
             HasPromptBeenDispatched = !string.IsNullOrEmpty(conversationId) || customStartupCommand != null,
             IsAutoReflexionEnabled = autoReflexion,
-            AutoReflexionEngine = LoadChatAutoReflexionEngine(conversationId),
             CreatedAt = DateTime.UtcNow
         };
         sessionRef = session;

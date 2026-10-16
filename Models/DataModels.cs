@@ -21,7 +21,6 @@ public class TerminalTabSession
     public bool IsUsed { get; set; } = false;
     public bool HasPromptBeenDispatched { get; set; } = false;
     public bool IsAutoReflexionEnabled { get; set; } = true;
-    public string AutoReflexionEngine { get; set; } = "cli";
     public bool IsDocumentViewActive { get; set; } = false;
     public bool IsWorking { get; set; } = false;
     public bool HasUnreadCompletion { get; set; } = false;
@@ -81,7 +80,6 @@ public class AgyChatSession : INotifyPropertyChanged
     private bool _isSelectionModeActive = false;
     private bool _isHovered = false;
     private bool _isAutoReflexionEnabled = true;
-    private string _autoReflexionEngine = "cli";
     private string _title = string.Empty;
     private DateTime _lastModified;
     private int _stepCount = 0;
@@ -96,18 +94,6 @@ public class AgyChatSession : INotifyPropertyChanged
             {
                 _isAutoReflexionEnabled = value;
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsAutoReflexionEnabled)));
-            }
-        }
-    }
-    public string AutoReflexionEngine
-    {
-        get => _autoReflexionEngine;
-        set
-        {
-            if (_autoReflexionEngine != value)
-            {
-                _autoReflexionEngine = value;
-                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AutoReflexionEngine)));
             }
         }
     }
@@ -243,7 +229,6 @@ public class ProjectItemModel : INotifyPropertyChanged
         }
     }
     private bool _isAutoReflexionEnabled = true;
-    private string _autoReflexionEngine = "cli";
     public bool IsAutoReflexionEnabled
     {
         get => _isAutoReflexionEnabled;
@@ -253,18 +238,6 @@ public class ProjectItemModel : INotifyPropertyChanged
             {
                 _isAutoReflexionEnabled = value;
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsAutoReflexionEnabled)));
-            }
-        }
-    }
-    public string AutoReflexionEngine
-    {
-        get => _autoReflexionEngine;
-        set
-        {
-            if (_autoReflexionEngine != value)
-            {
-                _autoReflexionEngine = value;
-                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AutoReflexionEngine)));
             }
         }
     }
@@ -325,10 +298,6 @@ public class UiStatesData
     public List<SavedChatSessionState> OpenSessions { get; set; } = new();
     public string? LastActiveConversationId { get; set; }
     public List<string> RecentFirstFolders { get; set; } = new();
-    public Dictionary<string, string> GeminiProjectChats { get; set; } = new(StringComparer.OrdinalIgnoreCase);
-    public Dictionary<string, string> GeminiProjectNotebooks { get; set; } = new(StringComparer.OrdinalIgnoreCase);
-    public Dictionary<string, bool> GeminiNotebookAutoSync { get; set; } = new(StringComparer.OrdinalIgnoreCase);
-    public Dictionary<string, Dictionary<string, string>> GeminiNotebookModuleHashes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 public class MaintenanceTimestampsData
@@ -360,6 +329,8 @@ public class ProjectSettingsData
 
     public bool IsAutoPushEnabled { get; set; } = false;
     public int AutoPushIntervalMinutes { get; set; } = 30;
+
+    public bool IsTicketAutoStartEnabled { get; set; } = false;
 
     public string Language { get; set; } = "auto";
 }

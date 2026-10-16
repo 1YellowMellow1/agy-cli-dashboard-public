@@ -200,6 +200,16 @@
                                         <TextBlock x:Name="TxtSettingsRestoreSessions" Text="Offene Chats bei Neustart wiederherstellen" Foreground="{StaticResource AgyTextPrimary}" FontSize="{StaticResource AgyFontSizeSubtitle}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </CheckBox>
+                                <CheckBox x:Name="ChkTicketAutoStart"
+                                          Click="ChkTicketAutoStart_Click"
+                                          IsChecked="False"
+                                          VerticalAlignment="Center"
+                                          ToolTipService.ToolTip="Führt Google Chat Tickets im Hintergrund automatisch und autonom aus. Wenn deaktiviert, verbleiben neue Tickets im Stopp-Zustand.">
+                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <ImageIcon Source="ms-appx:///Assets/Icons/message-square.svg" Width="13" Height="13" VerticalAlignment="Center" />
+                                        <TextBlock x:Name="TxtSettingsTicketAutoStart" Text="Google Chat Ticket Auto-Start aktivieren" Foreground="{StaticResource AgyTextPrimary}" FontSize="{StaticResource AgyFontSizeSubtitle}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </CheckBox>
                                 <Grid x:Name="PnlLanguageSetting" Margin="0,4,0,2" Visibility="Visible">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -287,7 +297,7 @@
 
                     <!-- Sidebar Tabs Bar (Chats, Prompts, Dateien, Wissen, Git) -->
                     <Border Grid.Row="1" Background="{StaticResource AgySurfaceBg}" BorderBrush="{StaticResource AgyBorderDefault}" BorderThickness="0,1,0,1" Padding="8,5">
-                        <Grid HorizontalAlignment="Stretch" ColumnSpacing="4">
+                        <Grid HorizontalAlignment="Stretch" ColumnSpacing="6">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
@@ -1086,7 +1096,6 @@
 
     </Grid>
 </Window>
-
 
 
 

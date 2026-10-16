@@ -296,7 +296,6 @@ public sealed partial class MainWindow : Window
             "git" => TabGitBtn,
             "notes" => TabNotesBtn,
             "todos" => TabNotesBtn,
-            
             _ => TabChatsBtn
         };
 
@@ -404,6 +403,7 @@ public sealed partial class MainWindow : Window
                 {
                     ChkRestoreSessions.IsChecked = _uiStates.RestoreOpenSessionsOnStartup;
                 }
+                // TicketAutoStart in Community Edition deaktiviert
                 UpdateLanguageUiState();
             }
         }
@@ -415,6 +415,8 @@ public sealed partial class MainWindow : Window
         _uiStates.RestoreOpenSessionsOnStartup = ChkRestoreSessions?.IsChecked == true;
         SaveUiStates();
     }
+
+    private void ChkTicketAutoStart_Click(object sender, RoutedEventArgs e) { }
 
     private bool _isUpdatingLanguageUi = false;
 
@@ -465,6 +467,7 @@ public sealed partial class MainWindow : Window
             if (TxtSettingsProjectsVisible != null) TxtSettingsProjectsVisible.Text = Loc.Tr("Settings.ProjectsVisible", "Projekte (Sichtbar):");
             if (TxtSettingsDefaultReflection != null) TxtSettingsDefaultReflection.Text = Loc.Tr("Settings.DefaultReflection", "Standard-Reflexion:");
             if (TxtSettingsRestoreSessions != null) TxtSettingsRestoreSessions.Text = Loc.Tr("Settings.RestoreSessions", "Offene Chats bei Neustart wiederherstellen");
+            if (TxtSettingsTicketAutoStart != null) TxtSettingsTicketAutoStart.Text = Loc.Tr("Settings.TicketAutoStart", "Google Chat Ticket Auto-Start aktivieren");
             if (TxtSettingsLanguage != null) TxtSettingsLanguage.Text = Loc.Tr("Settings.LanguageLabel", "Sprache / Language:");
             if (BtnCloseInlineSettings != null) BtnCloseInlineSettings.Content = Loc.Tr("Settings.Done", "Fertig");
 
@@ -986,5 +989,4 @@ public sealed partial class MainWindow : Window
         }
     }
 }
-
 

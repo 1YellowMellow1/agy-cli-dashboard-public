@@ -155,7 +155,6 @@ public sealed partial class MainWindow : Window
         UpdateDocsTab(isGlobal, projectPath, selectedProject);
         UpdateGitTab(isGlobal, projectPath);
         UpdateNotesTab(isGlobal, projectPath, selectedProject);
-        UpdateGeminiTab(isGlobal, projectPath, selectedProject);
     }
 
     private void BtnCloseInlineSettings_Click(object sender, RoutedEventArgs e)

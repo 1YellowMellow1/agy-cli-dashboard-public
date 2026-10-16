@@ -1267,7 +1267,16 @@ function waitFor(sel, timeout) {
             {
                 if (autoOpen)
                 {
-                    _requestOpenAction?.Invoke(null, convId);
+                    bool isChatUrl = targetUrl?.Contains("chat.google.com", StringComparison.OrdinalIgnoreCase) == true;
+                    bool isTicketAutoStartOff = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "ticket_autostart_off.flag"));
+                    if (!isChatUrl || !isTicketAutoStartOff)
+                    {
+                        _requestOpenAction?.Invoke(null, convId);
+                    }
+                    else
+                    {
+                        TelemetryLogger.Log("[CoBrowser] Suppressed auto-open for Google Chat URL because ticket auto-start is paused/off.");
+                    }
                 }
 
                 if (_browserControl.CoreWebView2 != null)
@@ -1382,7 +1391,16 @@ function waitFor(sel, timeout) {
         {
             if (autoOpen)
             {
-                _requestOpenAction?.Invoke(null, convId);
+                bool isChatUrl = targetUrl?.Contains("chat.google.com", StringComparison.OrdinalIgnoreCase) == true;
+                bool isTicketAutoStartOff = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "ticket_autostart_off.flag"));
+                if (!isChatUrl || !isTicketAutoStartOff)
+                {
+                    _requestOpenAction?.Invoke(null, convId);
+                }
+                else
+                {
+                    TelemetryLogger.Log("[CoBrowser] Suppressed auto-open for Google Chat URL because ticket auto-start is paused/off.");
+                }
             }
 
             if (!string.IsNullOrWhiteSpace(action))
