@@ -504,6 +504,7 @@ public sealed partial class MainWindow : Window
             IsUsed = !string.IsNullOrEmpty(conversationId) || customStartupCommand != null,
             HasPromptBeenDispatched = !string.IsNullOrEmpty(conversationId) || customStartupCommand != null,
             IsAutoReflexionEnabled = autoReflexion,
+            AutoReflexionEngine = LoadChatAutoReflexionEngine(conversationId),
             CreatedAt = DateTime.UtcNow
         };
         sessionRef = session;
@@ -816,6 +817,11 @@ public sealed partial class MainWindow : Window
                 else if (turnJustCompleted)
                 {
                     session.HasUnreadCompletion = true;
+                }
+
+                if (turnJustCompleted && session.IsAutoReflexionEnabled && string.Equals(session.AutoReflexionEngine, "gemini_web", StringComparison.OrdinalIgnoreCase))
+                {
+                    _ = CheckAndTriggerGeminiWebAuditOnTurnCompletionAsync(session);
                 }
             }
         }

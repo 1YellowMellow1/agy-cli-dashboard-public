@@ -21,6 +21,7 @@ public class TerminalTabSession
     public bool IsUsed { get; set; } = false;
     public bool HasPromptBeenDispatched { get; set; } = false;
     public bool IsAutoReflexionEnabled { get; set; } = true;
+    public string AutoReflexionEngine { get; set; } = "cli";
     public bool IsDocumentViewActive { get; set; } = false;
     public bool IsWorking { get; set; } = false;
     public bool HasUnreadCompletion { get; set; } = false;
@@ -80,6 +81,7 @@ public class AgyChatSession : INotifyPropertyChanged
     private bool _isSelectionModeActive = false;
     private bool _isHovered = false;
     private bool _isAutoReflexionEnabled = true;
+    private string _autoReflexionEngine = "cli";
     private string _title = string.Empty;
     private DateTime _lastModified;
     private int _stepCount = 0;
@@ -94,6 +96,18 @@ public class AgyChatSession : INotifyPropertyChanged
             {
                 _isAutoReflexionEnabled = value;
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsAutoReflexionEnabled)));
+            }
+        }
+    }
+    public string AutoReflexionEngine
+    {
+        get => _autoReflexionEngine;
+        set
+        {
+            if (_autoReflexionEngine != value)
+            {
+                _autoReflexionEngine = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AutoReflexionEngine)));
             }
         }
     }
@@ -229,6 +243,7 @@ public class ProjectItemModel : INotifyPropertyChanged
         }
     }
     private bool _isAutoReflexionEnabled = true;
+    private string _autoReflexionEngine = "cli";
     public bool IsAutoReflexionEnabled
     {
         get => _isAutoReflexionEnabled;
@@ -238,6 +253,18 @@ public class ProjectItemModel : INotifyPropertyChanged
             {
                 _isAutoReflexionEnabled = value;
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsAutoReflexionEnabled)));
+            }
+        }
+    }
+    public string AutoReflexionEngine
+    {
+        get => _autoReflexionEngine;
+        set
+        {
+            if (_autoReflexionEngine != value)
+            {
+                _autoReflexionEngine = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AutoReflexionEngine)));
             }
         }
     }

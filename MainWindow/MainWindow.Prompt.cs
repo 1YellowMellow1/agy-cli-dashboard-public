@@ -2873,12 +2873,16 @@ public sealed partial class MainWindow : Window
     /// <summary>
     /// Synchronisiert das Beenden der Sprachaufnahme deterministisch mit der internen State-Machine
     /// von agy.exe (AudioModel.Banner @ 0x142f3f820 &amp; finishAudio @ 0x142f3fe80):
-    /// - Solange AudioModel in State 1..3 ist, blockiert InputModel.Dictating() jeglichen normalen Submit.
-    /// - Ein vorzeitiges '\r' während State 3 ("Finishing up... · enter or f5 to insert what you have")
-    ///   würde von AudioModel.HandleKey als "insert what you have" abgefangen (Abbruch ohne Submit!).
-    /// - Ein vorzeitiges Einfügen von Suffix-Text vor State 0 würde durch writeDictation überschrieben!
-    /// Deshalb wartet diese Methode nach dem Senden von F5 (\x1b[15~), bis das Banner im ConPTY-Puffer
-    /// tatsächlich aus State 2/3 nach State 0 verschwunden ist und der Text im EditArea bereitsteht.
+    /// - Phase 1: "Connecting..." (esc to cancel)
+    /// - Phase 2: "Recording" (enter or f5 to finish · esc to discard)
+    /// - Phase 3: "Finishing up..." (enter or f5 to insert what you have · esc to discard)
+    /// - Phase 0: Inaktiv / Committed (Text steht in EditArea)
+    ///
+    /// Statt passiv im 10-Sekunden-Flush-Timeout von finishAudio zu verharren, nutzt diese Logik
+    /// den nativen "insert what you have"-Mechanismus von AudioModel.HandleKey in agy.exe:
+    /// Sobald Phase 3 erkannt wird und das Transkript stabil ist (letzte Wörter empfangen),
+    /// sendet das Dashboard aktiv ein Commit-Signal ('\r'), wodurch die CLI die Transkription
+    /// ohne Verzögerung (< 100 ms) in die EditArea übernimmt und Phase 0 freigibt.
     /// </summary>
     private async Task WaitForVoiceTranscriptionToFinishAsync(dynamic conPty, bool wasVoiceRecording, int fallbackWaitMs)
     {
@@ -2893,26 +2897,31 @@ public sealed partial class MainWindow : Window
                 if (prePhase == 1 || prePhase == 2 || prePhase == 0)
                 {
                     // Sende F5 (\x1b[15~), um State 2 (Recording) regulär in State 3 (Finishing up...) zu überführen.
-                    // Falls prePhase bereits 3 ("Finishing up...") ist, KEIN weiteres F5 senden, da F5 in State 3
-                    // die restliche Server-Transkription abbrechen würde ("insert what you have")!
+                    // Falls prePhase bereits 3 ("Finishing up...") ist, KEIN weiteres F5 senden.
                     conPty.WriteToTerm("\x1b[15~");
                     TelemetryLogger.Log($"[Voice] Dispatched F5 (\\x1b[15~) to stop recording in CLI (prePhase={prePhase}, fallbackWait={fallbackWaitMs}ms).");
                 }
                 else
                 {
-                    TelemetryLogger.Log($"[Voice] CLI already in phase {prePhase} ('Finishing up...'). Skipping duplicate F5 to avoid premature abort.");
+                    TelemetryLogger.Log($"[Voice] CLI already in phase {prePhase} ('Finishing up...'). Skipping duplicate F5.");
                 }
             }
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            // finishAudio in agy.exe hat ein 10-Sekunden-Flush-Timeout (0x2540be400 ns) plus Close-Overhead.
-            int maxTimeoutMs = Math.Clamp(Math.Max(fallbackWaitMs + 4000, 11500), 4000, 25000);
+            var phase3Sw = new System.Diagnostics.Stopwatch();
+            int lastPhase3Len = initialLen;
+            long lastLenChangeMs = 0;
+            bool commitSignalSent = false;
             bool sawTransitionAfterStop = !wasVoiceRecording || prePhase == 3;
             int lastLoggedPhase = prePhase;
 
+            // Durch die aktive Commit-Beschleunigung via '\r' in Phase 3 wird Phase 0 in der Regel
+            // nach 400-800 ms erreicht. Max-Timeout als Sicherheitsnetz drastisch reduzieren.
+            int maxTimeoutMs = Math.Clamp(Math.Max(fallbackWaitMs + 1000, 4000), 2500, 8000);
+
             while (sw.ElapsedMilliseconds < maxTimeoutMs)
             {
-                await Task.Delay(85);
+                await Task.Delay(50);
 
                 int phase = Helpers.TerminalBufferManager.GetTerminalVoiceBannerPhase(conPtyObj);
                 int curLen = Helpers.TerminalBufferManager.GetOutputLogLength(conPtyObj);
@@ -2923,58 +2932,110 @@ public sealed partial class MainWindow : Window
                     lastLoggedPhase = phase;
                 }
 
-                if (phase == 3 || curLen > initialLen + 15)
+                if (phase == 3)
+                {
+                    sawTransitionAfterStop = true;
+                    if (!phase3Sw.IsRunning)
+                    {
+                        phase3Sw.Start();
+                        lastPhase3Len = curLen;
+                        lastLenChangeMs = phase3Sw.ElapsedMilliseconds;
+                    }
+                    else if (curLen != lastPhase3Len)
+                    {
+                        lastPhase3Len = curLen;
+                        lastLenChangeMs = phase3Sw.ElapsedMilliseconds;
+                    }
+                }
+                else if (curLen > initialLen + 15)
                 {
                     sawTransitionAfterStop = true;
                 }
 
                 // Solange "Recording" (2) oder "Connecting..." (1) noch sichtbar ist:
-                // Kurz warten, bis die TUI auf das F5-Signal reagiert hat (bis ~650 ms).
+                // Kurz warten, bis die TUI auf das F5-Signal reagiert hat (bis ~550 ms).
                 if (phase == 1 || phase == 2)
                 {
-                    if (wasVoiceRecording && sw.ElapsedMilliseconds >= 650 && sw.ElapsedMilliseconds < 750)
+                    if (wasVoiceRecording && sw.ElapsedMilliseconds >= 550 && sw.ElapsedMilliseconds < 650)
                     {
                         // Sicherheits-Retry falls das erste F5 verschluckt wurde, während noch "Recording" aktiv ist
                         conPty.WriteToTerm("\x1b[15~");
-                        TelemetryLogger.Log("[Voice] Still in Recording phase after 650ms; re-sent F5 (\\x1b[15~).");
+                        TelemetryLogger.Log("[Voice] Still in Recording phase after 550ms; re-sent F5 (\\x1b[15~).");
                     }
                     continue;
                 }
 
-                // Solange "Finishing up..." (State 3) im aktuellen TUI-Frame steht:
-                // ZWINGEND weiterwarten! Niemals während State 3 Enter oder Text senden!
+                // Phase 3: "Finishing up... enter or f5 to insert what you have"
                 if (phase == 3)
                 {
+                    long phase3Ms = phase3Sw.ElapsedMilliseconds;
+                    long stableMs = phase3Ms - lastLenChangeMs;
+
+                    if (!commitSignalSent)
+                    {
+                        // Warte, bis die letzten Wörter vom Google Streaming-Server empfangen wurden:
+                        // - Bei aktiver Aufnahme (wasVoiceRecording): mind. 350ms in Phase 3 und mind. 180ms stabil (oder harte Obergrenze 900ms)
+                        // - Bei bereits zuvor gestoppter Aufnahme (!wasVoiceRecording): mind. 150ms in Phase 3 und mind. 100ms stabil (oder 400ms)
+                        bool isStabilized = wasVoiceRecording
+                            ? (phase3Ms >= 350 && stableMs >= 180) || phase3Ms >= 900
+                            : (phase3Ms >= 150 && stableMs >= 100) || phase3Ms >= 400;
+
+                        if (isStabilized)
+                        {
+                            // Sende das native Commit-Signal '\r' an AudioModel.HandleKey in agy.exe
+                            // agy.exe führt sofort finishAudio() und writeDictation(..., commit=true) aus und wechselt nach State 0 ("committed").
+                            conPty.WriteToTerm("\r");
+                            commitSignalSent = true;
+                            TelemetryLogger.Log($"[Voice] Phase 3 stabilized after {phase3Ms}ms (stable for {stableMs}ms, curLen={curLen}). Sent \\r commit signal to CLI.");
+                        }
+                    }
+                    else
+                    {
+                        // Sicherheits-Nachsendung falls das Signal nach 450ms nicht gegriffen hat
+                        if (phase3Ms - lastLenChangeMs >= 450 && sw.ElapsedMilliseconds < maxTimeoutMs - 500)
+                        {
+                            conPty.WriteToTerm("\r");
+                            lastLenChangeMs = phase3Ms;
+                            TelemetryLogger.Log("[Voice] Still in Phase 3 after 450ms; re-sent \\r commit signal.");
+                        }
+                    }
                     continue;
                 }
 
                 // phase == 0: Weder "Recording" noch "Finishing up..." ist im aktuellen Frame sichtbar!
-                if (sawTransitionAfterStop && sw.ElapsedMilliseconds >= 350)
+                if (phase == 0)
                 {
-                    // Prüfe durch kurzes Nach-Sampling (220 ms), ob der Puffer stabil in Phase 0 bleibt
-                    // (d. h. writeDictation hat das finale Transkript fertig in das EditArea-Feld gerendert).
-                    int lenBeforeSettle = curLen;
-                    await Task.Delay(220);
-                    int phaseAfterSettle = Helpers.TerminalBufferManager.GetTerminalVoiceBannerPhase(conPtyObj);
-                    int lenAfterSettle = Helpers.TerminalBufferManager.GetOutputLogLength(conPtyObj);
-
-                    if (phaseAfterSettle == 0 && lenAfterSettle == lenBeforeSettle)
+                    if (sawTransitionAfterStop || commitSignalSent)
                     {
-                        TelemetryLogger.Log($"[Voice] Transcription finalized & settled in EditArea after {sw.ElapsedMilliseconds}ms (lenDelta={lenAfterSettle - initialLen}).");
+                        // Kurze Beruhigungszeit (100ms), damit BubbleTea das gerenderte Transkript
+                        // im EditArea-Widget platziert hat, bevor wir zurückkehren.
+                        await Task.Delay(100);
+                        int phaseAfterSettle = Helpers.TerminalBufferManager.GetTerminalVoiceBannerPhase(conPtyObj);
+                        int lenAfterSettle = Helpers.TerminalBufferManager.GetOutputLogLength(conPtyObj);
+
+                        if (phaseAfterSettle == 0)
+                        {
+                            TelemetryLogger.Log($"[Voice] Fast transcription finalized & settled in EditArea after {sw.ElapsedMilliseconds}ms (commitSignalSent={commitSignalSent}, lenDelta={lenAfterSettle - initialLen}).");
+                            return;
+                        }
+                    }
+                    else if (sw.ElapsedMilliseconds >= 500)
+                    {
+                        // Fallback: Phase war die ganze Zeit 0
+                        TelemetryLogger.Log($"[Voice] Fast wait completed at {sw.ElapsedMilliseconds}ms (phase remained 0).");
                         return;
                     }
                 }
 
                 // Fallback für den Fall, dass der ConPTY-Puffer keine Banner-Strings enthielt:
-                // Nach Ablauf der adaptiven Mindestwartezeit (fallbackWaitMs) freigeben, sofern Phase == 0 ist.
-                if (phase == 0 && sw.ElapsedMilliseconds >= Math.Max(900, fallbackWaitMs))
+                if (phase == 0 && sw.ElapsedMilliseconds >= Math.Max(500, fallbackWaitMs))
                 {
                     TelemetryLogger.Log($"[Voice] Fallback wait completed after {sw.ElapsedMilliseconds}ms in phase 0.");
                     return;
                 }
             }
 
-            TelemetryLogger.Log($"[Voice] Max wait timeout ({maxTimeoutMs}ms) reached (lastPhase={lastLoggedPhase}). Proceeding with dispatch.");
+            TelemetryLogger.Log($"[Voice] Max wait timeout ({maxTimeoutMs}ms) reached (lastPhase={lastLoggedPhase}, commitSignalSent={commitSignalSent}). Proceeding with dispatch.");
         }
         catch (Exception ex)
         {
