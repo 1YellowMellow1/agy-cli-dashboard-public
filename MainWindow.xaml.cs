@@ -336,6 +336,7 @@ public sealed partial class MainWindow : Window
             UcPromptEditor.FlyoutQuickUndoLastClick += BtnFlyoutQuickUndoLast_Click;
             UcPromptEditor.AutoReflexionClick += TglAutoReflexion_Click;
             UcPromptEditor.AutoReflexionRightTapped += TglAutoReflexion_RightTapped;
+            UcPromptEditor.ClearStagedGeminiClick += BtnClearStagedGemini_Click;
             UcPromptEditor.RemoveAttachmentClick += BtnRemoveAttachment_Click;
             UcPromptEditor.ChatInputDragOver += TxtChatInput_DragOver;
             UcPromptEditor.ChatInputDrop += TxtChatInput_Drop;
@@ -617,6 +618,7 @@ public sealed partial class MainWindow : Window
             UcPromptEditor.FlyoutQuickUndoLastClick -= BtnFlyoutQuickUndoLast_Click;
             UcPromptEditor.AutoReflexionClick -= TglAutoReflexion_Click;
             UcPromptEditor.AutoReflexionRightTapped -= TglAutoReflexion_RightTapped;
+            UcPromptEditor.ClearStagedGeminiClick -= BtnClearStagedGemini_Click;
             UcPromptEditor.RemoveAttachmentClick -= BtnRemoveAttachment_Click;
             UcPromptEditor.ChatInputDragOver -= TxtChatInput_DragOver;
             UcPromptEditor.ChatInputDrop -= TxtChatInput_Drop;

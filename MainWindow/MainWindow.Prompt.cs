@@ -179,10 +179,17 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Filtert ESC-Sequenzen zur Ausbruchsverhinderung, normalisiert Zeilenumbrüche,
-    /// bricht überlange Fließtext-Zeilen per Soft-Wrap um und ersetzt typografische
-    /// Unicode-Sonderzeichen (Gedankenstriche, Bullets, typografische Anführungszeichen/Apostrophe),
-    /// die im ConPTY-Input-Puffer ansonsten lautlos verschluckt oder verfälscht werden.
+    /// Filtert ESC-Sequenzen zur Ausbruchsverhinderung, bereinigt Zeilenumbrüche zu Fließtext
+    /// und ersetzt typografische Unicode-Sonderzeichen (Gedankenstriche, Bullets, typografische
+    /// Anführungszeichen/Apostrophe), die im ConPTY-Input-Puffer ansonsten lautlos verschluckt werden.
+    ///
+    /// WICHTIG (Schreibmaschinen- &amp; Zerstückelungs-Schutz):
+    /// In Windows ConPTY ist '\r' der physische Tastendruck 'VK_RETURN' (Enter).
+    /// Stehen innerhalb des Bracketed-Paste-Blocks (\x1b[200~ ... \x1b[201~\r) Carriage Returns ('\r'),
+    /// bricht ConPTY den Paste-Modus sofort vorzeitig ab, sendet die Teilzeile ab und tippt
+    /// alle folgenden Zeichen zeichenweise langsam ein (Schreibmaschinen-Effekt).
+    /// Daher werden Zeilenumbrüche zu Leerzeichen flachgeklopft, sodass genau EIN einziges '\r'
+    /// ganz am Ende hinter \x1b[201~ als finaler Submit-Impuls steht.
     /// </summary>
     public static string PrepareConPtyPayload(string text)
     {
@@ -197,9 +204,19 @@ public sealed partial class MainWindow : Window
                               .Replace('’', '\'')  // Typografischer Apostroph (U+2019)
                               .Replace('‘', '\''); // Typografischer Apostroph (U+2018)
 
-        string wrapped = WrapLongLinesForTerminal(safeText, maxLineLength: 60);
-        string normalized = wrapped.Replace("\r\n", "\r").Replace("\n", "\r");
-        return $"\x1b[200~{normalized}\x1b[201~\r";
+        // Verhindere vorzeitige ConPTY Enter-Abrisse und Schreibmaschinen-Tippen:
+        // Alle Newlines zu Leerzeichen normalisieren
+        string singleLine = safeText.Replace("\r\n", " ")
+                                    .Replace("\r", " ")
+                                    .Replace("\n", " ");
+
+        while (singleLine.Contains("  "))
+        {
+            singleLine = singleLine.Replace("  ", " ");
+        }
+
+        string trimmed = singleLine.Trim();
+        return $"\x1b[200~{trimmed}\x1b[201~\r";
     }
 
     /// <summary>
@@ -444,6 +461,15 @@ public sealed partial class MainWindow : Window
                 sb.Append("  \"").Append(_stagedAttachments[i].FilePath).Append('"');
             }
             sb.Append(']');
+        }
+
+        if (!string.IsNullOrWhiteSpace(_stagedGeminiContext))
+        {
+            sb.Append(sb.Length > 0 ? "\n\n" : "")
+              .Append("[Zusatzkontext aus Google Gemini Web]:\n")
+              .Append(_stagedGeminiContext.Trim());
+            _stagedGeminiContext = null;
+            UcPromptEditor?.ClearStagedGeminiContext();
         }
 
         text = sb.ToString().Trim();

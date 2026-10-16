@@ -33,6 +33,8 @@ public sealed partial class MainWindow : Window
         ActiveTerminal?.ConPTYTerm?.WriteToTerm("\x03");
     }
 
+    private void BtnClearStagedGemini_Click(object sender, RoutedEventArgs e) => ClearStagedGeminiContext();
+
     private bool _isUpdatingTglAutoReflexion = false;
 
     private void TglAutoReflexion_Click(object sender, RoutedEventArgs e)
