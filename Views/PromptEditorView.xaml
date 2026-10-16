@@ -66,17 +66,6 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
-
-                        <!-- Staged Gemini Context Pill -->
-                        <Border x:Name="BdrStagedGeminiContext" x:FieldModifier="public" Visibility="Collapsed" Background="{StaticResource AgyAccentSubtle}" BorderBrush="{StaticResource AgyBorderDefault}" BorderThickness="1" CornerRadius="{StaticResource AgyRadiusMd}" Padding="6,3,8,3">
-                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                <ImageIcon Source="ms-appx:///Assets/Icons/zap.svg" Width="12" Height="12" VerticalAlignment="Center" />
-                                <TextBlock x:Name="TxtStagedGeminiPreview" Text="Gemini-Kontext bereit" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="SemiBold" Foreground="{StaticResource AgyAccentLight}" VerticalAlignment="Center" MaxWidth="220" TextTrimming="CharacterEllipsis" />
-                                <Button x:Name="BtnClearStagedGemini" Style="{StaticResource AgyBorderlessButtonStyle}" Width="16" Height="16" Padding="0" Click="BtnClearStagedGemini_Click" ToolTipService.ToolTip="Gepufferten Gemini-Kontext verwerfen">
-                                    <ImageIcon Source="ms-appx:///Assets/Icons/x.svg" Width="9" Height="9" />
-                                </Button>
-                            </StackPanel>
-                        </Border>
                     </StackPanel>
 
                     <!-- Row 1: Chat Input TextBox -->

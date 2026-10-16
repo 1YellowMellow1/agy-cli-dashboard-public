@@ -325,6 +325,10 @@ public class UiStatesData
     public List<SavedChatSessionState> OpenSessions { get; set; } = new();
     public string? LastActiveConversationId { get; set; }
     public List<string> RecentFirstFolders { get; set; } = new();
+    public Dictionary<string, string> GeminiProjectChats { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, string> GeminiProjectNotebooks { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, bool> GeminiNotebookAutoSync { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, Dictionary<string, string>> GeminiNotebookModuleHashes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 public class MaintenanceTimestampsData

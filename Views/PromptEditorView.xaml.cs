@@ -63,7 +63,6 @@ public sealed partial class PromptEditorView : UserControl
     public event RoutedEventHandler? AutoReflexionClick;
     public event RightTappedEventHandler? AutoReflexionRightTapped;
 
-    public event RoutedEventHandler? ClearStagedGeminiClick;
     public event RoutedEventHandler? RemoveAttachmentClick;
     public event DragEventHandler? ChatInputDragOver;
     public event DragEventHandler? ChatInputDrop;
@@ -190,25 +189,6 @@ public sealed partial class PromptEditorView : UserControl
     private void BtnFlyoutQuickUndoLast_Click(object sender, RoutedEventArgs e) => FlyoutQuickUndoLastClick?.Invoke(sender, e);
     private void TglAutoReflexion_Click(object sender, RoutedEventArgs e) => AutoReflexionClick?.Invoke(sender, e);
     private void TglAutoReflexion_RightTapped(object sender, RightTappedRoutedEventArgs e) => AutoReflexionRightTapped?.Invoke(sender, e);
-
-    private void BtnClearStagedGemini_Click(object sender, RoutedEventArgs e) => ClearStagedGeminiClick?.Invoke(sender, e);
-
-    public void SetStagedGeminiContext(string previewText)
-    {
-        if (BdrStagedGeminiContext != null && TxtStagedGeminiPreview != null)
-        {
-            TxtStagedGeminiPreview.Text = previewText;
-            BdrStagedGeminiContext.Visibility = Visibility.Visible;
-        }
-    }
-
-    public void ClearStagedGeminiContext()
-    {
-        if (BdrStagedGeminiContext != null)
-        {
-            BdrStagedGeminiContext.Visibility = Visibility.Collapsed;
-        }
-    }
 
     private void BtnRemoveAttachment_Click(object sender, RoutedEventArgs e) => RemoveAttachmentClick?.Invoke(sender, e);
     private void TxtChatInput_DragOver(object sender, DragEventArgs e) => ChatInputDragOver?.Invoke(sender, e);

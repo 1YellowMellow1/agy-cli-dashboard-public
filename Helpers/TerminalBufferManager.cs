@@ -136,47 +136,92 @@ public static class TerminalBufferManager
     }
 
     private static readonly Regex AnsiRegex = new(@"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])", RegexOptions.Compiled);
+    private static readonly Regex AnsiCursorLineBreakRegex = new(@"\x1B\[(?:\d+(?:;\d+)*[Hf]|\d*[JK])", RegexOptions.Compiled);
 
     /// <summary>
     /// Prüft strikt anhand der letzten Zeilen am ConPTY-Puffer-Ende, ob die CLI aktuell am interaktiven Eingabeprompt
     /// wartet oder unmittelbar abgebrochen wurde.
-    /// Verhindert Falsch-Positive durch vorherige Turns oder Textausgaben und bereinigt ANSI-Escape-Sequenzen.
+    /// Verhindert Falsch-Positive durch vorherige Turns oder Textausgaben und unterstützt auch mehrzeilige Diktat-Prompts.
     /// </summary>
     public static bool IsTerminalAtIdlePrompt(object? conPty)
     {
-        string? rawTail = GetOutputLogTail(conPty, 1000);
+        string? rawTail = GetOutputLogTail(conPty, 2500);
         if (string.IsNullOrWhiteSpace(rawTail)) return false;
 
-        string tail = AnsiRegex.Replace(rawTail, "");
+        string withBreaks = AnsiCursorLineBreakRegex.Replace(rawTail, "\n");
+        string tail = AnsiRegex.Replace(withBreaks, "");
         string[] lines = tail.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
         if (lines.Length == 0) return false;
 
-        // Prüfe ausschließlich die letzten 1 bis 3 Zeilen am tatsächlichen Puffer-Ende
-        string lastLine = lines[^1].Trim();
-        string secondLastLine = lines.Length >= 2 ? lines[^2].Trim() : string.Empty;
-        string thirdLastLine = lines.Length >= 3 ? lines[^3].Trim() : string.Empty;
-
-        // 1. Wenn die allerletzte Zeile der Standard-Footer "? for shortcuts" ist:
-        if (lastLine.Equals("? for shortcuts", StringComparison.OrdinalIgnoreCase) ||
-            lastLine.EndsWith("? for shortcuts", StringComparison.OrdinalIgnoreCase))
+        // 1. Suche nach dem Standard-Footer "? for shortcuts" in den letzten bis zu 5 Zeilen
+        bool hasShortcutsFooter = false;
+        int footerIdx = -1;
+        for (int i = lines.Length - 1; i >= Math.Max(0, lines.Length - 5); i--)
         {
-            // Steht direkt darüber der Eingabeprompt ">" (evtl. mit Abbruch-Hinweis darüber)?
-            if (secondLastLine.StartsWith(">") || secondLastLine.Equals(">") ||
-                thirdLastLine.StartsWith(">") ||
-                secondLastLine.Contains("Interrupted", StringComparison.OrdinalIgnoreCase) ||
-                thirdLastLine.Contains("Interrupted", StringComparison.OrdinalIgnoreCase))
+            string trimmed = lines[i].Trim();
+            if (trimmed.Equals("? for shortcuts", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.EndsWith("? for shortcuts", StringComparison.OrdinalIgnoreCase))
             {
-                return true;
+                hasShortcutsFooter = true;
+                footerIdx = i;
+                break;
             }
         }
 
+        if (hasShortcutsFooter)
+        {
+            // Prüfe, ob in den Zeilen darüber irgendwelche aktiven AudioModel-Banner oder Runner-Zustände stehen:
+            for (int i = footerIdx; i >= Math.Max(0, footerIdx - 20); i--)
+            {
+                string line = lines[i];
+                if (line.Contains("Finishing up...", StringComparison.Ordinal) ||
+                    line.Contains("Recording", StringComparison.Ordinal) ||
+                    line.Contains("Connecting...", StringComparison.Ordinal) ||
+                    line.Contains("Thinking...", StringComparison.Ordinal) ||
+                    line.Contains("esc to cancel", StringComparison.OrdinalIgnoreCase) ||
+                    line.Contains("esc to interrupt", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+            }
+
+            // Wenn kein Runner/Voice aktiv ist und "? for shortcuts" steht:
+            // Das Terminal wartet definitiv am Eingabeprompt (auch bei mehrzeiligem Prompt).
+            return true;
+        }
+
         // 2. Wenn die allerletzte Zeile selbst der leere Prompt ">" ist (z.B. vor Rendering des Footers):
+        string lastLine = lines[^1].Trim();
         if (lastLine.Equals(">") || lastLine.Equals(">?") || lastLine.Equals("?"))
         {
             return true;
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Thread-sicherer Abruf des Textes ab einem bestimmten Zeichen-Offset im Puffer.
+    /// </summary>
+    public static string? GetOutputLogTextAfterOffset(object? conPty, int offset)
+    {
+        if (conPty == null) return null;
+        try
+        {
+            PropertyInfo? prop = GetConsoleOutputLogProperty(conPty);
+            if (prop?.GetValue(conPty) is StringBuilder sb)
+            {
+                lock (sb)
+                {
+                    if (sb.Length <= offset) return string.Empty;
+                    int start = Math.Max(0, offset);
+                    int length = sb.Length - start;
+                    return sb.ToString(start, length);
+                }
+            }
+        }
+        catch { }
+        return null;
     }
 
     /// <summary>
@@ -205,22 +250,26 @@ public static class TerminalBufferManager
     /// gerenderten Zeilen am ConPTY-Puffer-Ende (AudioModel.Banner @ 0x142f3f820):
     /// 0 = Inaktiv / Transkription vollständig in EditArea eingefügt (Banner leer)
     /// 1 = Connecting ("Connecting..." / "esc to cancel")
-    /// 2 = Recording ("Recording" / "enter or f5 to finish")
+    /// 2 = Recording ("Recording" / "enter or f5 to finish|insert")
     /// 3 = Finishing / Flushing ("Finishing up..." / "insert what you have")
     /// </summary>
-    public static int GetTerminalVoiceBannerPhase(object? conPty)
+    public static int GetTerminalVoiceBannerPhase(object? conPty, int minOffset = 0)
     {
-        string? rawTail = GetOutputLogTail(conPty, 1600);
-        if (string.IsNullOrWhiteSpace(rawTail)) return 0;
+        string? rawText = minOffset > 0
+            ? GetOutputLogTextAfterOffset(conPty, minOffset)
+            : GetOutputLogTail(conPty, 3500);
 
-        string tail = AnsiRegex.Replace(rawTail, "");
+        if (string.IsNullOrWhiteSpace(rawText)) return 0;
+
+        string withBreaks = AnsiCursorLineBreakRegex.Replace(rawText, "\n");
+        string tail = AnsiRegex.Replace(withBreaks, "");
         string[] lines = tail.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
         if (lines.Length == 0) return 0;
 
-        // Untersuche das aktuellste gerenderte Screen-Frame am Puffer-Ende (die letzten bis zu 6 nicht-leeren Zeilen).
-        // Da BubbleTea den Footer ("? for shortcuts") und die Input-Box bei jedem Frame-Update neu zeichnet,
-        // befindet sich das aktive AudioModel-Banner immer in den allerletzten Zeilen des Streams.
-        int startIdx = Math.Max(0, lines.Length - 6);
+        // Durchsuche die letzten bis zu 40 Zeilen von unten nach oben.
+        // Bei längeren Diktaten (z. B. 6 Zeilen Text) plus Box-Rahmen und Footer
+        // liegt das AudioModel-Banner bis zu 12–18 Zeilen über dem Dateiende.
+        int startIdx = Math.Max(0, lines.Length - 40);
         for (int i = lines.Length - 1; i >= startIdx; i--)
         {
             string line = lines[i];
@@ -231,8 +280,9 @@ public static class TerminalBufferManager
             }
             if ((line.Contains("Recording", StringComparison.Ordinal) &&
                  (line.Contains("esc to discard", StringComparison.OrdinalIgnoreCase) ||
-                  line.Contains("f5 to finish", StringComparison.OrdinalIgnoreCase))) ||
-                line.Contains("enter or f5 to finish", StringComparison.OrdinalIgnoreCase))
+                  line.Contains("to finish", StringComparison.OrdinalIgnoreCase) ||
+                  line.Contains("to insert", StringComparison.OrdinalIgnoreCase))) ||
+                line.Contains("enter or f5 to", StringComparison.OrdinalIgnoreCase))
             {
                 return 2;
             }

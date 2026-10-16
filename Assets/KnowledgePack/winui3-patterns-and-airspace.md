@@ -336,3 +336,16 @@
   - **Semantische Label-Priorisierung**: Wenn `innerText` einer bekannten Icon-Ligatur entspricht, `aria-label` bzw. `title` als primäres `label` verwenden.
   - **Strikte Dialog-Geometrie**: Für `role="dialog"` neben `display`/`visibility`/`opacity` zwingend `rect.width >= 20 && rect.height >= 20`, Viewport-Schnittmenge und das Fehlen von Hidden-Klassen (`.vjs-hidden`, `.hidden`, `.d-none`) prüfen.
 
+### WebView2 (WinUI 3): Ausgehende POST-Anfragen unsichtbar ergänzen und Dateien einfügen
+- CoreWebView2.AddWebResourceRequestedFilter(<URL-Muster>, All) plus WebResourceRequested erlaubt es, den Body einer Anfrage vor dem Senden zu ändern; Deferral (e.GetDeferral()) nutzen, wenn asynchron gearbeitet wird.
+- In WinUI 3 ist Request.Content ein IRandomAccessStream (nicht System.IO.Stream): lesen mit WindowsRuntimeStreamExtensions.AsStreamForRead(content), schreiben mit 
+ew MemoryStream(bytes).AsRandomAccessStream().
+- Fail-Safe-Muster: Body zuerst vollständig lesen, bei jedem Abbruch/Formatfehler den Original-Body wieder zuweisen (der Stream ist sonst verbraucht).
+- Undokumentierte Web-Client-Formate (verschachteltes JSON in URL-kodierten Formularfeldern) defensiv mit JsonNode parsen, unbekannte Strukturen unverändert durchlassen.
+- Dateien in Web-Editoren per Skript einfügen: 
+ew ClipboardEvent('paste', { clipboardData: dataTransfer }) mit File in DataTransfer; Erfolg über ein sichtbares Merkmal (Dateiname im DOM) prüfen und per chrome.webview.postMessage melden; bei Misserfolg Rückfall auf Text.
+- Neu-Chat-Erkennung über die URL (keine Chat-ID im Pfad) ist robuster als Annahmen über Anfrage-Felder.
+
+### Lektion: Skript-Hilfswerkzeuge für Massenentfernung
+- Beim blockweisen Löschen per Anker-Skript müssen Start- und End-Muster eindeutig sein; identische Muster treffen sonst den ersten Vorkommen und löschen zu viel. Immer mit git diff --stat gegenprüfen und bei Fehlern per git checkout -- <Datei> neu aufsetzen.
+

@@ -818,11 +818,6 @@ public sealed partial class MainWindow : Window
                 {
                     session.HasUnreadCompletion = true;
                 }
-
-                if (turnJustCompleted && session.IsAutoReflexionEnabled && string.Equals(session.AutoReflexionEngine, "gemini_web", StringComparison.OrdinalIgnoreCase))
-                {
-                    _ = CheckAndTriggerGeminiWebAuditOnTurnCompletionAsync(session);
-                }
             }
         }
 

@@ -33,7 +33,6 @@ public sealed partial class MainWindow : Window
         ActiveTerminal?.ConPTYTerm?.WriteToTerm("\x03");
     }
 
-    private void BtnClearStagedGemini_Click(object sender, RoutedEventArgs e) => ClearStagedGeminiContext();
 
     private bool _isUpdatingTglAutoReflexion = false;
 
@@ -92,79 +91,7 @@ public sealed partial class MainWindow : Window
             ? termProjName
             : (!isGlobal && !string.IsNullOrEmpty(activeProjDir) ? Path.GetFileName(activeProjDir.TrimEnd('\\', '/')) : "Projekt");
 
-        var activeSession = GetActiveTerminalSession();
-        string currentEngine = activeSession?.AutoReflexionEngine ?? LoadChatAutoReflexionEngine(activeSession?.ConversationId);
-
         var flyout = new MenuFlyout { MenuFlyoutPresenterStyle = (Microsoft.UI.Xaml.Style)Application.Current.Resources["AgyMenuFlyoutPresenterStyle"] };
-
-        // 1. Sofort-Aktion: Code-Audit in Gemini Web starten
-        var itemAudit = new MenuFlyoutItem
-        {
-            Text = isGlobal
-                ? "🛡️ Code-Audit in Gemini Web ausführen (Aktuelles Git-Diff)"
-                : $"🛡️ Code-Audit für {projName} in Gemini Web ausführen"
-        };
-        itemAudit.Click += (s, args) =>
-        {
-            _ = TriggerGeminiWebCodeAuditAsync(switchToGeminiTab: true, targetProjPath: activeProjDir);
-        };
-        flyout.Items.Add(itemAudit);
-
-        flyout.Items.Add(new MenuFlyoutSeparator());
-
-        // 2. Engine-Auswahl: CLI vs. Gemini Web
-        var itemEngineHeader = new MenuFlyoutItem
-        {
-            Text = "⚙️ Reflexions-Engine für diesen Chat:",
-            IsEnabled = false
-        };
-        flyout.Items.Add(itemEngineHeader);
-
-        var itemEngineCli = new ToggleMenuFlyoutItem
-        {
-            Text = "Antigravity CLI (Nativer Stop-Hook / Subagent)",
-            IsChecked = !string.Equals(currentEngine, "gemini_web", StringComparison.OrdinalIgnoreCase)
-        };
-        var itemEngineGemini = new ToggleMenuFlyoutItem
-        {
-            Text = "Gemini Web (Kostenlos via Browser-Tab)",
-            IsChecked = string.Equals(currentEngine, "gemini_web", StringComparison.OrdinalIgnoreCase)
-        };
-
-        itemEngineCli.Click += (s, args) =>
-        {
-            itemEngineCli.IsChecked = true;
-            itemEngineGemini.IsChecked = false;
-            if (activeSession != null)
-            {
-                activeSession.AutoReflexionEngine = "cli";
-                if (!string.IsNullOrEmpty(activeSession.ConversationId))
-                {
-                    SaveChatAutoReflexionEngine(activeSession.ConversationId, "cli");
-                }
-            }
-            ShowNotice("Auto-Reflexion Engine", "Reflexions-Engine auf 'Antigravity CLI' umgestellt.", InfoBarSeverity.Success);
-        };
-
-        itemEngineGemini.Click += (s, args) =>
-        {
-            itemEngineCli.IsChecked = false;
-            itemEngineGemini.IsChecked = true;
-            if (activeSession != null)
-            {
-                activeSession.AutoReflexionEngine = "gemini_web";
-                if (!string.IsNullOrEmpty(activeSession.ConversationId))
-                {
-                    SaveChatAutoReflexionEngine(activeSession.ConversationId, "gemini_web");
-                }
-            }
-            ShowNotice("Auto-Reflexion Engine", "Reflexions-Engine auf 'Gemini Web (Kostenlos)' umgestellt.", InfoBarSeverity.Success);
-        };
-
-        flyout.Items.Add(itemEngineCli);
-        flyout.Items.Add(itemEngineGemini);
-
-        flyout.Items.Add(new MenuFlyoutSeparator());
 
         var itemProject = new MenuFlyoutItem
         {

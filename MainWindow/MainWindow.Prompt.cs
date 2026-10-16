@@ -179,21 +179,25 @@ public sealed partial class MainWindow : Window
     }
 
     /// <summary>
-    /// Filtert ESC-Sequenzen zur Ausbruchsverhinderung, bereinigt Zeilenumbrüche zu Fließtext
-    /// und ersetzt typografische Unicode-Sonderzeichen (Gedankenstriche, Bullets, typografische
-    /// Anführungszeichen/Apostrophe), die im ConPTY-Input-Puffer ansonsten lautlos verschluckt werden.
+    /// Bereitet Text für die sichere Übergabe an ConPTY via Bracketed Paste Mode vor.
+    /// Filtert ESC-Sequenzen zur Ausbruchsverhinderung, bricht überlange Zeilen sauber um,
+    /// normalisiert Zeilenumbrüche strikt auf LF ('\n') und ersetzt typografische Unicode-Sonderzeichen
+    /// (Gedankenstriche, Bullets, typografische Anführungszeichen/Apostrophe), die im ConPTY-Input-Puffer
+    /// ansonsten lautlos verschluckt oder verfälscht werden.
     ///
     /// WICHTIG (Schreibmaschinen- &amp; Zerstückelungs-Schutz):
-    /// In Windows ConPTY ist '\r' der physische Tastendruck 'VK_RETURN' (Enter).
-    /// Stehen innerhalb des Bracketed-Paste-Blocks (\x1b[200~ ... \x1b[201~\r) Carriage Returns ('\r'),
-    /// bricht ConPTY den Paste-Modus sofort vorzeitig ab, sendet die Teilzeile ab und tippt
-    /// alle folgenden Zeichen zeichenweise langsam ein (Schreibmaschinen-Effekt).
-    /// Daher werden Zeilenumbrüche zu Leerzeichen flachgeklopft, sodass genau EIN einziges '\r'
-    /// ganz am Ende hinter \x1b[201~ als finaler Submit-Impuls steht.
+    /// 1. In Windows ConPTY ist '\r' der physische Tastendruck 'VK_RETURN' (Enter).
+    ///    Stehen innerhalb des Bracketed-Paste-Blocks (\x1b[200~ ... \x1b[201~\r) Carriage Returns ('\r'),
+    ///    bricht ConPTY den Paste-Modus sofort vorzeitig ab, sendet die Teilzeile ab und tippt
+    ///    alle folgenden Zeichen zeichenweise langsam ein (Schreibmaschinen-Effekt).
+    ///    Daher werden alle Zeilenumbrüche im Block strikt zu LF ('\n') normalisiert.
+    /// 2. agy.exe schneidet Zeilen über 1.000 Zeichen ab (PromptModel.truncateByLineLength @ 0x1431af240).
+    ///    Durch WrapLongLinesForTerminal(safeText, maxLineLength: 75) wird garantiert, dass keine
+    ///    Zeile diese Grenze überschreitet und der gesamte Prompt als geschlossener 0ms-Block ankommt.
     /// </summary>
-    public static string PrepareConPtyPayload(string text)
+    public static string PrepareConPtyPayload(string text, bool preserveLeadingSpace = false)
     {
-        if (string.IsNullOrEmpty(text)) return "\r";
+        if (string.IsNullOrWhiteSpace(text)) return "\r";
         string safeText = text.Replace("\x1b", "")
                               .Replace('–', '-')   // En-Dash (U+2013)
                               .Replace('—', '-')   // Em-Dash (U+2014)
@@ -204,18 +208,20 @@ public sealed partial class MainWindow : Window
                               .Replace('’', '\'')  // Typografischer Apostroph (U+2019)
                               .Replace('‘', '\''); // Typografischer Apostroph (U+2018)
 
-        // Verhindere vorzeitige ConPTY Enter-Abrisse und Schreibmaschinen-Tippen:
-        // Alle Newlines zu Leerzeichen normalisieren
-        string singleLine = safeText.Replace("\r\n", " ")
-                                    .Replace("\r", " ")
-                                    .Replace("\n", " ");
+        // Bricht überlange Zeilen an Wortgrenzen sauber um (< 75 Spalten),
+        // damit agy.exe's 1.000-Zeichen-Grenze und ConPTY-Puffer niemals überlaufen
+        string wrapped = WrapLongLinesForTerminal(safeText, maxLineLength: 75);
 
-        while (singleLine.Contains("  "))
+        // Strikt LF (\n) für alle Zeilenumbrüche innerhalb von Bracketed Paste.
+        // Verhindert VK_RETURN-Abbrüche und stellt sicher, dass BubbleTea den Text als Block empfängt.
+        string normalized = wrapped.Replace("\r\n", "\n")
+                                   .Replace("\r", "\n");
+
+        string trimmed = normalized.Trim();
+        if (preserveLeadingSpace && text.StartsWith(" "))
         {
-            singleLine = singleLine.Replace("  ", " ");
+            return $"\x1b[200~ {trimmed}\x1b[201~\r";
         }
-
-        string trimmed = singleLine.Trim();
         return $"\x1b[200~{trimmed}\x1b[201~\r";
     }
 
@@ -463,15 +469,6 @@ public sealed partial class MainWindow : Window
             sb.Append(']');
         }
 
-        if (!string.IsNullOrWhiteSpace(_stagedGeminiContext))
-        {
-            sb.Append(sb.Length > 0 ? "\n\n" : "")
-              .Append("[Zusatzkontext aus Google Gemini Web]:\n")
-              .Append(_stagedGeminiContext.Trim());
-            _stagedGeminiContext = null;
-            UcPromptEditor?.ClearStagedGeminiContext();
-        }
-
         text = sb.ToString().Trim();
 
         // One-Shot-Modellausführung (z. B. Rechtsklick auf Senden oder Google-Chat-Autonomie -> /model gemini-4-argon-high <prompt>):
@@ -586,6 +583,18 @@ public sealed partial class MainWindow : Window
                 // sobald AudioModel State 0 erreicht hat und writeDictation den Text in EditArea geschrieben hat!
                 targetControl.ConPTYTerm.WriteToTerm("\r");
                 TelemetryLogger.Log("[Voice] Dispatched \\r to ConPTY for voice submission (from SendPromptToTerminal).");
+
+                // Kurzer Sicherheits-Impuls: Falls BubbleTea noch im Idle-Prompt verharrt (z. B. langes Diktat)
+                await Task.Delay(100);
+                if ((activeSession == null || _terminalSessions.Contains(activeSession)) && targetControl.ConPTYTerm != null)
+                {
+                    int postPhase = Helpers.TerminalBufferManager.GetTerminalVoiceBannerPhase(targetControl.ConPTYTerm);
+                    if (postPhase == 0 && Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(targetControl.ConPTYTerm))
+                    {
+                        targetControl.ConPTYTerm.WriteToTerm("\r");
+                        TelemetryLogger.Log("[Voice] Dispatched follow-up \\r to guarantee prompt submission.");
+                    }
+                }
             }
         }
         else
@@ -603,7 +612,7 @@ public sealed partial class MainWindow : Window
 
             // Bracketed Paste Mode mit Vorbereitung & Bereinigung typografischer Sonderzeichen
             string payloadText = isVoicePending && !text.StartsWith(" ") ? " " + text : text;
-            targetControl.ConPTYTerm.WriteToTerm(PrepareConPtyPayload(payloadText));
+            targetControl.ConPTYTerm.WriteToTerm(PrepareConPtyPayload(payloadText, preserveLeadingSpace: isVoicePending));
             TelemetryLogger.Log($"[SendPromptToTerminal] Dispatched prompt ({payloadText.Length} chars, isVoicePending={isVoicePending}) via Bracketed Paste to ConPTY.");
 
             if (isVoicePending)
@@ -2935,10 +2944,11 @@ public sealed partial class MainWindow : Window
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var phase3Sw = new System.Diagnostics.Stopwatch();
+            var commitSw = new System.Diagnostics.Stopwatch();
             int lastPhase3Len = initialLen;
             long lastLenChangeMs = 0;
             bool commitSignalSent = false;
-            bool sawTransitionAfterStop = !wasVoiceRecording || prePhase == 3;
+            bool sawPhase3 = prePhase == 3;
             int lastLoggedPhase = prePhase;
 
             // Durch die aktive Commit-Beschleunigung via '\r' in Phase 3 wird Phase 0 in der Regel
@@ -2947,7 +2957,7 @@ public sealed partial class MainWindow : Window
 
             while (sw.ElapsedMilliseconds < maxTimeoutMs)
             {
-                await Task.Delay(50);
+                await Task.Delay(40);
 
                 int phase = Helpers.TerminalBufferManager.GetTerminalVoiceBannerPhase(conPtyObj);
                 int curLen = Helpers.TerminalBufferManager.GetOutputLogLength(conPtyObj);
@@ -2956,26 +2966,6 @@ public sealed partial class MainWindow : Window
                 {
                     TelemetryLogger.Log($"[Voice] AudioModel banner phase transition: {lastLoggedPhase} -> {phase} at {sw.ElapsedMilliseconds}ms (lenDelta={curLen - initialLen}).");
                     lastLoggedPhase = phase;
-                }
-
-                if (phase == 3)
-                {
-                    sawTransitionAfterStop = true;
-                    if (!phase3Sw.IsRunning)
-                    {
-                        phase3Sw.Start();
-                        lastPhase3Len = curLen;
-                        lastLenChangeMs = phase3Sw.ElapsedMilliseconds;
-                    }
-                    else if (curLen != lastPhase3Len)
-                    {
-                        lastPhase3Len = curLen;
-                        lastLenChangeMs = phase3Sw.ElapsedMilliseconds;
-                    }
-                }
-                else if (curLen > initialLen + 15)
-                {
-                    sawTransitionAfterStop = true;
                 }
 
                 // Solange "Recording" (2) oder "Connecting..." (1) noch sichtbar ist:
@@ -2994,17 +2984,30 @@ public sealed partial class MainWindow : Window
                 // Phase 3: "Finishing up... enter or f5 to insert what you have"
                 if (phase == 3)
                 {
+                    sawPhase3 = true;
+                    if (!phase3Sw.IsRunning)
+                    {
+                        phase3Sw.Start();
+                        lastPhase3Len = curLen;
+                        lastLenChangeMs = phase3Sw.ElapsedMilliseconds;
+                    }
+                    else if (curLen != lastPhase3Len)
+                    {
+                        lastPhase3Len = curLen;
+                        lastLenChangeMs = phase3Sw.ElapsedMilliseconds;
+                    }
+
                     long phase3Ms = phase3Sw.ElapsedMilliseconds;
                     long stableMs = phase3Ms - lastLenChangeMs;
 
                     if (!commitSignalSent)
                     {
                         // Warte, bis die letzten Wörter vom Google Streaming-Server empfangen wurden:
-                        // - Bei aktiver Aufnahme (wasVoiceRecording): mind. 350ms in Phase 3 und mind. 180ms stabil (oder harte Obergrenze 900ms)
-                        // - Bei bereits zuvor gestoppter Aufnahme (!wasVoiceRecording): mind. 150ms in Phase 3 und mind. 100ms stabil (oder 400ms)
+                        // - Bei aktiver Aufnahme (wasVoiceRecording): mind. 320ms in Phase 3 und mind. 160ms stabil (oder Obergrenze 750ms)
+                        // - Bei bereits zuvor gestoppter Aufnahme (!wasVoiceRecording): mind. 120ms in Phase 3 und mind. 80ms stabil (oder 350ms)
                         bool isStabilized = wasVoiceRecording
-                            ? (phase3Ms >= 350 && stableMs >= 180) || phase3Ms >= 900
-                            : (phase3Ms >= 150 && stableMs >= 100) || phase3Ms >= 400;
+                            ? (phase3Ms >= 320 && stableMs >= 160) || phase3Ms >= 750
+                            : (phase3Ms >= 120 && stableMs >= 80) || phase3Ms >= 350;
 
                         if (isStabilized)
                         {
@@ -3012,16 +3015,17 @@ public sealed partial class MainWindow : Window
                             // agy.exe führt sofort finishAudio() und writeDictation(..., commit=true) aus und wechselt nach State 0 ("committed").
                             conPty.WriteToTerm("\r");
                             commitSignalSent = true;
+                            commitSw.Restart();
                             TelemetryLogger.Log($"[Voice] Phase 3 stabilized after {phase3Ms}ms (stable for {stableMs}ms, curLen={curLen}). Sent \\r commit signal to CLI.");
                         }
                     }
                     else
                     {
                         // Sicherheits-Nachsendung falls das Signal nach 450ms nicht gegriffen hat
-                        if (phase3Ms - lastLenChangeMs >= 450 && sw.ElapsedMilliseconds < maxTimeoutMs - 500)
+                        if (commitSw.ElapsedMilliseconds >= 450 && sw.ElapsedMilliseconds < maxTimeoutMs - 500)
                         {
                             conPty.WriteToTerm("\r");
-                            lastLenChangeMs = phase3Ms;
+                            commitSw.Restart();
                             TelemetryLogger.Log("[Voice] Still in Phase 3 after 450ms; re-sent \\r commit signal.");
                         }
                     }
@@ -3031,11 +3035,12 @@ public sealed partial class MainWindow : Window
                 // phase == 0: Weder "Recording" noch "Finishing up..." ist im aktuellen Frame sichtbar!
                 if (phase == 0)
                 {
-                    if (sawTransitionAfterStop || commitSignalSent)
+                    // Fall A: Phase 3 wurde zuvor durchlaufen oder Commit-Signal wurde gesendet -> Transkription fertig!
+                    if (commitSignalSent || sawPhase3)
                     {
-                        // Kurze Beruhigungszeit (100ms), damit BubbleTea das gerenderte Transkript
+                        // Kurze Beruhigungszeit (60ms), damit BubbleTea das gerenderte Transkript
                         // im EditArea-Widget platziert hat, bevor wir zurückkehren.
-                        await Task.Delay(100);
+                        await Task.Delay(60);
                         int phaseAfterSettle = Helpers.TerminalBufferManager.GetTerminalVoiceBannerPhase(conPtyObj);
                         int lenAfterSettle = Helpers.TerminalBufferManager.GetOutputLogLength(conPtyObj);
 
@@ -3045,10 +3050,16 @@ public sealed partial class MainWindow : Window
                             return;
                         }
                     }
-                    else if (sw.ElapsedMilliseconds >= 500)
+                    // Fall B: Aufnahme war bereits vor Drücken von Enter gestoppt und Phase war von Beginn an 0
+                    else if (!wasVoiceRecording && prePhase == 0 && sw.ElapsedMilliseconds >= 120)
                     {
-                        // Fallback: Phase war die ganze Zeit 0
-                        TelemetryLogger.Log($"[Voice] Fast wait completed at {sw.ElapsedMilliseconds}ms (phase remained 0).");
+                        TelemetryLogger.Log($"[Voice] Fast wait completed at {sw.ElapsedMilliseconds}ms (recording was already stopped before enter).");
+                        return;
+                    }
+                    // Fall C: Bei aktiver Aufnahme (wasVoiceRecording) mindestens 550ms abwarten, ob noch State 2 oder 3 gerendert wird
+                    else if (sw.ElapsedMilliseconds >= 550)
+                    {
+                        TelemetryLogger.Log($"[Voice] Fast wait completed at {sw.ElapsedMilliseconds}ms (phase remained 0 after F5).");
                         return;
                     }
                 }

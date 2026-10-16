@@ -399,3 +399,14 @@
   - Mentions mit Nachnamen-Absorption: Die Ersetzungsfunktion matcht den optionalen Folgebegriff und prueft, ob er dem hinterlegten Nachnamen des Nutzers entspricht. Falls ja, wird der Nachname absorbiert.
   - Patch via chat.spaces.messages.patch: Eigene Bot-Nachrichten koennen vom Service Account mit updateMask: text und neuem Text aktualisiert werden. (Erfasst am 15.10.2026)
 
+## WebKit ITP Storage Wiping & iOS Safari PWA Token-Persistenz
+- **Problem:**
+  - Safari unter iOS / iPadOS löscht clientseitig beschreibbaren Speicher (`localStorage`, `IndexedDB`) automatisch nach 7 Tagen Inaktivität auf der jeweiligen Domain (WebKit Intelligent Tracking Prevention, ITP).
+  - Wichtig: `navigator.storage.persist()` schützt unter iOS WebKit *nicht* vor der ITP-Löschung, da WebKit dies als Anti-Tracking-Datenschutzfunktion und nicht als Speicherplatz-Eviction behandelt.
+  - Wenn Web-Apps (z. B. dezentrale POS- oder Erfassungs-Terminals) nur wöchentlich genutzt werden oder Safari-Tabs nach 7 Tagen automatisch geschlossen werden, geht die Geräte-Kopplung verloren.
+  - Zudem verwirft iOS beim Ablegen als PWA auf dem Home-Bildschirm alle URL-Parameter, wenn in `manifest.json` hart codiert `"start_url": "/"` definiert ist.
+- **Lösung:**
+  1. *PWA-Manifest relative start_url*: In `manifest.json` `"start_url": "."` statt `"/"` setzen. Safari übernimmt beim Hinzufügen zum Home-Bildschirm dann die aktuelle URL inklusive aller Identifikations-Parameter (`?t=term_...`). Home-Screen-Apps ("WebClips") besitzen zudem eine separate Sandbox, die vom 7-Tage-WebKit-Löschzyklus ausgenommen ist.
+  2. *Automatisches URL-Syncing (`history.replaceState`)*: Nach erfolgreicher Autorisierung oder Geräte-Kopplung die Token-ID unaufdringlich via `window.history.replaceState(null, '', url)` in die Adressleiste spiegeln. Dadurch enthält jedes manuelle Lesezeichen und jeder Reload die ID und re-autorisiert das Gerät selbst nach einem ITP-Wipe ohne PIN-Eingabe. (Erfasst am 16.10.2026)
+
+
