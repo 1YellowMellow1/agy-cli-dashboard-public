@@ -183,7 +183,7 @@
                             <SolidColorBrush x:Key="TextControlBorderBrushDisabled" Color="Transparent" />
                         </RichEditBox.Resources>
                         <RichEditBox.ContextFlyout>
-                            <MenuFlyout>
+                            <MenuFlyout MenuFlyoutPresenterStyle="{StaticResource AgyMenuFlyoutPresenterStyle}">
                                 <MenuFlyoutItem x:Name="MenuCut" Text="Ausschneiden" Click="MenuCut_Click">
                                     <MenuFlyoutItem.Icon>
                                         <FontIcon Glyph="&#xE8C6;" />

@@ -148,44 +148,18 @@ public sealed partial class CoBrowserView : UserControl, IDisposable
                 TxtPlaceholderSubtitle.Text = "Wird mit Remote-Debugging-Port verbunden...";
             }
 
-            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string appSubDir = AppDomain.CurrentDomain.BaseDirectory.Contains("-public", StringComparison.OrdinalIgnoreCase)
-                ? "AgyCliDashboard-Public"
-                : "AgyCliDashboard";
-            string userDataFolder = Path.Combine(localAppData, appSubDir, "CoBrowserProfile");
-            Directory.CreateDirectory(userDataFolder);
+            string userDataFolder = GetUserDataFolder();
 
             // 1. Gemeinsames CoreWebView2Environment threadsicher abrufen oder einmalig erstellen
-            await s_sharedEnvLock.WaitAsync();
-            try
-            {
-                if (s_sharedEnvironment == null)
-                {
-                    s_sharedCdpPort = FindAvailablePort(9222);
-                    var options = new CoreWebView2EnvironmentOptions
-                    {
-                        AdditionalBrowserArguments = $"--remote-debugging-port={s_sharedCdpPort}"
-                    };
-                    try
-                    {
-                        s_sharedEnvironment = await CoreWebView2Environment.CreateWithOptionsAsync(null, userDataFolder, options);
-                    }
-                    catch (Exception exEnv)
-                    {
-                        TelemetryLogger.Log($"[CoBrowser] CreateWithOptionsAsync failed on '{userDataFolder}': {exEnv.Message}. Falling back to instance folder.");
-                        string fallbackFolder = Path.Combine(userDataFolder, $"Instance_{Environment.ProcessId}");
-                        Directory.CreateDirectory(fallbackFolder);
-                        s_sharedEnvironment = await CoreWebView2Environment.CreateWithOptionsAsync(null, fallbackFolder, options);
-                    }
-                }
-            }
-            finally
-            {
-                s_sharedEnvLock.Release();
-            }
-
+            s_sharedEnvironment = await GetOrCreateSharedEnvironmentAsync();
             CdpPort = s_sharedCdpPort;
             UpdateChatBadgeTooltip();
+
+            if (s_sharedEnvironment == null)
+            {
+                TelemetryLogger.Log("[CoBrowser] SharedEnvironment konnte nicht erstellt werden.");
+                return false;
+            }
 
             // 2. WebView2 an das geteilte Environment anbinden
             await BrowserControl.EnsureCoreWebView2Async(s_sharedEnvironment);
@@ -355,7 +329,52 @@ public sealed partial class CoBrowserView : UserControl, IDisposable
         }
     }
 
-    private int FindAvailablePort(int startingPort)
+    public static string GetUserDataFolder()
+    {
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string appSubDir = AppDomain.CurrentDomain.BaseDirectory.Contains("-public", StringComparison.OrdinalIgnoreCase)
+            ? "AgyCliDashboard-Public"
+            : "AgyCliDashboard";
+        string userDataFolder = Path.Combine(localAppData, appSubDir, "CoBrowserProfile");
+        Directory.CreateDirectory(userDataFolder);
+        return userDataFolder;
+    }
+
+    public static async Task<CoreWebView2Environment?> GetOrCreateSharedEnvironmentAsync()
+    {
+        string userDataFolder = GetUserDataFolder();
+
+        await s_sharedEnvLock.WaitAsync();
+        try
+        {
+            if (s_sharedEnvironment == null)
+            {
+                s_sharedCdpPort = FindAvailablePort(9222);
+                var options = new CoreWebView2EnvironmentOptions
+                {
+                    AdditionalBrowserArguments = $"--remote-debugging-port={s_sharedCdpPort}"
+                };
+                try
+                {
+                    s_sharedEnvironment = await CoreWebView2Environment.CreateWithOptionsAsync(null, userDataFolder, options);
+                }
+                catch (Exception exEnv)
+                {
+                    TelemetryLogger.Log($"[CoBrowser] CreateWithOptionsAsync failed on '{userDataFolder}': {exEnv.Message}. Falling back to instance folder.");
+                    string fallbackFolder = Path.Combine(userDataFolder, $"Instance_{Environment.ProcessId}");
+                    Directory.CreateDirectory(fallbackFolder);
+                    s_sharedEnvironment = await CoreWebView2Environment.CreateWithOptionsAsync(null, fallbackFolder, options);
+                }
+            }
+            return s_sharedEnvironment;
+        }
+        finally
+        {
+            s_sharedEnvLock.Release();
+        }
+    }
+
+    private static int FindAvailablePort(int startingPort)
     {
         for (int port = startingPort; port < startingPort + 50; port++)
         {

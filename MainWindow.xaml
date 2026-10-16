@@ -84,7 +84,7 @@
                                     <!-- Lucide ellipsis -->
                                     <ImageIcon Source="ms-appx:///Assets/Icons/more-horizontal.svg" Width="16" Height="16" />
                                     <Button.Flyout>
-                                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                        <MenuFlyout MenuFlyoutPresenterStyle="{StaticResource AgyMenuFlyoutPresenterStyle}" Placement="BottomEdgeAlignedRight">
                                             <MenuFlyoutItem x:Name="MenuItemUnpinAll" Text="Alle Pins lösen" Click="BtnUnpinAll_Click" ToolTipService.ToolTip="Löst alle Fixierungen auf, sodass alle Chats wieder chronologisch sortiert werden">
                                                 <MenuFlyoutItem.Icon>
                                                     <!-- Lucide pin-off -->
@@ -287,8 +287,9 @@
 
                     <!-- Sidebar Tabs Bar (Chats, Prompts, Dateien, Wissen, Git) -->
                     <Border Grid.Row="1" Background="{StaticResource AgySurfaceBg}" BorderBrush="{StaticResource AgyBorderDefault}" BorderThickness="0,1,0,1" Padding="8,5">
-                        <Grid HorizontalAlignment="Stretch" ColumnSpacing="6">
+                        <Grid HorizontalAlignment="Stretch" ColumnSpacing="4">
                             <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
@@ -344,6 +345,14 @@
                                     <Border x:Name="TabNotesIndicator" Height="2.5" Background="{StaticResource AgyAccentLight}" CornerRadius="1.25" VerticalAlignment="Bottom" Margin="6,0,6,1" Visibility="Collapsed" />
                                 </Grid>
                             </Button>
+
+                            <!-- Gemini Tab -->
+                            <Button Grid.Column="6" HorizontalAlignment="Stretch" AllowFocusOnInteraction="False" x:Name="TabGeminiBtn" Click="TabNav_Click" PointerEntered="TabNav_PointerEntered" PointerExited="TabNav_PointerExited" Tag="gemini" Height="32" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusMd}" Style="{StaticResource AgyTabButtonStyle}" ToolTipService.ToolTip="Gemini Web &amp; Projekt-Brücke (Strg+7 · Direktzugriff &amp; Kontext-Injektion)">
+                                <Grid HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                                    <ImageIcon Source="ms-appx:///Assets/Icons/gemini-sparkle.svg" Width="16" Height="16" UseLayoutRounding="True" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,2" />
+                                    <Border x:Name="TabGeminiIndicator" Height="2.5" Background="{StaticResource AgyAccentLight}" CornerRadius="1.25" VerticalAlignment="Bottom" Margin="6,0,6,1" Visibility="Collapsed" />
+                                </Grid>
+                            </Button>
                         </Grid>
                     </Border>
 
@@ -367,6 +376,9 @@
 
                         <!-- NOTES & NOTIZEN TAB USERCONTROL -->
                         <views:NotesSidebarView x:Name="UcNotesSidebar" Visibility="Collapsed" />
+
+                        <!-- GEMINI WEB TAB USERCONTROL -->
+                        <views:GeminiSidebarView x:Name="UcGeminiSidebar" Visibility="Collapsed" />
                     </Grid>
 
                     <!-- ==================== MODEL PICKER PANEL USERCONTROL ==================== -->
@@ -794,7 +806,7 @@
                                     ToolTipService.ToolTip="Alle geöffneten Tabs anzeigen (Liste)">
                                 <FontIcon Glyph="&#xE70D;" FontSize="10" Foreground="{StaticResource AgyTextSecondary}" />
                                 <Button.Flyout>
-                                    <MenuFlyout x:Name="FlyoutWorkspaceTabsList" Placement="BottomEdgeAlignedRight" Opening="FlyoutWorkspaceTabsList_Opening">
+                                    <MenuFlyout MenuFlyoutPresenterStyle="{StaticResource AgyMenuFlyoutPresenterStyle}" x:Name="FlyoutWorkspaceTabsList" Placement="BottomEdgeAlignedRight" Opening="FlyoutWorkspaceTabsList_Opening">
                                         <!-- Dynamisch befüllt -->
                                     </MenuFlyout>
                                 </Button.Flyout>
@@ -840,7 +852,7 @@
                                     ToolTipService.ToolTip="Tab- &amp; Terminal-Aktionen (Weitere Optionen)">
                                 <ImageIcon Source="ms-appx:///Assets/Icons/more-horizontal.svg" Width="14" Height="14" />
                                 <Button.Flyout>
-                                    <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                    <MenuFlyout MenuFlyoutPresenterStyle="{StaticResource AgyMenuFlyoutPresenterStyle}" Placement="BottomEdgeAlignedRight">
                                         <MenuFlyoutItem Text="Letzte KI-Antwort im Dokument öffnen" Click="BtnOpenLastResponse_Click" ToolTipService.ToolTip="Öffnet die letzte Antwort der KI im integrierten Rich-Editor als RTF-Dokument">
                                             <MenuFlyoutItem.Icon>
                                                 <ImageIcon Source="ms-appx:///Assets/Icons/file-text.svg" />
@@ -936,7 +948,7 @@
                                     <Flyout.FlyoutPresenterStyle>
                                         <Style TargetType="FlyoutPresenter">
                                             <Setter Property="Background" Value="{StaticResource AgyCardBg}" />
-                                            <Setter Property="BorderBrush" Value="{StaticResource AgyBorderDefault}" />
+                                            <Setter Property="BorderBrush" Value="{StaticResource AgyAccent}" />
                                             <Setter Property="BorderThickness" Value="1" />
                                             <Setter Property="CornerRadius" Value="{StaticResource AgyRadiusLg}" />
                                             <Setter Property="Padding" Value="0" />

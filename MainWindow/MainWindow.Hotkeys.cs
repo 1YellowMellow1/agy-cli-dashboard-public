@@ -241,13 +241,54 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private readonly System.Collections.Generic.List<Microsoft.UI.Xaml.Controls.Primitives.Popup> _focusGuardedPopups = new();
+
     private void MainWindow_Activated(object sender, WindowActivatedEventArgs args)
     {
+        UpdatePopupFocusGuard(args.WindowActivationState == WindowActivationState.Deactivated);
+
         if (args.WindowActivationState != WindowActivationState.Deactivated && !_isCopyHotkeyRegistered)
         {
             RegisterCopyTerminalHotkey();
         }
     }
+
+    /// <summary>
+    /// Verhindert, dass Flyouts/Menüs/Dropdowns schließen, wenn das Fenster kurz den Fokus verliert
+    /// (z. B. durch Screenshot-Tools). Beim Zurückkehren wird Light-Dismiss wiederhergestellt.
+    /// </summary>
+    private void UpdatePopupFocusGuard(bool windowDeactivated)
+    {
+        try
+        {
+            if (windowDeactivated)
+            {
+                var xamlRoot = this.Content?.XamlRoot;
+                if (xamlRoot == null) return;
+                foreach (var popup in Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(xamlRoot))
+                {
+                    if (popup.IsLightDismissEnabled)
+                    {
+                        popup.IsLightDismissEnabled = false;
+                        _focusGuardedPopups.Add(popup);
+                    }
+                }
+            }
+            else
+            {
+                foreach (var popup in _focusGuardedPopups)
+                {
+                    try { popup.IsLightDismissEnabled = true; } catch { }
+                }
+                _focusGuardedPopups.Clear();
+            }
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[PopupFocusGuard ERROR] {ex.Message}");
+        }
+    }
+
 
     private IntPtr HotkeyWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {

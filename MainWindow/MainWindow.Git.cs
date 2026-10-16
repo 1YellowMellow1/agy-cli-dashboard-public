@@ -139,7 +139,7 @@ public sealed partial class MainWindow : Window
     {
         if (BtnAutoPush != null)
         {
-            var flyout = new MenuFlyout();
+            var flyout = new MenuFlyout { MenuFlyoutPresenterStyle = (Microsoft.UI.Xaml.Style)Application.Current.Resources["AgyMenuFlyoutPresenterStyle"] };
 
             var toggleItem = new MenuFlyoutItem
             {
@@ -195,7 +195,7 @@ public sealed partial class MainWindow : Window
 
         if (BtnGitPush != null)
         {
-            var pushFlyout = new MenuFlyout();
+            var pushFlyout = new MenuFlyout { MenuFlyoutPresenterStyle = (Microsoft.UI.Xaml.Style)Application.Current.Resources["AgyMenuFlyoutPresenterStyle"] };
             var pushCurrentItem = new MenuFlyoutItem { Text = "Aktives Projekt online pushen" };
             pushCurrentItem.Click += (s, e) => BtnGitPush_Click(s, e);
             pushFlyout.Items.Add(pushCurrentItem);
@@ -1117,7 +1117,7 @@ public sealed partial class MainWindow : Window
 
         ToolTipService.SetToolTip(btn, $"Commit {hash}\nKlick für Optionen (Hash kopieren · Reset-Prompt)");
 
-        var flyout = new MenuFlyout();
+        var flyout = new MenuFlyout { MenuFlyoutPresenterStyle = (Microsoft.UI.Xaml.Style)Application.Current.Resources["AgyMenuFlyoutPresenterStyle"] };
 
         var copyHashItem = new MenuFlyoutItem
         {

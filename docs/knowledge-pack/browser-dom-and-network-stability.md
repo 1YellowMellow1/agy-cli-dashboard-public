@@ -382,3 +382,20 @@
   - **E-Mails und komplexe Bezeichner immer zuerst desinfizieren**: Adressen (`user@domain.com`) und spezifische Umgebungsvariablen (`PROJECT_EMAIL=...`) strikt an den Anfang der Ersetzungskette stellen.
   - **Keine \b-Begrenzung bei Unterstrich-Konstrukten**: Für Audit-Prüfungen Muster wie `(?i)(token)` ohne `\b`-Restriktion verwenden, damit auch Präfixe mit `_` verlässlich alarmieren.
   - **Encoding-robuste Regex-Muster**: In plattformübergreifenden Skripten für Umlaute Wildcards wie `.?` (`Kassenkr.?ften`) oder explizite Unicode-Codepoints (`$([char]0x00E4)`) verwenden. (Erfasst am 12.10.2026)
+
+## NaN-Sicherheit bei Zeitstempel-Berechnungen mit Math.max in Node.js / JavaScript
+- **Problem:**
+  - Bei der Berechnung des juengsten Zeitstempels aus mehreren optionalen Datumsfeldern fuehrt ein naives Math.max(...[a, b, c].filter(Boolean).map(x => new Date(x).getTime())) sofort zu NaN, sobald auch nur ein einziges Feld einen ungueltigen Datums-String enthaelt oder NaN liefert.
+  - Folgefehler: Nachfolgende Differenzpruefungen (now - last >= INTERVAL) evaluieren permanent zu false (NaN >= 600000 ist immer false), wodurch Waechter-Schleifen oder Timeout-Notices lautlos und dauerhaft einfrieren. Bei leerem Array liefert Math.max() zudem -Infinity.
+- **Loesung:**
+  - Immer mit .filter(ts => Number.isFinite(ts)) absichern und leere Arrays abfangen:
+    timestamps = [a, b, c].filter(Boolean).map(x => new Date(x).getTime()).filter(ts => Number.isFinite(ts)); if (timestamps.length === 0) return false; const last = Math.max(...timestamps); (Erfasst am 15.10.2026)
+
+## Google Chat API: Bot-Nachrichten patchen & Mentions-Namensdopplung vermeiden
+- **Problem:**
+  - 1. Wenn eine Google Chat App eine Erwaehnung im Format <users/ID> sendet, expandiert der Chat-Client diese visuell automatisch zum vollstaendigen Anzeigenamen (Vor- und Nachname). Enthielt die Vorlage bereits @Vorname Nachname, fuehrt die naive Ersetzung von @Vorname zu <users/ID> Nachname, was auf dem Bildschirm als stoerendes @Vorname Nachname Nachname gerendert wird.
+  - 2. Versehentlich unvollstaendig gesendete oder beschaedigte Bot-Nachrichten muessen nicht geloescht werden.
+- **Loesung:**
+  - Mentions mit Nachnamen-Absorption: Die Ersetzungsfunktion matcht den optionalen Folgebegriff und prueft, ob er dem hinterlegten Nachnamen des Nutzers entspricht. Falls ja, wird der Nachname absorbiert.
+  - Patch via chat.spaces.messages.patch: Eigene Bot-Nachrichten koennen vom Service Account mit updateMask: text und neuem Text aktualisiert werden. (Erfasst am 15.10.2026)
+

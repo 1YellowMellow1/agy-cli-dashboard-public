@@ -19,6 +19,22 @@
           AgyTabButtonStyle           Tab-Button ohne native Hover-Visualstates
     -->
 
+    <!-- Einheitlicher Modal-/Flyout-Rahmen: blauer Akzent-Rand (FlyoutPresenterStyle fuer alle Flyouts mit Inhalt) -->
+    <Style x:Key="AgyModalFlyoutPresenterStyle" TargetType="FlyoutPresenter">
+        <Setter Property="Background" Value="{StaticResource AgyCardBg}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AgyAccent}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="{StaticResource AgyRadiusLg}" />
+    </Style>
+
+    <!-- Einheitlicher Menue-Rahmen (MenuFlyout): gleicher blauer Akzent-Rand wie die Modale -->
+    <Style x:Key="AgyMenuFlyoutPresenterStyle" TargetType="MenuFlyoutPresenter">
+        <Setter Property="Background" Value="{StaticResource AgyCardBg}" />
+        <Setter Property="BorderBrush" Value="{StaticResource AgyAccent}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="{StaticResource AgyRadiusLg}" />
+    </Style>
+
     <Style x:Key="AgyGhostButtonStyle" TargetType="Button" BasedOn="{StaticResource DefaultButtonStyle}">
         <Setter Property="AllowFocusOnInteraction" Value="False" />
         <Setter Property="Background" Value="Transparent" />

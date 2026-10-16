@@ -843,7 +843,7 @@ public sealed partial class MainWindow : Window
                 sp.Children.Add(badgesPanel);
             }
 
-            var flyout = new MenuFlyout();
+            var flyout = new MenuFlyout { MenuFlyoutPresenterStyle = (Microsoft.UI.Xaml.Style)Application.Current.Resources["AgyMenuFlyoutPresenterStyle"] };
             flyout.Opening += (s, e) =>
             {
                 if (flyout.Items.Count > 0) return;
@@ -1148,7 +1148,7 @@ public sealed partial class MainWindow : Window
                 sp.Children.Add(badgesPanel);
             }
 
-            var flyout = new MenuFlyout();
+            var flyout = new MenuFlyout { MenuFlyoutPresenterStyle = (Microsoft.UI.Xaml.Style)Application.Current.Resources["AgyMenuFlyoutPresenterStyle"] };
             flyout.Opening += (s, e) =>
             {
                 if (flyout.Items.Count > 0) return;
@@ -1497,7 +1497,7 @@ public sealed partial class MainWindow : Window
 
     private Flyout CreateNewFolderFlyout(string parentDir)
     {
-        var flyout = new Flyout();
+        var flyout = new Flyout { FlyoutPresenterStyle = (Microsoft.UI.Xaml.Style)Application.Current.Resources["AgyModalFlyoutPresenterStyle"] };
         var sp = new StackPanel { Spacing = 8, Width = 220, Padding = new Thickness(4) };
         var txtTitle = new TextBlock
         {
@@ -1645,7 +1645,7 @@ public sealed partial class MainWindow : Window
 
     private Flyout CreateRenameFlyout(string fullPath, bool isFolder)
     {
-        var flyout = new Flyout();
+        var flyout = new Flyout { FlyoutPresenterStyle = (Microsoft.UI.Xaml.Style)Application.Current.Resources["AgyModalFlyoutPresenterStyle"] };
         var sp = new StackPanel { Spacing = 8, Width = 220, Padding = new Thickness(4) };
         string currentName = isFolder ? Path.GetFileName(fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) : Path.GetFileName(fullPath);
         var txtTitle = new TextBlock
@@ -1754,7 +1754,7 @@ public sealed partial class MainWindow : Window
 
     private Flyout CreateDeleteFlyout(string fullPath, bool isFolder)
     {
-        var flyout = new Flyout();
+        var flyout = new Flyout { FlyoutPresenterStyle = (Microsoft.UI.Xaml.Style)Application.Current.Resources["AgyModalFlyoutPresenterStyle"] };
         var sp = new StackPanel { Spacing = 8, Width = 220, Padding = new Thickness(4) };
         string name = isFolder ? Path.GetFileName(fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) : Path.GetFileName(fullPath);
         var txtTitle = new TextBlock
@@ -1837,7 +1837,7 @@ public sealed partial class MainWindow : Window
 
     private Flyout CreateMoveFlyout(string fullPath, bool isFolder)
     {
-        var flyout = new Flyout();
+        var flyout = new Flyout { FlyoutPresenterStyle = (Microsoft.UI.Xaml.Style)Application.Current.Resources["AgyModalFlyoutPresenterStyle"] };
         var sp = new StackPanel { Spacing = 8, Width = 260, Padding = new Thickness(4) };
         string currentName = isFolder
             ? Path.GetFileName(fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))

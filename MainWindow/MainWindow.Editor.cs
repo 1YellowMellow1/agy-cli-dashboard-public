@@ -287,7 +287,7 @@ public sealed partial class MainWindow : Window
             var printers = Services.PrintAndPdfService.GetInstalledPrinters();
             string defaultPrinter = Services.PrintAndPdfService.GetDefaultPrinter();
 
-            var flyout = new Flyout();
+            var flyout = new Flyout { FlyoutPresenterStyle = (Microsoft.UI.Xaml.Style)Application.Current.Resources["AgyModalFlyoutPresenterStyle"] };
             var sp = new StackPanel { Spacing = 10, Width = 310, Padding = new Thickness(4) };
 
             // Header

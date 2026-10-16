@@ -12,7 +12,6 @@ public sealed partial class PromptEditorView : UserControl
     public event RoutedEventHandler? ModelSelectClick;
     public event RightTappedEventHandler? ModelSelectRightTapped;
     public event RoutedEventHandler? FlyoutOpenCatalogClick;
-    public event RoutedEventHandler? QuickEffortClick;
 
     public event RoutedEventHandler? DeepThinkClick;
     public event RightTappedEventHandler? DeepThinkRightTapped;
@@ -140,7 +139,6 @@ public sealed partial class PromptEditorView : UserControl
     private void BtnModelSelect_Click(object sender, RoutedEventArgs e) => ModelSelectClick?.Invoke(sender, e);
     private void BtnModelSelect_RightTapped(object sender, RightTappedRoutedEventArgs e) => ModelSelectRightTapped?.Invoke(sender, e);
     private void BtnFlyoutOpenCatalog_Click(object sender, RoutedEventArgs e) => FlyoutOpenCatalogClick?.Invoke(sender, e);
-    private void BtnQuickEffort_Click(object sender, RoutedEventArgs e) => QuickEffortClick?.Invoke(sender, e);
 
     private void BtnDeepThink_Click(object sender, RoutedEventArgs e) => DeepThinkClick?.Invoke(sender, e);
     private void BtnDeepThink_RightTapped(object sender, RightTappedRoutedEventArgs e) => DeepThinkRightTapped?.Invoke(sender, e);

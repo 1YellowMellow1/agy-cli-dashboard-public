@@ -360,6 +360,12 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        bool autoReflexionEnabled = activeSession?.IsAutoReflexionEnabled ?? (UcPromptEditor?.TglAutoReflexion?.IsChecked == true);
+        if (activeSession != null && !string.IsNullOrEmpty(activeSession.ConversationId))
+        {
+            SaveChatAutoReflexion(activeSession.ConversationId, autoReflexionEnabled);
+        }
+
         if (reflectionActive)
         {
             sb.Append(sb.Length > 0 ? "\n\n" : "").Append(Helpers.AutoReflectionManager.BuildAdaptiveReflectionPrompt());
@@ -2624,7 +2630,7 @@ public sealed partial class MainWindow : Window
     {
         if (TokenPeakMeterContainer == null || TokenPeakMeterContainer.ContextFlyout != null) return;
 
-        var flyout = new MenuFlyout();
+        var flyout = new MenuFlyout { MenuFlyoutPresenterStyle = (Microsoft.UI.Xaml.Style)Application.Current.Resources["AgyMenuFlyoutPresenterStyle"] };
 
         var itemContext = new MenuFlyoutItem
         {
@@ -3204,13 +3210,31 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void BtnProtocolBadge_Click(object sender, RoutedEventArgs e)
+    private async void BtnProtocolBadge_Click(object sender, RoutedEventArgs e)
     {
         TelemetryLogger.Log($"[Click Trace] {nameof(BtnProtocolBadge_Click)} triggered.");
         var focus = GetActiveTerminalProjectFocus();
         if (!string.IsNullOrWhiteSpace(focus.ProjectPath))
         {
             string filePath = Path.Combine(focus.ProjectPath, "docs", "protocol.md");
+            if (!File.Exists(filePath))
+            {
+                filePath = Path.Combine(focus.ProjectPath, "docs", "protokoll.md");
+            }
+            if (!File.Exists(filePath))
+            {
+                try
+                {
+                    filePath = Path.Combine(focus.ProjectPath, "docs", "protocol.md");
+                    string? dir = Path.GetDirectoryName(filePath);
+                    if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                    string targetProjName = focus.ProjectName ?? Path.GetFileName(focus.ProjectPath);
+                    await File.WriteAllTextAsync(filePath, $"# Protokoll ({targetProjName})\n\n- [{DateTime.Now:yyyy-MM-dd HH:mm}] Initiales Protokoll erstellt.\n");
+                    UpdateStatusBadges(immediate: true);
+                }
+                catch { }
+            }
+
             if (File.Exists(filePath))
             {
                 OpenFileInEditor(filePath);
@@ -3222,13 +3246,26 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void BtnKnowledgeBadge_Click(object sender, RoutedEventArgs e)
+    private async void BtnKnowledgeBadge_Click(object sender, RoutedEventArgs e)
     {
         TelemetryLogger.Log($"[Click Trace] {nameof(BtnKnowledgeBadge_Click)} triggered.");
         var focus = GetActiveTerminalProjectFocus();
         if (!string.IsNullOrWhiteSpace(focus.ProjectPath))
         {
             string filePath = Path.Combine(focus.ProjectPath, "docs", "knowledge.md");
+            if (!File.Exists(filePath))
+            {
+                try
+                {
+                    string? dir = Path.GetDirectoryName(filePath);
+                    if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                    string targetProjName = focus.ProjectName ?? Path.GetFileName(focus.ProjectPath);
+                    await File.WriteAllTextAsync(filePath, $"# Wissensdatenbank ({targetProjName})\n\n- [{DateTime.Now:yyyy-MM-dd HH:mm}] Wissensdatenbank initialisiert.\n");
+                    UpdateStatusBadges(immediate: true);
+                }
+                catch { }
+            }
+
             if (File.Exists(filePath))
             {
                 OpenFileInEditor(filePath);

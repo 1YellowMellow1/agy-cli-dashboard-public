@@ -104,7 +104,7 @@
                             <Path Data="M12 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2zm7 0a1 1 0 1 0 0-2 1 1 0 0 0 0 2zM5 13a1 1 0 1 0 0-2 1 1 0 0 0 0 2z" Fill="{StaticResource AgyTextSecondary}" Stretch="Uniform" />
                         </Viewbox>
                         <Button.Flyout>
-                            <MenuFlyout Placement="BottomEdgeAlignedRight">
+                            <MenuFlyout MenuFlyoutPresenterStyle="{StaticResource AgyMenuFlyoutPresenterStyle}" Placement="BottomEdgeAlignedRight">
                                 <!-- Navigation Section -->
                                 <MenuFlyoutItem x:Name="MenuItemBack" Text="Zurück" Click="BtnBack_Click" ToolTipService.ToolTip="Alt + Pfeil links">
                                     <MenuFlyoutItem.Icon>

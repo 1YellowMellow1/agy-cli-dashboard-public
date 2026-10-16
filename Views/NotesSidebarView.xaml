@@ -49,7 +49,7 @@
                     <Button x:Name="BtnClearAllNotes" Style="{StaticResource AgyGhostButtonStyle}" Width="26" Height="26" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusSm}" ToolTipService.ToolTip="Notizen leeren">
                         <ImageIcon Source="ms-appx:///Assets/Icons/trash-2.svg" Width="12" Height="12" />
                         <Button.Flyout>
-                            <Flyout x:Name="FlyoutConfirmClear">
+                            <Flyout x:Name="FlyoutConfirmClear" FlyoutPresenterStyle="{StaticResource AgyModalFlyoutPresenterStyle}">
                                 <StackPanel Spacing="10" Padding="4" MaxWidth="240">
                                     <TextBlock Text="Möchtest du die Notizen für dieses Projekt wirklich leeren?" TextWrapping="Wrap" FontSize="{StaticResource AgyFontSizeCaption}" Foreground="{StaticResource AgyTextPrimary}" />
                                     <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">

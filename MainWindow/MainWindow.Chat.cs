@@ -22,6 +22,13 @@ public sealed partial class MainWindow : Window
 
     private sealed record DashboardChatConfigCacheEntry(string SelectedModel, bool? IsAutoReflexionEnabled);
 
+    internal static string SanitizePersistedModelName(string? model)
+    {
+        if (string.IsNullOrWhiteSpace(model)) return string.Empty;
+        string trimmed = model.Trim();
+        return bool.TryParse(trimmed, out _) ? string.Empty : trimmed;
+    }
+
     private static string GetDashboardChatConfigPath(string convId)
     {
         string brainPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "brain");
@@ -40,7 +47,7 @@ public sealed partial class MainWindow : Window
             string selectedModel = string.Empty;
             if (doc.RootElement.TryGetProperty("SelectedModel", out JsonElement modelElem))
             {
-                selectedModel = modelElem.GetString() ?? string.Empty;
+                selectedModel = SanitizePersistedModelName(modelElem.GetString());
             }
             bool? isAutoReflexion = null;
             if (doc.RootElement.TryGetProperty("IsAutoReflexionEnabled", out JsonElement autoElem) &&
@@ -55,15 +62,36 @@ public sealed partial class MainWindow : Window
     private string? ResolveProjectNameForConversation(string convId)
     {
         if (string.IsNullOrEmpty(convId)) return null;
+
+        var openTerm = _terminalSessions.FirstOrDefault(t => string.Equals(t.ConversationId, convId, StringComparison.OrdinalIgnoreCase));
+        if (openTerm != null && !string.IsNullOrWhiteSpace(openTerm.ProjectName) &&
+            !openTerm.ProjectName.Contains("Global", StringComparison.OrdinalIgnoreCase) &&
+            !openTerm.ProjectName.Equals("all", StringComparison.OrdinalIgnoreCase))
+        {
+            return openTerm.ProjectName;
+        }
+
         lock (_allMasterChats)
         {
             var ch = _allMasterChats.FirstOrDefault(c => string.Equals(c.Id, convId, StringComparison.OrdinalIgnoreCase));
             if (ch != null && !string.IsNullOrWhiteSpace(ch.Workspace))
             {
-                return Path.GetFileName(ch.Workspace.Trim().TrimEnd('\\', '/'));
+                string ws = ch.Workspace.Trim();
+                if (ws.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
+                {
+                    try { ws = Uri.UnescapeDataString(new Uri(ws).LocalPath); } catch { }
+                }
+                string folder = Path.GetFileName(ws.TrimEnd('\\', '/'));
+                if (!string.IsNullOrWhiteSpace(folder) &&
+                    !folder.Contains("Global", StringComparison.OrdinalIgnoreCase) &&
+                    !folder.Equals("all", StringComparison.OrdinalIgnoreCase))
+                {
+                    return folder;
+                }
             }
         }
-        return null;
+
+        return _projectSettings?.LastSelectedProject;
     }
 
     private async Task UpdateDashboardChatConfigAsync(string convId, string? newModel = null, bool? newAutoReflexion = null)
@@ -76,8 +104,11 @@ public sealed partial class MainWindow : Window
             string? dir = Path.GetDirectoryName(path);
             if (dir != null) Directory.CreateDirectory(dir);
 
-            string selectedModel = newModel ?? string.Empty;
-            bool isAutoReflexion = newAutoReflexion ?? GetProjectAutoReflexionDefault(ResolveProjectNameForConversation(convId));
+            var openTerm = _terminalSessions.FirstOrDefault(t => string.Equals(t.ConversationId, convId, StringComparison.OrdinalIgnoreCase));
+            bool? effectiveAutoReflexion = newAutoReflexion ?? openTerm?.IsAutoReflexionEnabled;
+
+            string selectedModel = SanitizePersistedModelName(newModel);
+            bool isAutoReflexion = effectiveAutoReflexion ?? GetProjectAutoReflexionDefault(ResolveProjectNameForConversation(convId));
 
             if (File.Exists(path))
             {
@@ -87,18 +118,24 @@ public sealed partial class MainWindow : Window
                     using JsonDocument doc = JsonDocument.Parse(json);
                     if (newModel == null && doc.RootElement.TryGetProperty("SelectedModel", out JsonElement modelElem))
                     {
-                        selectedModel = modelElem.GetString() ?? string.Empty;
+                        selectedModel = SanitizePersistedModelName(modelElem.GetString());
                     }
-                    if (!newAutoReflexion.HasValue &&
+                    if (!effectiveAutoReflexion.HasValue &&
                         doc.RootElement.TryGetProperty("IsAutoReflexionEnabled", out JsonElement autoElem) &&
                         (autoElem.ValueKind == JsonValueKind.True || autoElem.ValueKind == JsonValueKind.False))
                     {
                         isAutoReflexion = autoElem.GetBoolean();
                     }
                 }
-                catch { }
+                catch (Exception readEx)
+                {
+                    // Gespeicherten Schalter nicht blind mit dem Projekt-Default überschreiben.
+                    TelemetryLogger.Log($"[AutoReflexion] dashboard_chat.json unlesbar (convId: '{convId}'): {readEx.Message}");
+                    if (!effectiveAutoReflexion.HasValue) return;
+                }
             }
 
+            TelemetryLogger.Log($"[AutoReflexion] Schreibe dashboard_chat.json (convId: '{convId}', IsAutoReflexionEnabled={isAutoReflexion}, explizit={newAutoReflexion.HasValue}, openTab={openTerm != null})");
             var data = new { SelectedModel = selectedModel, IsAutoReflexionEnabled = isAutoReflexion };
             await WriteAllTextAtomicAsync(path, JsonSerializer.Serialize(data));
             Services.FileTimestampCache.Invalidate(path);
@@ -613,59 +650,17 @@ public sealed partial class MainWindow : Window
         {
             if (TxtModelName == null) return;
 
-            var activeSession = GetActiveTerminalSession();
-            bool isClawCode = activeSession != null && string.Equals(activeSession.AgentType, "clawcode", StringComparison.OrdinalIgnoreCase);
-
-            string effectiveModel = _currentModelId;
-            if (string.IsNullOrWhiteSpace(effectiveModel))
-            {
-                effectiveModel = isClawCode ? LoadClawCodeModelFromSettings() : LoadAgyModelFromSettings();
-            }
-
-            if (string.IsNullOrWhiteSpace(effectiveModel))
-            {
-                TxtModelName.Text = "Modell";
-                return;
-            }
-
-            string baseKey = NormalizeModelBaseKey(effectiveModel);
-            string effort = ExtractEffortLevel(effectiveModel);
-            string effortShort = effort switch
-            {
-                "low" => "Low",
-                "medium" => "Med",
-                _ => "High"
-            };
-
-            string pillText = baseKey switch
-            {
-                "gemini-4-argon" => $"4 Argon · {effortShort}",
-                "gemini-3-8-flash" => $"3.8 Flash · {effortShort}",
-                "claude-opus-5-5" => $"Opus 5.5 · {effortShort}",
-                "claude-sonnet-5-5" => $"Sonnet 5.5 · {effortShort}",
-                "gpt-oss-120b" => "GPT-OSS · Med",
-                _ => FormatFallbackPillName(effectiveModel)
-            };
-
-            TxtModelName.Text = pillText;
+            // Bewusst konstant: Das Dashboard kennt das tatsächlich aktive CLI-Modell nicht verlässlich
+            // (Wechsel per /model im Terminal, Tab-Wechsel, Fallback auf settings.json). Das aktuelle
+            // Modell zeigt nur das Auswahl-Modal.
+            TxtModelName.Text = "Modell";
 
             var btn = UcPromptEditor?.BtnModelSelect;
             if (btn != null)
             {
-                bool isFlagship = !isClawCode && (string.Equals(baseKey, "gemini-4-argon", StringComparison.OrdinalIgnoreCase) ||
-                                                  string.Equals(baseKey, "claude-opus-5-5", StringComparison.OrdinalIgnoreCase));
-                if (isFlagship)
-                {
-                    btn.Background = new SolidColorBrush(Color.FromArgb(40, 79, 70, 229));
-                    btn.BorderBrush = new SolidColorBrush(Color.FromArgb(150, 129, 140, 248));
-                    TxtModelName.Foreground = new SolidColorBrush(Color.FromArgb(255, 199, 210, 254));
-                }
-                else
-                {
-                    btn.Background = (Brush)Application.Current.Resources["AgySurfaceSubtle"];
-                    btn.BorderBrush = (Brush)Application.Current.Resources["AgyBorderFaint"];
-                    TxtModelName.Foreground = (Brush)Application.Current.Resources["AgyTextSecondary"];
-                }
+                btn.Background = (Brush)Application.Current.Resources["AgySurfaceSubtle"];
+                btn.BorderBrush = (Brush)Application.Current.Resources["AgyBorderFaint"];
+                TxtModelName.Foreground = (Brush)Application.Current.Resources["AgyTextSecondary"];
             }
 
             if (UcPromptEditor?.FlyoutModelQuickSelect?.IsOpen == true)
@@ -713,6 +708,19 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
+            string effectiveModel = !string.IsNullOrWhiteSpace(_currentModelId) ? _currentModelId : LoadAgyModelFromSettings();
+            if (string.IsNullOrWhiteSpace(effectiveModel))
+            {
+                effectiveModel = "gemini-3.8-flash-high";
+            }
+
+            var activeSession = GetActiveTerminalSession();
+            bool isClawCode = string.Equals(activeSession?.AgentType, "clawcode", StringComparison.OrdinalIgnoreCase);
+            if (UcPromptEditor?.BtnFlyoutOpenCatalog != null)
+            {
+                UcPromptEditor.BtnFlyoutOpenCatalog.Visibility = isClawCode ? Visibility.Visible : Visibility.Collapsed;
+            }
+
             PopulateQuickModelFlyout();
             flyout.ShouldConstrainToRootBounds = false;
             flyout.ShowAt(targetBtn, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions
@@ -740,146 +748,156 @@ public sealed partial class MainWindow : Window
         string activeBaseKey = NormalizeModelBaseKey(effectiveModel);
         string activeEffort = ExtractEffortLevel(effectiveModel);
 
+        BuildModelEffortRows(listPanel, activeBaseKey, activeEffort, "Aktiv", "als Standardmodell setzen",
+            (key, effort) => ApplyQuickAgyModelAndEffort(key, effort, closeFlyout: true));
+    }
+
+    /// <summary>
+    /// Gemeinsamer Baustein für Modell-Auswahl (aktuelles Modell) und Einmalig-Senden-Modal:
+    /// Jede Zeile zeigt immer Low/Med/High; nicht unterstützte Stufen sind ausgegraut.
+    /// Hilfetexte stehen als Hover-Tooltip, nicht als Fließtext.
+    /// </summary>
+    private void BuildModelEffortRows(StackPanel listPanel, string activeBaseKey, string activeEffort,
+        string activeBadgeText, string actionDescription, Action<string, string> onSelect)
+    {
         listPanel.Children.Clear();
+
+        (string Key, string Label)[] effortOptions =
+        {
+            ("low", "Low"),
+            ("medium", "Med"),
+            ("high", "High")
+        };
 
         foreach (var opt in QuickAgyModels)
         {
-            bool isActive = string.Equals(opt.BaseKey, activeBaseKey, StringComparison.OrdinalIgnoreCase);
+            bool isCurrentBase = string.Equals(opt.BaseKey, activeBaseKey, StringComparison.OrdinalIgnoreCase);
+            string capturedKey = opt.BaseKey;
+            string defaultEffort = opt.SupportsEffort ? "high" : "medium";
 
             var rowGrid = new Grid { ColumnSpacing = 8 };
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var leftStack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
-            leftStack.Children.Add(new TextBlock
+            var titleLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+            titleLine.Children.Add(new TextBlock
             {
                 Text = opt.DisplayName,
                 FontSize = 13,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = isActive
-                    ? new SolidColorBrush(Color.FromArgb(255, 248, 250, 252))
-                    : (Brush)Application.Current.Resources["AgyTextPrimary"]
+                Foreground = (Brush)Application.Current.Resources["AgyTextPrimary"],
+                VerticalAlignment = VerticalAlignment.Center
             });
-            leftStack.Children.Add(new TextBlock
-            {
-                Text = opt.Subtitle,
-                FontSize = 11,
-                Foreground = (Brush)Application.Current.Resources["AgyTextMuted"]
-            });
-            Grid.SetColumn(leftStack, 0);
-            rowGrid.Children.Add(leftStack);
-
-            var rightStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
-            var ctxBorder = new Border
+            titleLine.Children.Add(new Border
             {
                 Background = (Brush)Application.Current.Resources["AgyCardBg"],
                 BorderBrush = (Brush)Application.Current.Resources["AgyBorderStrong"],
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(4),
                 Padding = new Thickness(5, 1, 5, 1),
+                VerticalAlignment = VerticalAlignment.Center,
                 Child = new TextBlock
                 {
                     Text = opt.ContextBadge,
-                    FontSize = 10,
+                    FontSize = 9.5,
                     Foreground = (Brush)Application.Current.Resources["AgyTextMuted"]
                 }
-            };
-            rightStack.Children.Add(ctxBorder);
+            });
 
-            if (isActive)
+            if (isCurrentBase)
             {
-                var activeBadge = new Border
+                titleLine.Children.Add(new Border
                 {
-                    Background = new SolidColorBrush(Color.FromArgb(255, 16, 46, 41)),
-                    BorderBrush = (Brush)Application.Current.Resources["AgyStatusSuccess"],
+                    Background = (Brush)Application.Current.Resources["AgyAccentSubtle"],
+                    BorderBrush = (Brush)Application.Current.Resources["AgyAccent"],
                     BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(4),
-                    Padding = new Thickness(6, 1, 6, 1),
+                    Padding = new Thickness(5, 1, 5, 1),
+                    VerticalAlignment = VerticalAlignment.Center,
                     Child = new TextBlock
                     {
-                        Text = "Aktiv",
-                        FontSize = 10,
+                        Text = activeBadgeText,
+                        FontSize = 9.5,
                         FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-                        Foreground = (Brush)Application.Current.Resources["AgyStatusSuccess"]
+                        Foreground = (Brush)Application.Current.Resources["AgyAccentLight"]
                     }
-                };
-                rightStack.Children.Add(activeBadge);
+                });
             }
 
-            Grid.SetColumn(rightStack, 1);
-            rowGrid.Children.Add(rightStack);
-
-            var rowBtn = new Button
+            var leftBtn = new Button
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Padding = new Thickness(10, 7, 10, 7),
+                HorizontalContentAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Stretch,
+                Padding = new Thickness(4, 2, 4, 2),
+                CornerRadius = new CornerRadius(6),
+                BorderThickness = new Thickness(0),
+                Background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)),
+                Content = titleLine
+            };
+            ToolTipService.SetToolTip(leftBtn, $"{opt.Subtitle}\nKlick: {opt.DisplayName} ({CapitalizeEffort(defaultEffort)}) {actionDescription}");
+            leftBtn.Click += (_, _) => onSelect(capturedKey, defaultEffort);
+            Grid.SetColumn(leftBtn, 0);
+            rowGrid.Children.Add(leftBtn);
+
+            var effortStack = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            foreach (var (effKey, effLabel) in effortOptions)
+            {
+                bool supported = opt.SupportsEffort || string.Equals(effKey, "medium", StringComparison.OrdinalIgnoreCase);
+                bool isCurrentExact = isCurrentBase && string.Equals(activeEffort, effKey, StringComparison.OrdinalIgnoreCase);
+                string capturedEff = effKey;
+
+                var effBtn = new Button
+                {
+                    MinWidth = 42,
+                    Height = 27,
+                    Padding = new Thickness(7, 0, 7, 0),
+                    CornerRadius = new CornerRadius(6),
+                    BorderThickness = new Thickness(1),
+                    FontSize = 11,
+                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                    Content = effLabel,
+                    IsEnabled = supported,
+                    Opacity = supported ? 1.0 : 0.35,
+                    Background = isCurrentExact
+                        ? (Brush)Application.Current.Resources["AgyAccentSubtle"]
+                        : (Brush)Application.Current.Resources["AgySurfaceSubtle"],
+                    BorderBrush = isCurrentExact
+                        ? (Brush)Application.Current.Resources["AgyAccent"]
+                        : (Brush)Application.Current.Resources["AgyBorderDefault"],
+                    Foreground = isCurrentExact
+                        ? (Brush)Application.Current.Resources["AgyAccentLight"]
+                        : (Brush)Application.Current.Resources["AgyTextSecondary"]
+                };
+                ToolTipService.SetToolTip(effBtn, supported
+                    ? $"{opt.DisplayName} ({CapitalizeEffort(effKey)}) {actionDescription}"
+                    : $"{opt.DisplayName} unterstützt diese Effort-Stufe nicht (fester Effort: Medium)");
+                effBtn.Click += (_, _) => onSelect(capturedKey, capturedEff);
+                effortStack.Children.Add(effBtn);
+            }
+
+            Grid.SetColumn(effortStack, 1);
+            rowGrid.Children.Add(effortStack);
+
+            listPanel.Children.Add(new Border
+            {
                 CornerRadius = new CornerRadius(8),
                 BorderThickness = new Thickness(1),
-                Background = isActive
-                    ? new SolidColorBrush(Color.FromArgb(35, 16, 185, 129))
-                    : new SolidColorBrush(Color.FromArgb(255, 15, 23, 42)),
-                BorderBrush = isActive
-                    ? new SolidColorBrush(Color.FromArgb(180, 16, 185, 129))
-                    : new SolidColorBrush(Color.FromArgb(255, 30, 41, 59)),
-                Content = rowGrid,
-                Tag = opt.BaseKey
-            };
-
-            string capturedKey = opt.BaseKey;
-            bool capturedSupportsEffort = opt.SupportsEffort;
-            rowBtn.Click += (_, _) =>
-            {
-                string currentEff = ExtractEffortLevel(!string.IsNullOrWhiteSpace(_currentModelId) ? _currentModelId : LoadAgyModelFromSettings());
-                ApplyQuickAgyModelAndEffort(capturedKey, capturedSupportsEffort ? currentEff : "medium", closeFlyout: true);
-            };
-
-            listPanel.Children.Add(rowBtn);
-        }
-
-        bool activeSupportsEffort = !string.Equals(activeBaseKey, "gpt-oss-120b", StringComparison.OrdinalIgnoreCase);
-        if (!activeSupportsEffort)
-        {
-            activeEffort = "medium";
-        }
-
-        StyleEffortButton(UcPromptEditor?.BtnQuickEffortLow, string.Equals(activeEffort, "low", StringComparison.OrdinalIgnoreCase), activeSupportsEffort);
-        StyleEffortButton(UcPromptEditor?.BtnQuickEffortMedium, string.Equals(activeEffort, "medium", StringComparison.OrdinalIgnoreCase), true);
-        StyleEffortButton(UcPromptEditor?.BtnQuickEffortHigh, string.Equals(activeEffort, "high", StringComparison.OrdinalIgnoreCase), activeSupportsEffort);
-
-        if (UcPromptEditor?.TxtQuickEffortBadge != null)
-        {
-            UcPromptEditor.TxtQuickEffortBadge.Text = CapitalizeEffort(activeEffort);
-        }
-
-        if (UcPromptEditor?.TxtQuickEffortDescription != null)
-        {
-            UcPromptEditor.TxtQuickEffortDescription.Text = !activeSupportsEffort
-                ? "GPT-OSS 120B arbeitet fest mit ausgewogenem Effort (Medium)"
-                : activeEffort switch
-                {
-                    "low" => "Schnellste Antworten mit leichtem Reasoning für einfache Aufgaben",
-                    "medium" => "Ausgewogene Geschwindigkeit und Reasoning-Qualität für den Alltag",
-                    _ => "Maximales Reasoning-Budget für komplexe Architektur & Fehlersuche"
-                };
-        }
-    }
-
-    private static void StyleEffortButton(Button? btn, bool isSelected, bool isEnabled)
-    {
-        if (btn == null) return;
-        btn.IsEnabled = isEnabled;
-        if (isSelected)
-        {
-            btn.Background = new SolidColorBrush(Color.FromArgb(65, 79, 70, 229));
-            btn.BorderBrush = new SolidColorBrush(Color.FromArgb(255, 129, 140, 248));
-            btn.Foreground = new SolidColorBrush(Color.FromArgb(255, 224, 231, 255));
-        }
-        else
-        {
-            btn.Background = new SolidColorBrush(Color.FromArgb(255, 15, 23, 42));
-            btn.BorderBrush = new SolidColorBrush(Color.FromArgb(255, 51, 65, 85));
-            btn.Foreground = new SolidColorBrush(Color.FromArgb(255, 148, 163, 184));
+                Padding = new Thickness(8, 6, 8, 6),
+                Background = isCurrentBase
+                    ? (Brush)Application.Current.Resources["AgyAccentSubtle"]
+                    : (Brush)Application.Current.Resources["AgySurfaceSubtle"],
+                BorderBrush = isCurrentBase
+                    ? (Brush)Application.Current.Resources["AgyAccent"]
+                    : (Brush)Application.Current.Resources["AgyBorderFaint"],
+                Child = rowGrid
+            });
         }
     }
 
@@ -925,20 +943,6 @@ public sealed partial class MainWindow : Window
         {
             PopulateQuickModelFlyout();
         }
-    }
-
-    private void BtnQuickEffort_Click(object sender, RoutedEventArgs e)
-    {
-        if (sender is not Button btn || btn.Tag is not string targetEffort) return;
-
-        string effectiveModel = !string.IsNullOrWhiteSpace(_currentModelId) ? _currentModelId : LoadAgyModelFromSettings();
-        string currentBaseKey = NormalizeModelBaseKey(effectiveModel);
-        if (string.IsNullOrWhiteSpace(currentBaseKey))
-        {
-            currentBaseKey = "gemini-3-8-flash";
-        }
-
-        ApplyQuickAgyModelAndEffort(currentBaseKey, targetEffort, closeFlyout: false);
     }
 
     private void BtnFlyoutOpenCatalog_Click(object sender, RoutedEventArgs e)
@@ -1019,198 +1023,7 @@ public sealed partial class MainWindow : Window
             UcPromptEditor.TxtOneShotReturnBadge.Text = $"Danach: {activeShortLabel}";
         }
 
-        listPanel.Children.Clear();
-
-        (string Key, string Label)[] effortOptions =
-        {
-            ("low", "Low"),
-            ("medium", "Med"),
-            ("high", "High")
-        };
-
-        foreach (var opt in QuickAgyModels)
-        {
-            bool isCurrentBase = string.Equals(opt.BaseKey, activeBaseKey, StringComparison.OrdinalIgnoreCase);
-            string capturedKey = opt.BaseKey;
-            bool capturedSupportsEffort = opt.SupportsEffort;
-            string defaultEffort = opt.SupportsEffort ? "high" : "medium";
-
-            var rowGrid = new Grid { ColumnSpacing = 8 };
-            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var leftStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-
-            var titleLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-            titleLine.Children.Add(new TextBlock
-            {
-                Text = opt.DisplayName,
-                FontSize = 13,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(Color.FromArgb(255, 248, 250, 252)),
-                VerticalAlignment = VerticalAlignment.Center
-            });
-
-            var ctxBorder = new Border
-            {
-                Background = (Brush)Application.Current.Resources["AgyCardBg"],
-                BorderBrush = (Brush)Application.Current.Resources["AgyBorderStrong"],
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(5, 1, 5, 1),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock
-                {
-                    Text = opt.ContextBadge,
-                    FontSize = 9.5,
-                    Foreground = (Brush)Application.Current.Resources["AgyTextMuted"]
-                }
-            };
-            titleLine.Children.Add(ctxBorder);
-
-            if (isCurrentBase)
-            {
-                var stdBadge = new Border
-                {
-                    Background = new SolidColorBrush(Color.FromArgb(255, 16, 46, 41)),
-                    BorderBrush = (Brush)Application.Current.Resources["AgyStatusSuccess"],
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(4),
-                    Padding = new Thickness(5, 1, 5, 1),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Child = new TextBlock
-                    {
-                        Text = "Standard",
-                        FontSize = 9.5,
-                        FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-                        Foreground = (Brush)Application.Current.Resources["AgyStatusSuccess"]
-                    }
-                };
-                titleLine.Children.Add(stdBadge);
-            }
-
-            leftStack.Children.Add(titleLine);
-            leftStack.Children.Add(new TextBlock
-            {
-                Text = opt.Subtitle,
-                FontSize = 11,
-                Foreground = (Brush)Application.Current.Resources["AgyTextMuted"],
-                TextTrimming = TextTrimming.CharacterEllipsis
-            });
-
-            var leftBtn = new Button
-            {
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Padding = new Thickness(4, 2, 4, 2),
-                CornerRadius = new CornerRadius(6),
-                BorderThickness = new Thickness(0),
-                Background = new SolidColorBrush(Color.FromArgb(0, 0, 0, 0)),
-                Content = leftStack
-            };
-            ToolTipService.SetToolTip(leftBtn, $"Sofort einmalig mit {opt.DisplayName} ({CapitalizeEffort(defaultEffort)}) senden");
-            leftBtn.Click += (_, _) => ExecuteOneShotSend(capturedKey, defaultEffort);
-
-            Grid.SetColumn(leftBtn, 0);
-            rowGrid.Children.Add(leftBtn);
-
-            var effortStack = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                Spacing = 4,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-
-            if (opt.SupportsEffort)
-            {
-                foreach (var (effKey, effLabel) in effortOptions)
-                {
-                    bool isCurrentExact = isCurrentBase && string.Equals(activeEffort, effKey, StringComparison.OrdinalIgnoreCase);
-                    bool isHigh = string.Equals(effKey, "high", StringComparison.OrdinalIgnoreCase);
-                    string capturedEff = effKey;
-
-                    var effBtn = new Button
-                    {
-                        MinWidth = 42,
-                        Height = 27,
-                        Padding = new Thickness(7, 0, 7, 0),
-                        CornerRadius = new CornerRadius(6),
-                        BorderThickness = new Thickness(1),
-                        FontSize = 11,
-                        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                        Content = effLabel,
-                        Background = isCurrentExact
-                            ? new SolidColorBrush(Color.FromArgb(45, 16, 185, 129))
-                            : isHigh
-                                ? new SolidColorBrush(Color.FromArgb(60, 79, 70, 229))
-                                : new SolidColorBrush(Color.FromArgb(255, 20, 30, 52)),
-                        BorderBrush = isCurrentExact
-                            ? new SolidColorBrush(Color.FromArgb(200, 16, 185, 129))
-                            : isHigh
-                                ? new SolidColorBrush(Color.FromArgb(210, 129, 140, 248))
-                                : new SolidColorBrush(Color.FromArgb(255, 51, 65, 85)),
-                        Foreground = isCurrentExact
-                            ? new SolidColorBrush(Color.FromArgb(255, 167, 243, 208))
-                            : isHigh
-                                ? new SolidColorBrush(Color.FromArgb(255, 224, 231, 255))
-                                : new SolidColorBrush(Color.FromArgb(255, 203, 213, 225))
-                    };
-                    ToolTipService.SetToolTip(effBtn, $"Einmalig mit {opt.DisplayName} ({CapitalizeEffort(effKey)}) senden");
-                    effBtn.Click += (_, _) => ExecuteOneShotSend(capturedKey, capturedEff);
-                    effortStack.Children.Add(effBtn);
-                }
-            }
-            else
-            {
-                bool isCurrentExact = isCurrentBase;
-                var medBtn = new Button
-                {
-                    MinWidth = 52,
-                    Height = 27,
-                    Padding = new Thickness(8, 0, 8, 0),
-                    CornerRadius = new CornerRadius(6),
-                    BorderThickness = new Thickness(1),
-                    FontSize = 11,
-                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                    Content = "Med",
-                    Background = isCurrentExact
-                        ? new SolidColorBrush(Color.FromArgb(45, 16, 185, 129))
-                        : new SolidColorBrush(Color.FromArgb(255, 20, 30, 52)),
-                    BorderBrush = isCurrentExact
-                        ? new SolidColorBrush(Color.FromArgb(200, 16, 185, 129))
-                        : new SolidColorBrush(Color.FromArgb(255, 51, 65, 85)),
-                    Foreground = isCurrentExact
-                        ? new SolidColorBrush(Color.FromArgb(255, 167, 243, 208))
-                        : new SolidColorBrush(Color.FromArgb(255, 203, 213, 225))
-                };
-                ToolTipService.SetToolTip(medBtn, $"Einmalig mit {opt.DisplayName} (Medium) senden");
-                medBtn.Click += (_, _) => ExecuteOneShotSend(capturedKey, "medium");
-                effortStack.Children.Add(medBtn);
-            }
-
-            Grid.SetColumn(effortStack, 1);
-            rowGrid.Children.Add(effortStack);
-
-            var rowBorder = new Border
-            {
-                CornerRadius = new CornerRadius(8),
-                BorderThickness = new Thickness(1),
-                Padding = new Thickness(8, 5, 8, 5),
-                Background = isCurrentBase
-                    ? new SolidColorBrush(Color.FromArgb(22, 16, 185, 129))
-                    : opt.IsFlagship
-                        ? new SolidColorBrush(Color.FromArgb(22, 79, 70, 229))
-                        : new SolidColorBrush(Color.FromArgb(255, 15, 23, 42)),
-                BorderBrush = isCurrentBase
-                    ? new SolidColorBrush(Color.FromArgb(130, 16, 185, 129))
-                    : opt.IsFlagship
-                        ? new SolidColorBrush(Color.FromArgb(95, 99, 102, 241))
-                        : new SolidColorBrush(Color.FromArgb(255, 30, 41, 59)),
-                Child = rowGrid
-            };
-
-            listPanel.Children.Add(rowBorder);
-        }
+        BuildModelEffortRows(listPanel, activeBaseKey, activeEffort, "Standard", "einmalig senden", ExecuteOneShotSend);
     }
 
     private void ExecuteOneShotSend(string baseKey, string effort)

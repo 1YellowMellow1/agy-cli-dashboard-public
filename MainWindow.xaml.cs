@@ -291,6 +291,7 @@ public sealed partial class MainWindow : Window
 
         InitPromptsSidebar();
         InitNotesSidebar();
+        InitGeminiSidebar();
 
         // Attach PromptEditor events
         if (UcPromptEditor != null)
@@ -299,7 +300,6 @@ public sealed partial class MainWindow : Window
             UcPromptEditor.ModelSelectClick += BtnModelSelect_Click;
             UcPromptEditor.ModelSelectRightTapped += BtnModelSelect_RightTapped;
             UcPromptEditor.FlyoutOpenCatalogClick += BtnFlyoutOpenCatalog_Click;
-            UcPromptEditor.QuickEffortClick += BtnQuickEffort_Click;
             UcPromptEditor.DeepThinkClick += BtnDeepThink_Click;
             UcPromptEditor.DeepThinkRightTapped += BtnDeepThink_RightTapped;
             UcPromptEditor.ProjectDocsClick += BtnProjectDocs_Click;
@@ -580,7 +580,6 @@ public sealed partial class MainWindow : Window
             UcPromptEditor.ModelSelectClick -= BtnModelSelect_Click;
             UcPromptEditor.ModelSelectRightTapped -= BtnModelSelect_RightTapped;
             UcPromptEditor.FlyoutOpenCatalogClick -= BtnFlyoutOpenCatalog_Click;
-            UcPromptEditor.QuickEffortClick -= BtnQuickEffort_Click;
             UcPromptEditor.DeepThinkClick -= BtnDeepThink_Click;
             UcPromptEditor.DeepThinkRightTapped -= BtnDeepThink_RightTapped;
             UcPromptEditor.ProjectDocsClick -= BtnProjectDocs_Click;
@@ -984,6 +983,8 @@ public sealed partial class MainWindow : Window
         if (TabFilesBtn != null) ToolTipService.SetToolTip(TabFilesBtn, Loc.Tr("Nav.FilesTooltip"));
         if (TabDocsBtn != null) ToolTipService.SetToolTip(TabDocsBtn, Loc.Tr("Nav.DocsTooltip"));
         if (TabGitBtn != null) ToolTipService.SetToolTip(TabGitBtn, Loc.Tr("Nav.GitTooltip"));
+        if (TabNotesBtn != null) ToolTipService.SetToolTip(TabNotesBtn, Loc.Tr("Nav.NotesTooltip", "Notizen (Strg+6 · Projekt-Notizen & KI-Kontext)"));
+        if (TabGeminiBtn != null) ToolTipService.SetToolTip(TabGeminiBtn, Loc.Tr("Nav.GeminiTooltip", "Gemini Web & Projekt-Brücke (Strg+7 · Direktzugriff & Kontext-Injektion)"));
 
         if (TxtProjectsHeader != null) TxtProjectsHeader.Text = Loc.Tr("Toolbar.ProjectsHeader", "PROJEKTE");
         if (BtnNewChat != null) ToolTipService.SetToolTip(BtnNewChat, Loc.Tr("Toolbar.NewChatTooltip", "Neuen Chat starten (/clear · Setzt das Gespräch zurück und leert den Prompt-Verlauf)"));

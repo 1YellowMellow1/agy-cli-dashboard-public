@@ -90,7 +90,7 @@ public sealed partial class MainWindow : Window
             ? termProjName
             : (!isGlobal && !string.IsNullOrEmpty(activeProjDir) ? Path.GetFileName(activeProjDir.TrimEnd('\\', '/')) : "Projekt");
 
-        var flyout = new MenuFlyout();
+        var flyout = new MenuFlyout { MenuFlyoutPresenterStyle = (Microsoft.UI.Xaml.Style)Application.Current.Resources["AgyMenuFlyoutPresenterStyle"] };
 
         var itemProject = new MenuFlyoutItem
         {
@@ -228,12 +228,34 @@ public sealed partial class MainWindow : Window
             {
                 Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.TopEdgeAlignedRight
             });
+            _ = ScrollUndoHistoryToBottomAsync();
         }
         catch (Exception ex)
         {
             TelemetryLogger.Log($"[ShowUndoHistoryFlyout] Error: {ex.Message}");
             ActiveTerminal?.ConPTYTerm?.WriteToTerm("/undo\r");
             FocusTerminalAndSetUserPause();
+        }
+    }
+
+    /// <summary>Scrollt die Turn-Liste nach dem Öffnen ans Ende (neuester Turn unten); wartet dafür auf das Layout des Flyouts.</summary>
+    private async Task ScrollUndoHistoryToBottomAsync()
+    {
+        var scv = UcPromptEditor?.ScvUndoHistory;
+        if (scv == null) return;
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            await Task.Delay(50);
+            try
+            {
+                scv.UpdateLayout();
+                if (scv.ScrollableHeight > 0)
+                {
+                    scv.ChangeView(null, scv.ScrollableHeight, null, true);
+                    return;
+                }
+            }
+            catch { return; }
         }
     }
 
@@ -264,8 +286,8 @@ public sealed partial class MainWindow : Window
         {
             var emptyBorder = new Border
             {
-                Background = new SolidColorBrush(Color.FromArgb(255, 15, 23, 42)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(255, 30, 41, 59)),
+                Background = (Brush)Application.Current.Resources["AgySurfaceSubtle"],
+                BorderBrush = (Brush)Application.Current.Resources["AgyBorderFaint"],
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(12, 10, 12, 10)
@@ -304,7 +326,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        for (int i = turns.Count - 1; i >= 0; i--)
+        for (int i = 0; i < turns.Count; i++)
         {
             var turn = turns[i];
             bool isLatest = (i == turns.Count - 1);
@@ -313,50 +335,39 @@ public sealed partial class MainWindow : Window
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var leftStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            var leftStack = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
 
-            var headerLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            var headerLine = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             headerLine.Children.Add(new TextBlock
             {
                 Text = $"Turn #{turn.TurnNumber}",
-                FontSize = 12,
-                FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                FontSize = 13,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 Foreground = isLatest
-                    ? new SolidColorBrush(Color.FromArgb(255, 129, 140, 248))
+                    ? (Brush)Application.Current.Resources["AgyAccentLight"]
                     : (Brush)Application.Current.Resources["AgyTextPrimary"]
             });
 
             headerLine.Children.Add(new TextBlock
             {
-                Text = $"· {FormatTurnTimestamp(turn.CreatedAtLocal)}",
-                FontSize = 11,
-                Foreground = (Brush)Application.Current.Resources["AgyTextMuted"],
+                Text = FormatTurnTimestamp(turn.CreatedAtLocal),
+                FontSize = 12,
+                Foreground = (Brush)Application.Current.Resources["AgyTextSecondary"],
                 VerticalAlignment = VerticalAlignment.Center
             });
-
-            if (isLatest)
-            {
-                headerLine.Children.Add(new TextBlock
-                {
-                    Text = "· Aktuellster Turn",
-                    FontSize = 10.5,
-                    FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                    Foreground = (Brush)Application.Current.Resources["AgyStatusSuccess"],
-                    VerticalAlignment = VerticalAlignment.Center
-                });
-            }
 
             leftStack.Children.Add(headerLine);
 
             leftStack.Children.Add(new TextBlock
             {
                 Text = turn.PreviewText,
-                FontSize = 12,
+                FontSize = 12.5,
                 Foreground = turn.IsCleared
                     ? (Brush)Application.Current.Resources["AgyTextMuted"]
-                    : (Brush)Application.Current.Resources["AgyTextSecondary"],
+                    : (Brush)Application.Current.Resources["AgyTextPrimary"],
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxLines = 1
+                TextWrapping = TextWrapping.Wrap,
+                MaxLines = 2
             });
 
             Grid.SetColumn(leftStack, 0);
@@ -371,21 +382,11 @@ public sealed partial class MainWindow : Window
 
             if (turn.IsCleared)
             {
-                rightStack.Children.Add(CreateUndoBadge("Komprimiert", Color.FromArgb(255, 30, 41, 59), Color.FromArgb(255, 71, 85, 105), Color.FromArgb(255, 148, 163, 184)));
+                rightStack.Children.Add(CreateUndoBadge("Komprimiert", isAccent: false));
             }
             else
             {
-                if (turn.ModifiedFilesCount > 0)
-                {
-                    string fileText = turn.ModifiedFilesCount == 1 ? "1 Datei" : $"{turn.ModifiedFilesCount} Dateien";
-                    rightStack.Children.Add(CreateUndoBadge(fileText, Color.FromArgb(40, 245, 158, 11), Color.FromArgb(140, 245, 158, 11), Color.FromArgb(255, 251, 191, 36)));
-                }
-                else if (turn.ToolCallsCount > 0)
-                {
-                    rightStack.Children.Add(CreateUndoBadge($"{turn.ToolCallsCount} Tools", Color.FromArgb(255, 15, 23, 42), Color.FromArgb(255, 51, 65, 85), Color.FromArgb(255, 148, 163, 184)));
-                }
-
-                rightStack.Children.Add(CreateUndoBadge("↩ Rollback", Color.FromArgb(35, 99, 102, 241), Color.FromArgb(140, 99, 102, 241), Color.FromArgb(255, 165, 180, 252)));
+                rightStack.Children.Add(CreateUndoBadge("↩ Rollback", isAccent: true));
             }
 
             Grid.SetColumn(rightStack, 1);
@@ -395,22 +396,22 @@ public sealed partial class MainWindow : Window
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Padding = new Thickness(10, 7, 10, 7),
+                Padding = new Thickness(12, 11, 12, 11),
                 CornerRadius = new CornerRadius(8),
                 BorderThickness = new Thickness(1),
                 IsEnabled = !turn.IsCleared,
                 Background = isLatest
-                    ? new SolidColorBrush(Color.FromArgb(28, 99, 102, 241))
-                    : new SolidColorBrush(Color.FromArgb(255, 15, 23, 42)),
+                    ? (Brush)Application.Current.Resources["AgyAccentSubtle"]
+                    : (Brush)Application.Current.Resources["AgySurfaceSubtle"],
                 BorderBrush = isLatest
-                    ? new SolidColorBrush(Color.FromArgb(150, 99, 102, 241))
-                    : new SolidColorBrush(Color.FromArgb(255, 30, 41, 59)),
+                    ? (Brush)Application.Current.Resources["AgyAccent"]
+                    : (Brush)Application.Current.Resources["AgyBorderFaint"],
                 Content = rowGrid
             };
 
             ToolTipService.SetToolTip(rowBtn, turn.IsCleared
                 ? "Dieser Turn wurde durch /compact bereinigt und kann nicht mehr zurückgesetzt werden."
-                : $"Konversation, Git-Snapshots und Artefakte auf den Stand vor Turn #{turn.TurnNumber} zurücksetzen ({turn.StepsBackFromCurrent} Schritt(e) zurück).\nPrompt: {turn.PreviewText}");
+                : $"Konversation, Git-Snapshots und Artefakte auf den Stand vor Turn #{turn.TurnNumber} zurücksetzen ({turn.StepsBackFromCurrent} Schritt(e) zurück).{(isLatest ? "\nAktuellster Turn" : "")}{(turn.ModifiedFilesCount > 0 ? $"\n{turn.ModifiedFilesCount} geänderte Datei(en)" : "")}{(turn.ToolCallsCount > 0 ? $"\n{turn.ToolCallsCount} Tool-Aufruf(e)" : "")}\nPrompt: {turn.PreviewText}");
 
             int capturedStepsBack = turn.StepsBackFromCurrent;
             string capturedPrompt = turn.FullPromptText;
@@ -426,22 +427,22 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private static Border CreateUndoBadge(string text, Color bg, Color border, Color fg)
+    private static Border CreateUndoBadge(string text, bool isAccent)
     {
         return new Border
         {
-            Background = new SolidColorBrush(bg),
-            BorderBrush = new SolidColorBrush(border),
+            Background = (Brush)Application.Current.Resources["AgySurfaceSubtle"],
+            BorderBrush = (Brush)Application.Current.Resources[isAccent ? "AgyAccent" : "AgyBorderDefault"],
             BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(4),
-            Padding = new Thickness(5, 1, 5, 1),
+            CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(8, 3, 8, 3),
             VerticalAlignment = VerticalAlignment.Center,
             Child = new TextBlock
             {
                 Text = text,
-                FontSize = 10,
+                FontSize = 11.5,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = new SolidColorBrush(fg)
+                Foreground = (Brush)Application.Current.Resources[isAccent ? "AgyAccentLight" : "AgyTextSecondary"]
             }
         };
     }

@@ -110,6 +110,10 @@ public sealed partial class MainWindow : Window
                     session.IsUsed = true;
                     session.HasPromptBeenDispatched = true;
                     session.IsAutoReflexionEnabled = savedState.IsAutoReflexionEnabled;
+                    if (!string.IsNullOrEmpty(session.ConversationId))
+                    {
+                        SaveChatAutoReflexion(session.ConversationId, session.IsAutoReflexionEnabled);
+                    }
 
                     restoredCount++;
 
@@ -1026,7 +1030,7 @@ public sealed partial class MainWindow : Window
         };
 
         // Context Menu (Rechtsklick mit Shift) auf dem Tab
-        var tabFlyout = new MenuFlyout();
+        var tabFlyout = new MenuFlyout { MenuFlyoutPresenterStyle = (Microsoft.UI.Xaml.Style)Application.Current.Resources["AgyMenuFlyoutPresenterStyle"] };
 
         var openLastResponseItem = new MenuFlyoutItem
         {
@@ -1429,6 +1433,10 @@ public sealed partial class MainWindow : Window
                     UpdateActiveTabContent();
                     UpdateProjectFileWatcher();
                 }
+                else
+                {
+                    UpdateStatusBadges(immediate: true);
+                }
 
                 Helpers.TerminalBufferManager.EnforceBufferLimit(activeSession.Control);
                 try
@@ -1810,7 +1818,7 @@ public sealed partial class MainWindow : Window
         if (targetElement == null) return;
         try
         {
-            var flyout = new MenuFlyout();
+            var flyout = new MenuFlyout { MenuFlyoutPresenterStyle = (Microsoft.UI.Xaml.Style)Application.Current.Resources["AgyMenuFlyoutPresenterStyle"] };
 
             var itemRefreshWorkspace = new MenuFlyoutItem
             {

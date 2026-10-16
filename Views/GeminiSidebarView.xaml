@@ -1,0 +1,122 @@
+<UserControl
+    x:Class="AgyCliDashboard.Views.GeminiSidebarView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d">
+
+    <Grid RowSpacing="6">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- 1. Two-Row Header: Title & Project Badge on Row 0, Project Bridge on Row 1 -->
+        <Grid Grid.Row="0" RowSpacing="6">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Line 1: Section Title, Gemini Sparkle & Action Buttons -->
+            <Grid Grid.Row="0" ColumnSpacing="6" VerticalAlignment="Center">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Title & Sparkle Icon -->
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <ImageIcon Source="ms-appx:///Assets/Icons/gemini-sparkle.svg" Width="15" Height="15" UseLayoutRounding="True" VerticalAlignment="Center" />
+                    <TextBlock x:Name="TxtGeminiHeader" Style="{StaticResource AgySidebarSectionHeaderStyle}" Text="GEMINI WEB" VerticalAlignment="Center" />
+                </StackPanel>
+
+                <!-- Project Focus Badge -->
+                <Border Grid.Column="1" x:Name="BdrProjectBadge" Background="{StaticResource AgySurfaceSubtle}" BorderBrush="{StaticResource AgyBorderFaint}" BorderThickness="1" CornerRadius="{StaticResource AgyRadiusSm}" Padding="7,2" VerticalAlignment="Center" HorizontalAlignment="Left" MaxWidth="160">
+                    <TextBlock x:Name="TxtProjectBadge" Text="Global" FontSize="{StaticResource AgyFontSizeMicro}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" TextTrimming="CharacterEllipsis" />
+                </Border>
+
+                <!-- Action Controls (Expand/Split, Reload, Home) -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <Button x:Name="BtnExpandSplit" Style="{StaticResource AgyGhostButtonStyle}" Click="BtnExpandSplit_Click" Width="26" Height="26" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusSm}" ToolTipService.ToolTip="Im großen Arbeitsbereich neben dem Terminal öffnen (Split-Screen)">
+                        <ImageIcon Source="ms-appx:///Assets/Icons/panel-left.svg" Width="13" Height="13" />
+                    </Button>
+                    <Button x:Name="BtnReloadGemini" Style="{StaticResource AgyGhostButtonStyle}" Click="BtnReloadGemini_Click" Width="26" Height="26" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusSm}" ToolTipService.ToolTip="Gemini neu laden">
+                        <ImageIcon Source="ms-appx:///Assets/Icons/refresh-cw.svg" Width="12" Height="12" />
+                    </Button>
+                    <Button x:Name="BtnHomeGemini" Style="{StaticResource AgyGhostButtonStyle}" Click="BtnHomeGemini_Click" Width="26" Height="26" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusSm}" ToolTipService.ToolTip="Zu gemini.google.com zurückkehren">
+                        <ImageIcon Source="ms-appx:///Assets/Icons/globe.svg" Width="12" Height="12" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <!-- Line 2: Project Bridge Toolbar (Inject Context, File, Git-Diff & Copy) -->
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                    <!-- Project Context Injection -->
+                    <Button x:Name="BtnInjectProject" Style="{StaticResource AgySubtleAccentButtonStyle}" Click="BtnInjectProject_Click" Height="24" Padding="6,0" CornerRadius="{StaticResource AgyRadiusSm}" ToolTipService.ToolTip="Projekt-Kontext übergeben (Dateistruktur, GEMINI.md, TODO.md)">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <ImageIcon Source="ms-appx:///Assets/Icons/folder.svg" Width="11" Height="11" />
+                            <TextBlock Text="Kontext" FontSize="{StaticResource AgyFontSizeMicro}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <!-- File Injection -->
+                    <Button x:Name="BtnInjectFile" Style="{StaticResource AgyGhostButtonStyle}" Click="BtnInjectFile_Click" Height="24" Padding="6,0" CornerRadius="{StaticResource AgyRadiusSm}" ToolTipService.ToolTip="Datei aus aktuellem Projekt als Codeblock an Gemini übergeben">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <ImageIcon Source="ms-appx:///Assets/Icons/file-text.svg" Width="11" Height="11" />
+                            <TextBlock Text="Datei" FontSize="{StaticResource AgyFontSizeMicro}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <!-- Git Diff Injection -->
+                    <Button x:Name="BtnInjectGitDiff" Style="{StaticResource AgyGhostButtonStyle}" Click="BtnInjectGitDiff_Click" Height="24" Padding="6,0" CornerRadius="{StaticResource AgyRadiusSm}" ToolTipService.ToolTip="Aktuelle Git-Änderungen (Status &amp; Diff) an Gemini senden">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <ImageIcon Source="ms-appx:///Assets/Icons/git-branch.svg" Width="11" Height="11" />
+                            <TextBlock Text="Git-Diff" FontSize="{StaticResource AgyFontSizeMicro}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <!-- Copy Response -->
+                    <Button x:Name="BtnCopyResponse" Style="{StaticResource AgyGhostButtonStyle}" Click="BtnCopyResponse_Click" Height="24" Padding="6,0" CornerRadius="{StaticResource AgyRadiusSm}" ToolTipService.ToolTip="Letzte Gemini-Antwort in Zwischenablage kopieren">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <ImageIcon Source="ms-appx:///Assets/Icons/copy.svg" Width="11" Height="11" />
+                            <TextBlock Text="Kopieren" FontSize="{StaticResource AgyFontSizeMicro}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+
+                <!-- Feedback Badge -->
+                <Border Grid.Column="1" x:Name="BdrStatusBadge" Visibility="Collapsed" Background="{StaticResource AgyAccentSubtle}" BorderBrush="{StaticResource AgyBorderDefault}" BorderThickness="1" CornerRadius="10" Padding="8,2" VerticalAlignment="Center">
+                    <TextBlock x:Name="TxtStatusBadge" Text="✓ Eingefügt" FontSize="{StaticResource AgyFontSizeMicro}" FontWeight="SemiBold" Foreground="{StaticResource AgyAccentLight}" />
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- 2. WebView2 Container -->
+        <Border Grid.Row="1" Background="{StaticResource AgyMainBg}" BorderBrush="{StaticResource AgyBorderDefault}" BorderThickness="1" CornerRadius="{StaticResource AgyRadiusMd}">
+            <Grid>
+                <!-- Loading Progress Bar on Top Edge -->
+                <ProgressBar x:Name="ProgressBarLoading" VerticalAlignment="Top" Height="2" IsIndeterminate="True" Visibility="Collapsed" Foreground="{StaticResource AgyAccent}" Canvas.ZIndex="10" />
+
+                <!-- WebView2 Browser Control -->
+                <WebView2 x:Name="GeminiBrowser" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+
+                <!-- Placeholder & Initializing Indicator -->
+                <Grid x:Name="PnlPlaceholder" Background="{StaticResource AgyMainBg}" Visibility="Visible" Canvas.ZIndex="5">
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+                        <ProgressRing x:Name="RingLoading" IsActive="True" Width="28" Height="28" Foreground="{StaticResource AgyAccent}" />
+                        <TextBlock x:Name="TxtLoadingStatus" Text="Google Gemini wird geladen..." FontSize="{StaticResource AgyFontSizeCaption}" Foreground="{StaticResource AgyTextSecondary}" HorizontalAlignment="Center" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>
