@@ -12,9 +12,15 @@ using Windows.System;
 
 namespace AgyCliDashboard;
 
+/// <summary>
+/// Partial class MainWindow: Projekt- & globale Custom-Prompt-Vorlagen (Template Management).
+/// Verwaltet die Erstellung, Bearbeitung, Farbkodierung und Speicherung von konfigurierbaren Prompt-Vorlagen.
+/// Für Transkript-Prompt-Historie siehe MainWindow.Prompts.cs.
+/// Für Prompt-Eingabe, Sende-Logik und Action-Buttons siehe MainWindow.Prompt.cs.
+/// </summary>
 public sealed partial class MainWindow : Window
 {
-    private string _customPromptsFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "project_custom_prompts.json");
+    private string _customPromptsFilePath => AppConfigPaths.CustomPromptsFilePath;
     private Dictionary<string, ProjectCustomPromptsData> _projectCustomPrompts = new(StringComparer.OrdinalIgnoreCase);
     private int _editingCustomPromptIndex = 0;
     private string _selectedEditingColorHex = "#8B5CF6";

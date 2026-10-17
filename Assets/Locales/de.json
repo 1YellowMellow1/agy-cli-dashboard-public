@@ -62,7 +62,12 @@
       "SingleDeleteConfirmTooltip": "Endgültig löschen: Diesen Chat und sein Transkript unwiderruflich von der Festplatte entfernen.",
       "MultiDeleteTitle": "Ausgewählte Chats löschen?",
       "MultiDeleteConfirmDetail": "Möchtest du die ausgewählten Chats wirklich dauerhaft löschen?",
-      "EmptyChats": "Noch keine Chats vorhanden"
+      "EmptyChats": "Noch keine Chats vorhanden",
+      "ExportTooltip": "Projekt als Markdown (.md) in Downloads klonen",
+      "ExportFullProject": "Vollständiger Projekt-Klon (Code & Konfiguration)",
+      "ExportFullProjectTooltip": "Klon des gesamten Projekts (ohne Binärdateien wie .pdf, .png, .db, .exe)",
+      "ExportKnowledgeBase": "KI-Wissensdatenbank (NotebookLM / menschliche Sprache)",
+      "ExportKnowledgeBaseTooltip": "Gezielter Export für NotebookLM: nur Wissensdokumente (.md & .txt), ohne Quellcode und ohne Binärdaten"
     },
     "Docs": {
       "Header": "REGEL-STEUERUNG & WISSEN",
@@ -131,5 +136,10 @@
   },
   "Common": {
     "Active": "Aktiv"
+  },
+  "Terminal": {
+    "ConsoleHostEnforcedTooltip": "Stiller Konsolenhost aktiv (Verhindert Terminal-Aufblitzen bei AGY-Tools)",
+    "ConsoleHostDefaultTooltip": "Standard-Terminal-App aktiv (Windows Terminal)",
+    "AskShortcutsPrompt": "[Welche nützlichen Terminal Tastenkombinationen (Shortcuts) gibt es für meine Shell und wie kann ich sie anpassen?]"
   }
 }

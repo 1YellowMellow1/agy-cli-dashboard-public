@@ -12,9 +12,9 @@ namespace AgyCliDashboard;
 
 public sealed partial class MainWindow : Window
 {
-    private string _ruleControlPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "rule_control.json");
-    private string _projectRulesPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "project_rules.json");
-    private string _uiStatesFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "ui_states.json");
+    private string _ruleControlPath => AppConfigPaths.RuleControlPath;
+    private string _projectRulesPath => AppConfigPaths.ProjectRulesPath;
+    private string _uiStatesFilePath => AppConfigPaths.UiStatesFilePath;
 
     private void LoadProjectSettings()
     {

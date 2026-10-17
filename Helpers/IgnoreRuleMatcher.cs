@@ -251,6 +251,32 @@ public static class IgnoreRuleMatcher
         return false;
     }
 
+    public static bool IsReflectionRuleNegated(string projectCwd, string normalizedPath)
+    {
+        if (string.IsNullOrWhiteSpace(projectCwd) || string.IsNullOrWhiteSpace(normalizedPath))
+            return false;
+        string relPath = normalizedPath.Trim('\"', '\'', ' ', '\t').Replace('\\', '/');
+        if (Path.IsPathRooted(relPath))
+        {
+            try { relPath = Path.GetRelativePath(projectCwd, relPath).Replace('\\', '/').TrimStart('/'); } catch { }
+        }
+        var entry = GetOrUpdateProjectCache(projectCwd);
+        return entry.ReflectionRules.IsNegated(relPath);
+    }
+
+    public static bool IsReflectionRuleIgnored(string projectCwd, string normalizedPath)
+    {
+        if (string.IsNullOrWhiteSpace(projectCwd) || string.IsNullOrWhiteSpace(normalizedPath))
+            return false;
+        string relPath = normalizedPath.Trim('\"', '\'', ' ', '\t').Replace('\\', '/');
+        if (Path.IsPathRooted(relPath))
+        {
+            try { relPath = Path.GetRelativePath(projectCwd, relPath).Replace('\\', '/').TrimStart('/'); } catch { }
+        }
+        var entry = GetOrUpdateProjectCache(projectCwd);
+        return entry.ReflectionRules.IsIgnored(relPath, false);
+    }
+
     public static IgnoreStatus CheckIgnoreStatus(string projectRoot, string fullPath, bool isFolder)
     {
         if (string.IsNullOrWhiteSpace(projectRoot) || string.IsNullOrWhiteSpace(fullPath))
@@ -270,7 +296,17 @@ public static class IgnoreRuleMatcher
 
             bool isGitIgnored = entry.GitRules.IsIgnored(relPath, isFolder);
             bool isGeminiIgnored = entry.GeminiRules.IsIgnored(relPath, isFolder);
-            bool isReflectionIgnored = entry.ReflectionRules.IsIgnored(relPath, isFolder) || AutoReflectionManager.IsIgnoredFile(fullPath, projectRoot);
+            
+            bool isReflectionIgnored = false;
+            if (entry.ReflectionRules.IsNegated(relPath))
+            {
+                isReflectionIgnored = false;
+            }
+            else
+            {
+                bool ruleIgnored = entry.ReflectionRules.IsIgnored(relPath, isFolder);
+                isReflectionIgnored = ruleIgnored || AutoReflectionManager.IsIgnoredFile(fullPath, projectRoot);
+            }
 
             return new IgnoreStatus(isGitIgnored, isGeminiIgnored, isReflectionIgnored);
         }

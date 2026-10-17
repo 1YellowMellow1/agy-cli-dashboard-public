@@ -64,5 +64,75 @@ public class FileService
         }
     }
 
+    public static void WriteAllTextAtomic(string filePath, string content)
+    {
+        string? tempFile = null;
+        try
+        {
+            string dir = Path.GetDirectoryName(filePath) ?? AppDomain.CurrentDomain.BaseDirectory;
+            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
 
+            tempFile = Path.Combine(dir, $"{Path.GetFileName(filePath)}.{Guid.NewGuid():N}.tmp");
+            File.WriteAllText(tempFile, content, System.Text.Encoding.UTF8);
+            File.Move(tempFile, filePath, true);
+            tempFile = null;
+            FileTimestampCache.Invalidate(filePath);
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"FileService.WriteAllTextAtomic error for '{filePath}': {ex.Message}");
+            try
+            {
+                File.WriteAllText(filePath, content, System.Text.Encoding.UTF8);
+                FileTimestampCache.Invalidate(filePath);
+            }
+            catch (Exception fallbackEx)
+            {
+                TelemetryLogger.Log($"FileService.WriteAllTextAtomic fallback error for '{filePath}': {fallbackEx.Message}");
+            }
+        }
+        finally
+        {
+            if (tempFile != null && File.Exists(tempFile))
+            {
+                try { File.Delete(tempFile); } catch { }
+            }
+        }
+    }
+
+    public static async Task WriteAllTextAtomicAsync(string filePath, string content)
+    {
+        string? tempFile = null;
+        try
+        {
+            string dir = Path.GetDirectoryName(filePath) ?? AppDomain.CurrentDomain.BaseDirectory;
+            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+
+            tempFile = Path.Combine(dir, $"{Path.GetFileName(filePath)}.{Guid.NewGuid():N}.tmp");
+            await File.WriteAllTextAsync(tempFile, content, System.Text.Encoding.UTF8);
+            File.Move(tempFile, filePath, true);
+            tempFile = null;
+            FileTimestampCache.Invalidate(filePath);
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"FileService.WriteAllTextAtomicAsync error for '{filePath}': {ex.Message}");
+            try
+            {
+                await File.WriteAllTextAsync(filePath, content, System.Text.Encoding.UTF8);
+                FileTimestampCache.Invalidate(filePath);
+            }
+            catch (Exception fallbackEx)
+            {
+                TelemetryLogger.Log($"FileService.WriteAllTextAtomicAsync fallback error for '{filePath}': {fallbackEx.Message}");
+            }
+        }
+        finally
+        {
+            if (tempFile != null && File.Exists(tempFile))
+            {
+                try { File.Delete(tempFile); } catch { }
+            }
+        }
+    }
 }

@@ -11,6 +11,12 @@ using AgyCliDashboard.Helpers;
 
 namespace AgyCliDashboard;
 
+/// <summary>
+/// Partial class MainWindow: Prompts-Verlauf & Transkript-Extraktion (History Sidebar).
+/// Verwaltet die Anzeige und Übernahme von früheren Benutzer-Prompts aus dem Chat-Verlauf.
+/// Für benutzerdefinierte Prompt-Vorlagen siehe MainWindow.CustomPrompts.cs.
+/// Für Prompt-Eingabe, Sende-Logik und Action-Buttons siehe MainWindow.Prompt.cs.
+/// </summary>
 public sealed partial class MainWindow : Window
 {
     private string? _lastLoadedPromptsConvId = null;

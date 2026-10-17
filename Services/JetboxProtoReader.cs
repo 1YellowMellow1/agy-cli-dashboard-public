@@ -20,13 +20,14 @@ public sealed class JetboxProtoReader
         public DateTime CreatedAt { get; set; } = DateTime.MinValue;
         public DateTime LastModified { get; set; } = DateTime.MinValue;
         public string WorkspacePath { get; set; } = string.Empty;
+        public string GitBranch { get; set; } = string.Empty;
         public List<string> SubagentIds { get; set; } = new();
         public bool HasActiveChildren { get; set; }
         public string? ParentId { get; set; }
         public bool IsSubagent { get; set; }
     }
 
-    private static readonly object _cacheLock = new();
+    private static readonly System.Threading.Lock _cacheLock = new();
     private static string _cachedPath = string.Empty;
     private static DateTime _cachedLastWriteUtc = DateTime.MinValue;
     private static long _cachedFileLength = -1;
@@ -221,8 +222,8 @@ public sealed class JetboxProtoReader
                     case 7: // CreatedAt Timestamp
                         item.CreatedAt = ParseTimestamp(data, offset, len);
                         break;
-                    case 9: // Workspace
-                        item.WorkspacePath = ParseWorkspace(data, offset, len);
+                    case 9: // Workspace (URI in Subfield 1 + GitBranch in Subfield 4)
+                        ParseWorkspace(data, offset, len, item);
                         break;
                     case 15: // AI-generated Summary Title (summary_annotations)
                         aiSummaryTitle = ParseSummaryAnnotations(data, offset, len);
@@ -316,7 +317,7 @@ public sealed class JetboxProtoReader
         return DateTime.MinValue;
     }
 
-    private static string ParseWorkspace(byte[] data, int start, int length)
+    private static void ParseWorkspace(byte[] data, int start, int length, ConversationSummaryItem item)
     {
         int offset = start;
         int end = start + length;
@@ -333,16 +334,23 @@ public sealed class JetboxProtoReader
                 if (subLen > (ulong)(end - offset)) break;
                 int len = (int)subLen;
 
-                if (fNum == 1) // Workspace URI
+                if (fNum == 1 && string.IsNullOrEmpty(item.WorkspacePath)) // Workspace URI (primary)
                 {
-                    string uri = Encoding.UTF8.GetString(data, offset, len);
-                    // URI nach lokalem Pfad normalisieren
+                    string uri = Encoding.UTF8.GetString(data, offset, len).Trim();
                     if (uri.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
                     {
-                        uri = uri.Substring(8).Replace('/', '\\');
+                        uri = uri.Substring(8);
+                    }
+                    try
+                    {
                         uri = Uri.UnescapeDataString(uri);
                     }
-                    return uri;
+                    catch { }
+                    item.WorkspacePath = uri.Replace('/', '\\').TrimEnd('\\');
+                }
+                else if (fNum == 4 && string.IsNullOrEmpty(item.GitBranch)) // Git Branch Name
+                {
+                    item.GitBranch = Encoding.UTF8.GetString(data, offset, len).Trim();
                 }
                 offset += len;
             }
@@ -351,7 +359,6 @@ public sealed class JetboxProtoReader
                 if (!SkipField(data, ref offset, wType, end)) break;
             }
         }
-        return string.Empty;
     }
 
     private static void ParseSubagentMetadata(byte[] data, int start, int length, ConversationSummaryItem item)

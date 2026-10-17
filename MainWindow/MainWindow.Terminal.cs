@@ -281,6 +281,11 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        // AGY CLI ConPTY Umgebungsvariablen setzen (Go erwartet "true" bzw. bei Inaktivität gar keine Variable/null)
+        Environment.SetEnvironmentVariable("AGY_CLI_DISABLE_LATEX", _projectSettings?.DisableCliLatexRendering == true ? "true" : null);
+        Environment.SetEnvironmentVariable("AGY_CLI_HIDE_LOGO", _projectSettings?.HideCliLogo == true ? "true" : null);
+        Environment.SetEnvironmentVariable("AGY_CLI_HIDE_ACCOUNT_INFO", _projectSettings?.HideCliAccountInfo == true ? "true" : null);
+
         var termControl = new EasyWindowsTerminalControl.EasyTerminalControl
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,

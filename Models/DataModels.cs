@@ -6,7 +6,17 @@ using System.ComponentModel;
 using System.IO;
 namespace AgyCliDashboard;
 
-
+public static class AppConfigPaths
+{
+    public static string BaseConfigDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli");
+    public static string SettingsFilePath => Path.Combine(BaseConfigDir, "project_settings.json");
+    public static string LastProjectFilePath => Path.Combine(BaseConfigDir, "last_project.txt");
+    public static string PinnedFilePath => Path.Combine(BaseConfigDir, "pinned_chats.json");
+    public static string UiStatesFilePath => Path.Combine(BaseConfigDir, "ui_states.json");
+    public static string RuleControlPath => Path.Combine(BaseConfigDir, "rule_control.json");
+    public static string ProjectRulesPath => Path.Combine(BaseConfigDir, "project_rules.json");
+    public static string CustomPromptsFilePath => Path.Combine(BaseConfigDir, "project_custom_prompts.json");
+}
 
 public class TerminalTabSession
 {
@@ -331,6 +341,10 @@ public class ProjectSettingsData
     public int AutoPushIntervalMinutes { get; set; } = 30;
 
     public bool IsTicketAutoStartEnabled { get; set; } = false;
+
+    public bool DisableCliLatexRendering { get; set; } = true;
+    public bool HideCliLogo { get; set; } = false;
+    public bool HideCliAccountInfo { get; set; } = false;
 
     public string Language { get; set; } = "auto";
 }

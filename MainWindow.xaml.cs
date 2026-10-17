@@ -15,51 +15,47 @@ using System.Text.Json;
 using System.Collections.ObjectModel;
 using System.Linq;
 using Windows.ApplicationModel.DataTransfer;
-using Microsoft.Data.Sqlite;
 using AgyCliDashboard.Helpers;
 
 namespace AgyCliDashboard;
 
 public sealed partial class MainWindow : Window
 {
-    [DllImport("user32.dll", CharSet = CharSet.Auto)]
-    private static extern IntPtr LoadImage(IntPtr hInst, string name, uint type, int cx, int cy, uint fuLoad);
+    private static IntPtr LoadImage(IntPtr hInst, string name, uint type, int cx, int cy, uint fuLoad) =>
+        NativeWindowInteropHelper.LoadImage(hInst, name, type, cx, cy, fuLoad);
 
-    [DllImport("user32.dll", CharSet = CharSet.Auto)]
-    private static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private static IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam) =>
+        NativeWindowInteropHelper.SendMessage(hWnd, msg, wParam, lParam);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+    private static bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk) =>
+        NativeWindowInteropHelper.RegisterHotKey(hWnd, id, fsModifiers, vk);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+    private static bool UnregisterHotKey(IntPtr hWnd, int id) =>
+        NativeWindowInteropHelper.UnregisterHotKey(hWnd, id);
 
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
-    private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+    private static IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong) =>
+        NativeWindowInteropHelper.SetWindowLongPtr(hWnd, nIndex, dwNewLong);
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr CallWindowProc(IntPtr lpPrevWndFunc, IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+    private static IntPtr CallWindowProc(IntPtr lpPrevWndFunc, IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam) =>
+        NativeWindowInteropHelper.CallWindowProc(lpPrevWndFunc, hWnd, msg, wParam, lParam);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern IntPtr SetWindowsHookEx(int idHook, HookProc lpfn, IntPtr hMod, uint dwThreadId);
+    private static IntPtr SetWindowsHookEx(int idHook, NativeWindowInteropHelper.HookProc lpfn, IntPtr hMod, uint dwThreadId) =>
+        NativeWindowInteropHelper.SetWindowsHookEx(idHook, lpfn, hMod, dwThreadId);
 
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+    private static bool UnhookWindowsHookEx(IntPtr hhk) =>
+        NativeWindowInteropHelper.UnhookWindowsHookEx(hhk);
 
-    [DllImport("user32.dll")]
-    private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+    private static IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam) =>
+        NativeWindowInteropHelper.CallNextHookEx(hhk, nCode, wParam, lParam);
 
-    [DllImport("kernel32.dll")]
-    private static extern uint GetCurrentThreadId();
+    private static uint GetCurrentThreadId() =>
+        NativeWindowInteropHelper.GetCurrentThreadId();
 
-    private delegate IntPtr WndProcDelegate(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
-    private delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
-
-    private const uint IMAGE_ICON = 1;
-    private const uint LR_LOADFROMFILE = 0x0010;
-    private const uint WM_SETICON = 0x0080;
-    private const int ICON_SMALL = 0;
-    private const int ICON_BIG = 1;
+    private const uint IMAGE_ICON = NativeWindowInteropHelper.IMAGE_ICON;
+    private const uint LR_LOADFROMFILE = NativeWindowInteropHelper.LR_LOADFROMFILE;
+    private const uint WM_SETICON = NativeWindowInteropHelper.WM_SETICON;
+    private const int ICON_SMALL = NativeWindowInteropHelper.ICON_SMALL;
+    private const int ICON_BIG = NativeWindowInteropHelper.ICON_BIG;
 
     private IntPtr _hwnd = IntPtr.Zero;
 
@@ -94,6 +90,7 @@ public sealed partial class MainWindow : Window
     private DispatcherTimer? _progressAnimationTimer;
     private DateTime _pressStartTime = DateTime.MinValue;
     private bool _isLongPressThresholdReached = false;
+    internal volatile bool _isWatchersDisposed;
     private FileSystemWatcher? _settingsWatcher;
     private System.Threading.Timer? _settingsDebounceTimer;
     private FileSystemWatcher? _brainWatcher;
@@ -107,10 +104,10 @@ public sealed partial class MainWindow : Window
     internal System.Collections.Generic.List<AgyChatSession> _allMasterChats = new();
     private ObservableCollection<ProjectItemModel> _allProjects = new();
     private ProjectSettingsData _projectSettings = new();
-    private string _settingsFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "project_settings.json");
-    private string _lastProjectFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "last_project.txt");
+    private string _settingsFilePath => AppConfigPaths.SettingsFilePath;
+    private string _lastProjectFilePath => AppConfigPaths.LastProjectFilePath;
     private UiStatesData _uiStates = new();
-    private string _pinnedFilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "pinned_chats.json");
+    private string _pinnedFilePath => AppConfigPaths.PinnedFilePath;
     private int _isLoadChatsRunning = 0;
     private int _pendingLoadChatsRequest = 0;
 
@@ -119,77 +116,9 @@ public sealed partial class MainWindow : Window
 
 
 
-    private static void WriteAllTextAtomic(string filePath, string content)
-    {
-        string? tempFile = null;
-        try
-        {
-            string dir = Path.GetDirectoryName(filePath) ?? AppDomain.CurrentDomain.BaseDirectory;
-            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+    private static void WriteAllTextAtomic(string filePath, string content) => Services.FileService.WriteAllTextAtomic(filePath, content);
 
-            tempFile = Path.Combine(dir, $"{Path.GetFileName(filePath)}.{Guid.NewGuid():N}.tmp");
-            File.WriteAllText(tempFile, content, System.Text.Encoding.UTF8);
-            File.Move(tempFile, filePath, true);
-            tempFile = null;
-            Services.FileTimestampCache.Invalidate(filePath);
-        }
-        catch (Exception ex)
-        {
-            TelemetryLogger.Log($"WriteAllTextAtomic error for '{filePath}': {ex.Message}");
-            try
-            {
-                File.WriteAllText(filePath, content, System.Text.Encoding.UTF8);
-                Services.FileTimestampCache.Invalidate(filePath);
-            }
-            catch (Exception fallbackEx)
-            {
-                TelemetryLogger.Log($"WriteAllTextAtomic fallback error for '{filePath}': {fallbackEx.Message}");
-            }
-        }
-        finally
-        {
-            if (tempFile != null && File.Exists(tempFile))
-            {
-                try { File.Delete(tempFile); } catch { }
-            }
-        }
-    }
-
-    private static async System.Threading.Tasks.Task WriteAllTextAtomicAsync(string filePath, string content)
-    {
-        string? tempFile = null;
-        try
-        {
-            string dir = Path.GetDirectoryName(filePath) ?? AppDomain.CurrentDomain.BaseDirectory;
-            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-
-            tempFile = Path.Combine(dir, $"{Path.GetFileName(filePath)}.{Guid.NewGuid():N}.tmp");
-            await File.WriteAllTextAsync(tempFile, content, System.Text.Encoding.UTF8);
-            File.Move(tempFile, filePath, true);
-            tempFile = null;
-            Services.FileTimestampCache.Invalidate(filePath);
-        }
-        catch (Exception ex)
-        {
-            TelemetryLogger.Log($"WriteAllTextAtomicAsync error for '{filePath}': {ex.Message}");
-            try
-            {
-                await File.WriteAllTextAsync(filePath, content, System.Text.Encoding.UTF8);
-                Services.FileTimestampCache.Invalidate(filePath);
-            }
-            catch (Exception fallbackEx)
-            {
-                TelemetryLogger.Log($"WriteAllTextAtomicAsync fallback error for '{filePath}': {fallbackEx.Message}");
-            }
-        }
-        finally
-        {
-            if (tempFile != null && File.Exists(tempFile))
-            {
-                try { File.Delete(tempFile); } catch { }
-            }
-        }
-    }
+    private static System.Threading.Tasks.Task WriteAllTextAtomicAsync(string filePath, string content) => Services.FileService.WriteAllTextAtomicAsync(filePath, content);
 
     // Multi-Terminal Sessions Management
     private readonly ObservableCollection<TerminalTabSession> _terminalSessions = new();
@@ -287,6 +216,7 @@ public sealed partial class MainWindow : Window
             UcChatSidebar.SingleChatDeleted += UcChatSidebar_SingleChatDeleted;
             UcChatSidebar.MultiChatsDeleted += UcChatSidebar_MultiChatsDeleted;
             UcChatSidebar.MultiSelectChanged += UcChatSidebar_MultiSelectChanged;
+            UcChatSidebar.ExportProjectCloneRequested += UcChatSidebar_ExportProjectCloneRequested;
         }
 
         InitPromptsSidebar();
@@ -491,10 +421,7 @@ public sealed partial class MainWindow : Window
             AppWindow.TitleBar.ButtonHoverBackgroundColor = Windows.UI.Color.FromArgb(40, 255, 255, 255);
             AppWindow.TitleBar.ButtonHoverForegroundColor = Colors.White;
             AppWindow.TitleBar.InactiveBackgroundColor = Windows.UI.Color.FromArgb(255, 30, 31, 34);
-            AppWindow.TitleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
             AppWindow.TitleBar.ButtonInactiveBackgroundColor = Windows.UI.Color.FromArgb(0, 0, 0, 0);
-
-            SetTitleBar(AppTitleBar);
         }
 
         if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
@@ -565,6 +492,7 @@ public sealed partial class MainWindow : Window
             UcChatSidebar.SingleChatDeleted -= UcChatSidebar_SingleChatDeleted;
             UcChatSidebar.MultiChatsDeleted -= UcChatSidebar_MultiChatsDeleted;
             UcChatSidebar.MultiSelectChanged -= UcChatSidebar_MultiSelectChanged;
+            UcChatSidebar.ExportProjectCloneRequested -= UcChatSidebar_ExportProjectCloneRequested;
         }
 
         DisposePromptsSidebar();
@@ -670,13 +598,13 @@ public sealed partial class MainWindow : Window
         if (UcHeader != null)
         {
             UcHeader.ToggleSidebarClick -= BtnToggleSidebar_Click;
-            
-            
             UcHeader.CheckUpdateClick -= BtnCheckUpdate_Click;
             UcHeader.CheckUpdateRightTapped -= BtnCheckUpdate_RightTapped;
             UcHeader.CloseHeaderNoticeClick -= BtnCloseHeaderNotice_Click;
             UcHeader.GeminiModelStatusClick -= BtnGeminiModelStatus_Click;
             UcHeader.GeminiModelStatusRightTapped -= BtnGeminiModelStatus_RightTapped;
+            UcHeader.QuotaStatusClick -= BtnQuotaStatus_Click;
+            UcHeader.QuotaStatusRightTapped -= BtnQuotaStatus_RightTapped;
         }
 
         if (UcEditor != null)
@@ -711,7 +639,6 @@ public sealed partial class MainWindow : Window
         }
         try { _settingsDebounceTimer?.Dispose(); _settingsDebounceTimer = null; } catch { }
         try { _peakDecayTimer?.Stop(); _peakDecayTimer = null; } catch { }
-        try { _workingStateWatchdogTimer?.Stop(); _workingStateWatchdogTimer = null; } catch { }
         try
         {
             foreach (var kvp in _transcriptDebounceTimers)
@@ -758,6 +685,7 @@ public sealed partial class MainWindow : Window
 
     private void DisposeFileSystemWatchers()
     {
+        _isWatchersDisposed = true;
         if (_settingsWatcher != null)
         {
             try
@@ -900,12 +828,14 @@ public sealed partial class MainWindow : Window
     {
         if (UcTerminalShortcuts != null)
         {
-            UcTerminalShortcuts.Visibility = UcTerminalShortcuts.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
-            if (UcTerminalShortcuts.Visibility == Visibility.Visible)
+            bool isCurrentlyVisible = UcTerminalShortcuts.Visibility == Visibility.Visible;
+            if (isCurrentlyVisible)
             {
-                if (UcModelPicker != null) UcModelPicker.Visibility = Visibility.Collapsed;
-                if (PnlSystemCheckPanel != null) PnlSystemCheckPanel.Visibility = Visibility.Collapsed;
-                if (PnlCustomPromptEditor != null) PnlCustomPromptEditor.Visibility = Visibility.Collapsed;
+                UcTerminalShortcuts.Visibility = Visibility.Collapsed;
+            }
+            else
+            {
+                ShowExclusiveOverlay(UcTerminalShortcuts);
             }
         }
     }
@@ -921,7 +851,7 @@ public sealed partial class MainWindow : Window
 
         if (TxtChatInput != null)
         {
-            TxtChatInput.Text = "[Welche nützlichen Terminal Tastenkombinationen (Shortcuts) gibt es für meine Shell und wie kann ich sie anpassen?]";
+            TxtChatInput.Text = Loc.Tr("Terminal.AskShortcutsPrompt", "[Welche nützlichen Terminal Tastenkombinationen (Shortcuts) gibt es für meine Shell und wie kann ich sie anpassen?]");
             TxtChatInput.Focus(FocusState.Programmatic);
             TxtChatInput.SelectionStart = TxtChatInput.Text.Length;
         }
@@ -966,8 +896,8 @@ public sealed partial class MainWindow : Window
         if (TglConsoleHost != null)
         {
             ToolTipService.SetToolTip(TglConsoleHost, isEnforced
-                ? "Stiller Konsolenhost aktiv (Verhindert Terminal-Aufblitzen bei AGY-Tools)"
-                : "Standard-Terminal-App aktiv (Windows Terminal)");
+                ? Loc.Tr("Terminal.ConsoleHostEnforcedTooltip", "Stiller Konsolenhost aktiv (Verhindert Terminal-Aufblitzen bei AGY-Tools)")
+                : Loc.Tr("Terminal.ConsoleHostDefaultTooltip", "Standard-Terminal-App aktiv (Windows Terminal)"));
         }
     }
 

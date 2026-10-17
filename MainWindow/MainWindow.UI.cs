@@ -138,6 +138,7 @@ public sealed partial class MainWindow : Window
 
     private void OnFileSystemEventTriggered(object sender, FileSystemEventArgs e)
     {
+        if (_isWatchersDisposed || DispatcherQueue == null) return;
         if (string.IsNullOrEmpty(e.FullPath)) return;
 
         string path = e.FullPath;
@@ -466,34 +467,16 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (PnlHeaderNotification != null)
+        if (UcHeader != null)
         {
-            if (TxtHeaderNoticeTitle != null) TxtHeaderNoticeTitle.Text = title;
-            if (TxtHeaderNoticeMessage != null) TxtHeaderNoticeMessage.Text = message;
-            if (DotHeaderNotice != null)
+            Windows.UI.Color color = severity switch
             {
-                Windows.UI.Color color = severity switch
-                {
-                    InfoBarSeverity.Success => Windows.UI.Color.FromArgb(255, 16, 185, 129),
-                    InfoBarSeverity.Warning => Windows.UI.Color.FromArgb(255, 245, 158, 11),
-                    InfoBarSeverity.Error => Windows.UI.Color.FromArgb(255, 239, 68, 68),
-                    _ => Windows.UI.Color.FromArgb(255, 59, 130, 246)
-                };
-                DotHeaderNotice.Fill = new SolidColorBrush(color);
-            }
-
-            string fullTooltip = string.IsNullOrEmpty(title) ? message : $"{title}:\n{message}";
-            ToolTipService.SetToolTip(PnlHeaderNotification, fullTooltip);
-            if (TxtHeaderNoticeMessage != null)
-            {
-                ToolTipService.SetToolTip(TxtHeaderNoticeMessage, fullTooltip);
-            }
-
-            PnlHeaderNotification.Visibility = Visibility.Visible;
-            if (UcHeader?.TitleBarDragArea != null)
-            {
-                UcHeader.TitleBarDragArea.Visibility = Visibility.Collapsed;
-            }
+                InfoBarSeverity.Success => Windows.UI.Color.FromArgb(255, 16, 185, 129),
+                InfoBarSeverity.Warning => Windows.UI.Color.FromArgb(255, 245, 158, 11),
+                InfoBarSeverity.Error => Windows.UI.Color.FromArgb(255, 239, 68, 68),
+                _ => Windows.UI.Color.FromArgb(255, 59, 130, 246)
+            };
+            UcHeader.ShowNotification(title, message, new SolidColorBrush(color));
 
             if (_noticeAutoCloseTimer == null)
             {
@@ -501,14 +484,7 @@ public sealed partial class MainWindow : Window
                 _noticeAutoCloseTimer.Tick += (s, e) =>
                 {
                     _noticeAutoCloseTimer?.Stop();
-                    if (PnlHeaderNotification != null)
-                    {
-                        PnlHeaderNotification.Visibility = Visibility.Collapsed;
-                    }
-                    if (UcHeader?.TitleBarDragArea != null)
-                    {
-                        UcHeader.TitleBarDragArea.Visibility = Visibility.Visible;
-                    }
+                    UcHeader?.HideNotification();
                 };
             }
             _noticeAutoCloseTimer.Stop();
@@ -519,17 +495,8 @@ public sealed partial class MainWindow : Window
     private void BtnCloseHeaderNotice_Click(object sender, RoutedEventArgs e)
     {
         _noticeAutoCloseTimer?.Stop();
-        if (PnlHeaderNotification != null)
-        {
-            PnlHeaderNotification.Visibility = Visibility.Collapsed;
-        }
-        if (UcHeader?.TitleBarDragArea != null)
-        {
-            UcHeader.TitleBarDragArea.Visibility = Visibility.Visible;
-        }
+        UcHeader?.HideNotification();
     }
-
-
 
     private void ShowMockupNotice(string featureName)
     {

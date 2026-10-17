@@ -233,14 +233,28 @@ public sealed partial class MainWindow : Window
 
             // Auto-close fullscreen overlays on tab change
             HideCustomPromptEditorPanel();
-            if (UcModelPicker != null) UcModelPicker.Visibility = Visibility.Collapsed;
-            if (UcTerminalShortcuts != null) UcTerminalShortcuts.Visibility = Visibility.Collapsed;
-            if (PnlSystemCheckPanel != null) PnlSystemCheckPanel.Visibility = Visibility.Collapsed;
+            ShowExclusiveOverlay(null);
 
             // Toggle Header Chat Buttons Visibility
             if (BtnChatsMore != null) BtnChatsMore.Visibility = tabTag == "chats" ? Visibility.Visible : Visibility.Collapsed;
 
             UpdateActiveTabContent();
+        }
+    }
+
+    public void ShowExclusiveOverlay(UIElement? activeOverlay)
+    {
+        var overlays = new UIElement?[] { UcModelPicker, PnlSystemCheckPanel, PnlCustomPromptEditor, UcTerminalShortcuts };
+        foreach (var overlay in overlays)
+        {
+            if (overlay != null && overlay != activeOverlay)
+            {
+                overlay.Visibility = Visibility.Collapsed;
+            }
+        }
+        if (activeOverlay != null)
+        {
+            activeOverlay.Visibility = Visibility.Visible;
         }
     }
 }

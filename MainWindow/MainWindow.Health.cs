@@ -48,6 +48,8 @@ public sealed partial class MainWindow : Window
         public int ModelStepCount { get; set; }
         public int ThinkingTokenCount { get; set; }
         public int OutputTokenCount { get; set; }
+        public long CachedInputTokens { get; set; }
+        public long RequestCost { get; set; }
         public string? ActivePhase { get; set; }
         public DateTime UtcTimestamp { get; set; }
         public TimeSpan Age => DateTime.UtcNow >= UtcTimestamp ? DateTime.UtcNow - UtcTimestamp : TimeSpan.Zero;
@@ -834,9 +836,11 @@ public sealed partial class MainWindow : Window
             double? ttft = turnInfo.FirstTokenSeconds;
             string ageStr = FormatAge(turnInfo.Age);
             string thinkHint = turnInfo.TotalThinkingSeconds >= 0.5 ? $" (davon {turnInfo.TotalThinkingSeconds:0.0}s Reasoning)" : "";
-            string splitHint = (turnInfo.TotalModelSeconds > 0 || turnInfo.TotalToolSeconds > 0)
+            string cacheHint = turnInfo.CachedInputTokens > 0 ? $"\nContext-Cache: {turnInfo.CachedInputTokens:N0} Tokens Hit" : "";
+            string costHint = turnInfo.RequestCost > 0 ? $" · {turnInfo.RequestCost} Credits" : "";
+            string splitHint = ((turnInfo.TotalModelSeconds > 0 || turnInfo.TotalToolSeconds > 0)
                 ? $"\nAufteilung: KI {turnInfo.TotalModelSeconds:0.0}s{thinkHint} · Tools {turnInfo.TotalToolSeconds:0.0}s ({turnInfo.ModelStepCount} Schritte)"
-                : "";
+                : "") + cacheHint + costHint;
 
             if (turnInfo.HasError)
             {
@@ -1148,6 +1152,8 @@ public sealed partial class MainWindow : Window
                         ModelStepCount = nativeMetrics.ModelStepCount,
                         ThinkingTokenCount = nativeMetrics.ThinkingTokenCount,
                         OutputTokenCount = nativeMetrics.OutputTokenCount,
+                        CachedInputTokens = nativeMetrics.CachedInputTokens,
+                        RequestCost = nativeMetrics.RequestCost,
                         ActivePhase = nativeMetrics.ActivePhase,
                         UtcTimestamp = nativeMetrics.UtcTimestamp,
                         HasError = nativeMetrics.HasError,

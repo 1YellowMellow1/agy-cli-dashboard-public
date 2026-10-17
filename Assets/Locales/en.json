@@ -62,7 +62,12 @@
       "SingleDeleteConfirmTooltip": "Permanently delete: Remove this chat and its transcript permanently from disk.",
       "MultiDeleteTitle": "Delete selected chats?",
       "MultiDeleteConfirmDetail": "Are you sure you want to permanently delete the selected chats?",
-      "EmptyChats": "No chats available yet"
+      "EmptyChats": "No chats available yet",
+      "ExportTooltip": "Clone project as Markdown (.md) to Downloads",
+      "ExportFullProject": "Full Project Clone (Code & Configuration)",
+      "ExportFullProjectTooltip": "Clone of the entire project (excluding binary files like .pdf, .png, .db, .exe)",
+      "ExportKnowledgeBase": "AI Knowledge Base (NotebookLM / Natural Language)",
+      "ExportKnowledgeBaseTooltip": "Targeted export for NotebookLM: only knowledge docs (.md & .txt), no source code and no binary data"
     },
     "Docs": {
       "Header": "RULES & KNOWLEDGE",
@@ -131,5 +136,10 @@
   },
   "Common": {
     "Active": "Active"
+  },
+  "Terminal": {
+    "ConsoleHostEnforcedTooltip": "Silent console host active (Prevents terminal window flashing during AGY tools)",
+    "ConsoleHostDefaultTooltip": "Default terminal app active (Windows Terminal)",
+    "AskShortcutsPrompt": "[What useful terminal keyboard shortcuts exist for my shell and how can I customize them?]"
   }
 }

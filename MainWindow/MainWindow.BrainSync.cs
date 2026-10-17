@@ -1,4 +1,3 @@
-using Microsoft.Data.Sqlite;
 using Microsoft.UI.Xaml;
 using System;
 using System.Collections.Generic;
@@ -111,6 +110,7 @@ public sealed partial class MainWindow : Window
                 DateTime transcriptTimeUtc = firstInputUtc ?? File.GetCreationTimeUtc(changedFilePath);
                 DateTime activityTimeUtc = lastInputUtc ?? File.GetLastWriteTimeUtc(changedFilePath);
 
+                long seq = _conversationEvalSeq.AddOrUpdate(convId, 1, (_, prev) => prev + 1);
                 var nativeState = Services.DatabaseService.GetNativeConversationWorkingState(convId);
                 if (nativeState.SchemaError != null)
                 {
@@ -120,8 +120,15 @@ public sealed partial class MainWindow : Window
                 bool isWorking = nativeState.Evaluated ? nativeState.IsWorking : CheckIfTranscriptIsWorking(changedFilePath);
                 _ = RefreshTranscriptTokensAsync(changedFilePath);
 
+                string chatProjDir = ResolveChatProjectPath(convId);
+                string normChatProjDir = Services.DatabaseService.NormalizePath(chatProjDir);
+                string baseFolder = Services.DatabaseService.NormalizePath(!string.IsNullOrWhiteSpace(_projectSettings?.BaseFolder) ? _projectSettings.BaseFolder : ProjectSettingsData.GetDefaultBaseFolder());
+                bool isNewConvLocked = Services.DatabaseService.IsPresenceLocked(convId);
+
                 DispatcherQueue?.TryEnqueue(() => 
                 {
+                    if (_conversationEvalSeq.TryGetValue(convId, out var latestSeq) && seq < latestSeq) return;
+
                     UpdateTokenPeakMeter(false);
                     var matchingSession = _terminalSessions.FirstOrDefault(t => string.Equals(t.ConversationId, convId, StringComparison.OrdinalIgnoreCase));
                     SetTerminalWorkingState(convId, isWorking, nativeState.CompletedStepIdx);
@@ -164,10 +171,6 @@ public sealed partial class MainWindow : Window
                     // a) Altersschutz: Das Transkript bzw. dessen letzte Aktivität muss zeitlich NACH (oder max. 30s vor) der Erstellung des Tabs entstanden sein. Alte Chats dürfen niemals freie Tabs kapern!
                     // b) Projektschutz: Der Projektpfad muss exakt übereinstimmen (oder Tab ist "Globaler Fokus" und Chat liegt im Root-Verzeichnis).
                     // c) Rebinding-Schutz: Hatte ein Tab bereits eine ConversationId, darf er nur dann neu gebunden werden, wenn deren Prozess-Lock (.lock) von agy.exe freigegeben wurde (z. B. nach /undo beim 1. Schritt oder /new), während die neue convId aktiv gesperrt ist!
-                    string chatProjDir = ResolveChatProjectPath(convId);
-                    string normChatProjDir = Services.DatabaseService.NormalizePath(chatProjDir);
-                    string baseFolder = Services.DatabaseService.NormalizePath(!string.IsNullOrWhiteSpace(_projectSettings?.BaseFolder) ? _projectSettings.BaseFolder : ProjectSettingsData.GetDefaultBaseFolder());
-                    bool isNewConvLocked = Services.DatabaseService.IsPresenceLocked(convId);
 
                     var candidateSessions = _terminalSessions.Where(t => 
                     {
@@ -302,39 +305,30 @@ public sealed partial class MainWindow : Window
             if (Directory.Exists(ws)) return ws;
         }
 
-        // 2. Check workspace_uris directly from SQLite
+        // 2. Check workspace_uris directly via DatabaseService
         try
         {
-            string dbPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "conversation_summaries.db");
-            if (File.Exists(dbPath))
+            var val = _databaseService.GetWorkspaceUris(convId);
+            if (!string.IsNullOrEmpty(val))
             {
-                using var conn = new SqliteConnection($"Data Source={dbPath};Mode=ReadOnly;");
-                conn.Open();
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = "SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = @id LIMIT 1";
-                cmd.Parameters.AddWithValue("@id", convId);
-                var val = cmd.ExecuteScalar()?.ToString();
-                if (!string.IsNullOrEmpty(val))
+                try
                 {
-                    try
+                    using var uriDoc = System.Text.Json.JsonDocument.Parse(val);
+                    if (uriDoc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array && uriDoc.RootElement.GetArrayLength() > 0)
                     {
-                        using var uriDoc = System.Text.Json.JsonDocument.Parse(val);
-                        if (uriDoc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array && uriDoc.RootElement.GetArrayLength() > 0)
-                        {
-                            string rawFirst = uriDoc.RootElement[0].GetString() ?? "";
-                            string ws = Services.DatabaseService.NormalizePath(rawFirst);
-                            if (Directory.Exists(ws)) return ws;
-                        }
+                        string rawFirst = uriDoc.RootElement[0].GetString() ?? "";
+                        string ws = Services.DatabaseService.NormalizePath(rawFirst);
+                        if (Directory.Exists(ws)) return ws;
                     }
-                    catch
+                }
+                catch
+                {
+                    string unescaped = Uri.UnescapeDataString(val);
+                    var match = System.Text.RegularExpressions.Regex.Match(unescaped, @"[A-Za-z]:\\[^""\n\r<\]]+|[A-Za-z]:\/[^""\n\r<\]]+");
+                    if (match.Success)
                     {
-                        string unescaped = Uri.UnescapeDataString(val);
-                        var match = System.Text.RegularExpressions.Regex.Match(unescaped, @"[A-Za-z]:\\[^""\n\r<\]]+|[A-Za-z]:\/[^""\n\r<\]]+");
-                        if (match.Success)
-                        {
-                            string ws = Services.DatabaseService.NormalizePath(match.Value);
-                            if (Directory.Exists(ws)) return ws;
-                        }
+                        string ws = Services.DatabaseService.NormalizePath(match.Value);
+                        if (Directory.Exists(ws)) return ws;
                     }
                 }
             }
@@ -358,6 +352,7 @@ public sealed partial class MainWindow : Window
 
     private void OnBrainTranscriptChanged(object sender, FileSystemEventArgs e)
     {
+        if (_isWatchersDisposed || DispatcherQueue == null) return;
         lock (_syncLockBrainTimer)
         {
             if (_brainWatcher == null) return;
@@ -385,6 +380,7 @@ public sealed partial class MainWindow : Window
 
     private void OnConversationDbChanged(object sender, FileSystemEventArgs e)
     {
+        if (_isWatchersDisposed || DispatcherQueue == null) return;
         try
         {
             string fileName = Path.GetFileName(e.Name ?? "");
@@ -437,6 +433,7 @@ public sealed partial class MainWindow : Window
 
     private void OnJetboxSummariesChanged(object sender, FileSystemEventArgs e)
     {
+        if (_isWatchersDisposed || DispatcherQueue == null) return;
         try
         {
             _jetboxDebounceTimer ??= new Timer(_ =>
@@ -456,6 +453,7 @@ public sealed partial class MainWindow : Window
 
     private void OnBrainTranscriptRenamed(object sender, RenamedEventArgs e)
     {
+        if (_isWatchersDisposed || DispatcherQueue == null) return;
         TriggerBrainDebounced();
     }
 
@@ -565,9 +563,11 @@ public sealed partial class MainWindow : Window
             string[] lines = tail.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
             if (lines.Length == 0) return false;
 
+            int startIdx = (fs.Length > readLen && lines.Length > 1) ? 1 : 0;
+
             // 1. Finde den Start des aktuellen Turns (jüngstes USER_INPUT)
-            int lastUserIdx = 0;
-            for (int i = lines.Length - 1; i >= 0; i--)
+            int lastUserIdx = startIdx;
+            for (int i = lines.Length - 1; i >= startIdx; i--)
             {
                 string line = lines[i];
                 if (line.Contains("\"USER_INPUT\"") || line.Contains("\"USER_EXPLICIT\""))
@@ -657,9 +657,10 @@ public sealed partial class MainWindow : Window
             }
 
             // 4. Wenn keine asynchronen Tasks/Subagenten aktiv sind: Letzten signifikanten Schritt rückwärts prüfen
-            for (int i = lines.Length - 1; i >= lastUserIdx; i--)
+            for (int i = lines.Length - 1; i >= Math.Max(startIdx, lastUserIdx); i--)
             {
                 string line = lines[i].Trim();
+                if (i == lines.Length - 1 && line.StartsWith("{") && !line.EndsWith("}")) return true;
                 if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("{")) continue;
 
                 try

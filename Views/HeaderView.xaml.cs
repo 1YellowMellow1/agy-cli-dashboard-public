@@ -67,6 +67,64 @@ public sealed partial class HeaderView : UserControl
         e.Handled = true;
         QuotaStatusRightTapped?.Invoke(sender, e);
     }
+
+    public void UpdateQuotaStatus(string text, Microsoft.UI.Xaml.Media.Brush statusBrush, bool isSpinning = false, string? tooltip = null)
+    {
+        if (TxtQuotaStatus != null) TxtQuotaStatus.Text = text;
+        if (DotQuotaStatus != null)
+        {
+            DotQuotaStatus.Fill = statusBrush;
+            DotQuotaStatus.Visibility = isSpinning ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (SpinnerQuotaStatus != null)
+        {
+            SpinnerQuotaStatus.IsActive = isSpinning;
+            SpinnerQuotaStatus.Visibility = isSpinning ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (tooltip != null && BtnQuotaStatus != null)
+        {
+            ToolTipService.SetToolTip(BtnQuotaStatus, tooltip);
+        }
+    }
+
+    public void UpdateApiLoadStatus(string text, Microsoft.UI.Xaml.Media.Brush statusBrush, bool isSpinning = false, string? tooltip = null)
+    {
+        if (TxtApiLoadStatus != null) TxtApiLoadStatus.Text = text;
+        if (DotApiLoadStatus != null)
+        {
+            DotApiLoadStatus.Fill = statusBrush;
+            DotApiLoadStatus.Visibility = isSpinning ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (SpinnerApiLoadStatus != null)
+        {
+            SpinnerApiLoadStatus.IsActive = isSpinning;
+            SpinnerApiLoadStatus.Visibility = isSpinning ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (tooltip != null && BdrApiLoadStatus != null)
+        {
+            ToolTipService.SetToolTip(BdrApiLoadStatus, tooltip);
+        }
+    }
+
+    public void ShowNotification(string title, string message, Microsoft.UI.Xaml.Media.Brush indicatorBrush)
+    {
+        if (TxtHeaderNoticeTitle != null) TxtHeaderNoticeTitle.Text = title;
+        if (TxtHeaderNoticeMessage != null) TxtHeaderNoticeMessage.Text = message;
+        if (DotHeaderNotice != null) DotHeaderNotice.Fill = indicatorBrush;
+
+        string fullTooltip = string.IsNullOrEmpty(title) ? message : $"{title}:\n{message}";
+        if (PnlHeaderNotification != null) ToolTipService.SetToolTip(PnlHeaderNotification, fullTooltip);
+        if (TxtHeaderNoticeMessage != null) ToolTipService.SetToolTip(TxtHeaderNoticeMessage, fullTooltip);
+
+        if (PnlHeaderNotification != null) PnlHeaderNotification.Visibility = Visibility.Visible;
+        if (TitleBarDragArea != null) TitleBarDragArea.Visibility = Visibility.Collapsed;
+    }
+
+    public void HideNotification()
+    {
+        if (PnlHeaderNotification != null) PnlHeaderNotification.Visibility = Visibility.Collapsed;
+        if (TitleBarDragArea != null) TitleBarDragArea.Visibility = Visibility.Visible;
+    }
 }
 
 

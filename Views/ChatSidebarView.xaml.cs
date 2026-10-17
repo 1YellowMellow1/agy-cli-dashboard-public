@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using AgyCliDashboard.Helpers;
 
 namespace AgyCliDashboard.Views;
 
@@ -71,6 +72,17 @@ public sealed partial class ChatSidebarView : UserControl
     public event EventHandler<string>? SingleChatDeleted;
     public event EventHandler<List<string>>? MultiChatsDeleted;
     public event EventHandler<bool>? MultiSelectChanged;
+    public event EventHandler<MarkdownExportMode>? ExportProjectCloneRequested;
+
+    private void MenuExportFullProject_Click(object sender, RoutedEventArgs e)
+    {
+        ExportProjectCloneRequested?.Invoke(this, MarkdownExportMode.FullCodeAndConfig);
+    }
+
+    private void MenuExportKnowledgeBase_Click(object sender, RoutedEventArgs e)
+    {
+        ExportProjectCloneRequested?.Invoke(this, MarkdownExportMode.KnowledgeBaseOnly);
+    }
 
     public ChatSidebarView()
     {
@@ -331,6 +343,20 @@ public sealed partial class ChatSidebarView : UserControl
         if (TxtEmptyChatsTitle != null)
         {
             TxtEmptyChatsTitle.Text = Helpers.Loc.Tr("Sidebars.Chats.EmptyChats", "Noch keine Chats vorhanden");
+        }
+        if (BtnExportProjectClone != null)
+        {
+            ToolTipService.SetToolTip(BtnExportProjectClone, Helpers.Loc.Tr("Sidebars.Chats.ExportTooltip", "Projekt als Markdown (.md) in Downloads klonen"));
+        }
+        if (MenuExportFullProject != null)
+        {
+            MenuExportFullProject.Text = Helpers.Loc.Tr("Sidebars.Chats.ExportFullProject", "Vollständiger Projekt-Klon (Code & Konfiguration)");
+            ToolTipService.SetToolTip(MenuExportFullProject, Helpers.Loc.Tr("Sidebars.Chats.ExportFullProjectTooltip", "Klon des gesamten Projekts (ohne Binärdateien wie .pdf, .png, .db, .exe)"));
+        }
+        if (MenuExportKnowledgeBase != null)
+        {
+            MenuExportKnowledgeBase.Text = Helpers.Loc.Tr("Sidebars.Chats.ExportKnowledgeBase", "KI-Wissensdatenbank (NotebookLM / menschliche Sprache)");
+            ToolTipService.SetToolTip(MenuExportKnowledgeBase, Helpers.Loc.Tr("Sidebars.Chats.ExportKnowledgeBaseTooltip", "Gezielter Export für NotebookLM: nur Wissensdokumente (.md & .txt), ohne Quellcode und ohne Binärdaten"));
         }
     }
 

@@ -5,7 +5,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
+using System.Threading.Tasks;
+using AgyCliDashboard.Helpers;
 
 namespace AgyCliDashboard;
 
@@ -14,6 +17,77 @@ public sealed partial class MainWindow : Window
     private HashSet<string> _pinnedChatIds = new(StringComparer.OrdinalIgnoreCase);
     private bool _isMultiSelectMode = false;
     private readonly HashSet<string> _openingConvIds = new(StringComparer.OrdinalIgnoreCase);
+
+    private void UcChatSidebar_ExportProjectCloneRequested(object? sender, MarkdownExportMode mode)
+    {
+        _ = ExportCurrentProjectAsMarkdownCloneAsync(mode);
+    }
+
+    private async Task ExportCurrentProjectAsMarkdownCloneAsync(MarkdownExportMode mode = MarkdownExportMode.FullCodeAndConfig)
+    {
+        try
+        {
+            var (focusName, focusPath) = GetActiveTerminalProjectFocus();
+            string projectPath = (!string.IsNullOrWhiteSpace(focusPath) && Directory.Exists(focusPath))
+                ? focusPath
+                : GetCurrentProjectPath();
+
+            if (string.IsNullOrWhiteSpace(projectPath) || !Directory.Exists(projectPath))
+            {
+                ShowNotice("Export fehlgeschlagen", "Das aktuelle Projektverzeichnis konnte nicht gefunden werden.", InfoBarSeverity.Error);
+                return;
+            }
+
+            string projectName = !string.IsNullOrWhiteSpace(focusName)
+                ? focusName
+                : (!string.IsNullOrWhiteSpace(GetSelectedProjectName()) && !GetSelectedProjectName().Equals("all", StringComparison.OrdinalIgnoreCase)
+                    ? GetSelectedProjectName()
+                    : new DirectoryInfo(projectPath).Name);
+
+            string modeLabel = mode == MarkdownExportMode.KnowledgeBaseOnly
+                ? "Wissensdatenbank"
+                : "Projekt-Klon";
+
+            ShowNotice($"{modeLabel} wird erstellt", $"Exportiere '{projectName}' nach Downloads...", InfoBarSeverity.Informational);
+
+            string downloadsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+
+            var result = await Task.Run(() => MarkdownCloneHelper.ExportDirectory(projectPath, downloadsDir, mode, projectName));
+
+            if (result.FileCount == 0)
+            {
+                string emptyMsg = mode == MarkdownExportMode.KnowledgeBaseOnly
+                    ? $"Im Projekt '{projectName}' wurden keine Markdown- oder Textdokumente gefunden."
+                    : $"Im Projekt '{projectName}' wurden keine exportierbaren Quellcode-Dateien gefunden.";
+                ShowNotice("Keine Dateien exportiert", emptyMsg, InfoBarSeverity.Warning);
+                return;
+            }
+
+            double totalMb = result.Files.Sum(f => f.SizeMb);
+            string binNote = result.ExcludedBinaryCount > 0 && mode == MarkdownExportMode.FullCodeAndConfig
+                ? $" ({result.ExcludedBinaryCount} Binärdateien wie .pdf/.png ausgeschlossen)"
+                : "";
+
+            if (result.PartsCount > 1)
+            {
+                ShowNotice($"{modeLabel} in {result.PartsCount} Parts aufgeteilt",
+                    $"{result.FileCount} Dateien in {result.PartsCount} Parts im Ordner 'Downloads/{result.FolderName}' gespeichert ({totalMb:F2} MB){binNote}.",
+                    InfoBarSeverity.Success);
+            }
+            else
+            {
+                var single = result.Files.FirstOrDefault();
+                ShowNotice($"{modeLabel} erfolgreich erstellt",
+                    $"{result.FileCount} Dateien als '{single.FileName}' im Ordner 'Downloads/{result.FolderName}' gespeichert ({single.SizeMb:F2} MB){binNote}.",
+                    InfoBarSeverity.Success);
+            }
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"ExportCurrentProjectAsMarkdownClone error: {ex.Message}");
+            ShowNotice("Fehler beim Exportieren", $"Der Export konnte nicht erstellt werden: {ex.Message}", InfoBarSeverity.Error);
+        }
+    }
 
     private void UcChatSidebar_OpenAgyChatRequested(object? sender, string convId)
     {
@@ -103,6 +177,7 @@ public sealed partial class MainWindow : Window
             if (list != null)
             {
                 _pinnedChatIds = new HashSet<string>(list, StringComparer.OrdinalIgnoreCase);
+                _ = Task.Run(() => Services.DatabaseService.SyncPinnedChatBackups(_pinnedChatIds.ToList()));
             }
         }
         catch { }
@@ -112,8 +187,10 @@ public sealed partial class MainWindow : Window
     {
         try
         {
-            string json = JsonSerializer.Serialize(_pinnedChatIds.ToList(), _jsonOptions);
+            var ids = _pinnedChatIds.ToList();
+            string json = JsonSerializer.Serialize(ids, _jsonOptions);
             WriteAllTextAtomic(_pinnedFilePath, json);
+            _ = Task.Run(() => Services.DatabaseService.SyncPinnedChatBackups(ids));
         }
         catch (Exception ex)
         {

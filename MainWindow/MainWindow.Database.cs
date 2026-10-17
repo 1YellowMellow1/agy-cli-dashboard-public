@@ -1,4 +1,3 @@
-using Microsoft.Data.Sqlite;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using System;
@@ -235,31 +234,41 @@ public sealed partial class MainWindow : Window
             int maxStep = 0;
             int lastUserStep = -1;
 
-            using (var fs = new FileStream(transcriptFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-            using (var reader = new StreamReader(fs))
+            string singleConvDb = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "conversations", $"{convId}.db");
+            if (File.Exists(singleConvDb))
             {
-                string? line;
-                while ((line = reader.ReadLine()) != null)
+                // Schneller nativer Pfad: SQLite ermittelt stepCount und lastUserStep direkt ohne Dateiscan
+                maxStep = -1;
+                lastUserStep = -1;
+            }
+            else
+            {
+                using (var fs = new FileStream(transcriptFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var reader = new StreamReader(fs))
                 {
-                    if (string.IsNullOrWhiteSpace(line)) continue;
-                    try
+                    string? line;
+                    while ((line = reader.ReadLine()) != null)
                     {
-                        using var doc = JsonDocument.Parse(line);
-                        var root = doc.RootElement;
-                        if (root.TryGetProperty("step_index", out var stepProp) && stepProp.TryGetInt32(out int step))
+                        if (string.IsNullOrWhiteSpace(line)) continue;
+                        try
                         {
-                            if (step > maxStep) maxStep = step;
-                            if (root.TryGetProperty("source", out var srcProp) && srcProp.GetString() == "USER_EXPLICIT")
+                            using var doc = JsonDocument.Parse(line);
+                            var root = doc.RootElement;
+                            if (root.TryGetProperty("step_index", out var stepProp) && stepProp.TryGetInt32(out int step))
                             {
-                                lastUserStep = step;
+                                if (step > maxStep) maxStep = step;
+                                if (root.TryGetProperty("source", out var srcProp) && srcProp.GetString() == "USER_EXPLICIT")
+                                {
+                                    lastUserStep = step;
+                                }
                             }
                         }
+                        catch { }
                     }
-                    catch { }
                 }
             }
 
-            int stepCount = maxStep + 1;
+            int stepCount = maxStep >= 0 ? maxStep + 1 : 0;
             string nowUtc = DateTime.UtcNow.ToString("o");
             
             string baseFolder = Services.DatabaseService.NormalizePath(!string.IsNullOrWhiteSpace(_projectSettings?.BaseFolder) ? _projectSettings.BaseFolder : ProjectSettingsData.GetDefaultBaseFolder());
@@ -304,30 +313,7 @@ public sealed partial class MainWindow : Window
             }
             catch { }
 
-            using (var conn = new SqliteConnection($"Data Source={dbPath};Default Timeout=10;"))
-            {
-                conn.Open();
-                string workspaceUri = "file:///" + workspacePath.Replace('\\', '/');
-                string workspaceJson = System.Text.Json.JsonSerializer.Serialize(new[] { workspaceUri });
-
-                using var cmd = conn.CreateCommand();
-                cmd.CommandText = @"
-                    INSERT INTO conversation_summaries (conversation_id, parent_conversation_id, title, preview, workspace_uris, step_count, last_user_input_step_index, last_modified_time, last_user_input_time)
-                    VALUES (@id, '', 'Neuer Chat', '', @workspaceUris, @stepCount, @lastUserStep, @nowUtc, @nowUtc)
-                    ON CONFLICT(conversation_id) DO UPDATE SET
-                        step_count = excluded.step_count,
-                        last_user_input_step_index = CASE WHEN excluded.last_user_input_step_index >= 0 THEN excluded.last_user_input_step_index ELSE last_user_input_step_index END,
-                        last_modified_time = excluded.last_modified_time,
-                        last_user_input_time = excluded.last_user_input_time;";
-                cmd.Parameters.AddWithValue("@id", convId);
-                cmd.Parameters.AddWithValue("@workspaceUris", workspaceJson);
-                cmd.Parameters.AddWithValue("@stepCount", stepCount);
-                cmd.Parameters.AddWithValue("@lastUserStep", lastUserStep);
-                cmd.Parameters.AddWithValue("@nowUtc", nowUtc);
-                cmd.ExecuteNonQuery();
-
-                TelemetryLogger.Log($"[AutoSync Direct DB] Ensured metadata for convId '{convId}' (StepCount: {stepCount}, LastUserStep: {lastUserStep}). Title NOT touched – AGY CLI only.");
-            }
+            _databaseService.EnsureChatSummary(convId, workspacePath, stepCount, lastUserStep);
         }
         catch (Exception ex)
         {

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -24,35 +24,11 @@ public static class AutoReflectionManager
     private static readonly System.Threading.Lock _templateLock = new();
 
     private const string FallbackPromptTemplate =
-        "[Prüfe deine letzte Arbeit adaptiv nach Risiko, Aufwand und erbrachter Verifikation:\n" +
-        "- Kein Check (Stufe 1):\n" +
-        "  * Ausschließlich bei reinen Dokumentations-, Text-, Kommentar-, Asset- oder Konfigurationsänderungen (0 Quellcode-Dateien geändert).\n" +
-        "- Einzelcheck ohne Subagent (Stufe 2 – Schnell-Modus für Kleinigkeiten):\n" +
-        "  * Geringer Aufwand (<= 2 Quellcode-Dateien und <= 80 Zeilen Diff, ODER reine UI/Styles/Markup bis 80 Zeilen, keine Concurrency-Konstrukte im Diff).\n" +
-        "  * Verifiziere per schnellem Build/Syntaxcheck oder präzisem Selbstcheck in 1–3 Sätzen – strikt OHNE Subagent (spart Zeit und Tokens)!\n" +
-        "- 1 Subagent (Stufe 3 – Sicherheits-Audit für echte Logik):\n" +
-        "  * Mittlerer Aufwand (ab 3 Quellcode-Dateien ODER > 80 Zeilen Logik ODER Concurrency/Locks/PInvoke im Diff).\n" +
-        "  * VOR der finalen Antwort zwingend genau 1 neutralen Subagenten (Read-Only Code Auditor) beauftragen. Ein reiner Compiler-Build ersetzt bei echter Logik niemals das Vier-Augen-Audit!\n" +
-        "  * Diff-Mitgabe: Gib dem Auditor im Prompt direkt die Liste der geänderten Dateien und den kompakten 'git diff' mit (bei sehr großen Diffs die Dateiliste), damit er sofort ohne Dateisystem-Suchaufwand prüfen kann.\n" +
-        "  * Zweistufige Fehlerbewertung: Der Auditor bewertet Funde strikt zweistufig: Blocker (Kritisch/Regression/Leak/Logikfehler – zwingend vor Abschluss zu beheben) vs. Hinweis (Kosmetik/Style/Optional – blockiert den Abschluss nicht).\n" +
-        "- Schwarm (Stufe 4 – Systemweites Schwarm-Audit):\n" +
-        "  * Hoher Aufwand (komplexe Architektur, systemweite Refactorings, >= 5 Dateien oder > 150 Zeilen über mehrere Kernmodule). Beauftrage parallele neutrale Subagents mit geteiltem Fokus, Diff-Mitgabe und zweistufiger Fehlerbewertung.\n\n" +
-        "- DIFF-BEWERTUNG STATT DATEINAMEN: Maßgeblich ist ausschließlich, WAS im Diff geändert wurde. Tauchen in den geänderten Zeilen keine echten Concurrency-Primitiven (lock, Semaphore, Interlocked, unmanaged Speicher, P/Invoke) auf, ist bei kleinen Änderungen (<= 2 Dateien, <= 80 Zeilen) Stufe 2 die vorgesehene Wahl.\n" +
-        "- FEHLER- & RANDFALL-CHECK: Prüfe die Änderungen auf funktionale Fehler, Null-Checks, Randfälle, Exception-Handling und neue Bugs.\n" +
-        "- WISSENS- & REGRESSIONS-GUARD: Prüfe zwingend, ob durch die Änderung bestehende Features beeinträchtigt wurden oder dokumentierte historische Fehler aus docs/knowledge.md oder docs/protocol.md erneut aufgetreten sind.\n" +
-        "- ASYNCHRONE TASKS / WAKEUPS: Wurdest du lediglich durch einen fertiggestellten Hintergrund-Task (z. B. Build, PM2-Restart) ohne neue Codeänderungen geweckt, entfällt der gesamte Abschlussblock vollständig.\n" +
-        "(Kein kosmetisches Nitpicking. Korrigiere berechtigte Fehler sofort (go).)\n\n" +
-        "Beende deine finale Antwort verbindlich mit dem einheitlichen 4-teiligen Abschlussblock in exakt dieser Reihenfolge (nur EINE Trennlinie ganz am Anfang):\n" +
-        "---\n" +
-        "1. Auto-Reflexion mit der zutreffenden Aufwandstufe:\n" +
-        "   - Stufe 1 (Doku/Analyse/Kein Code): \"🔍 **Auto-Reflexion:** Übersprungen\" (bzw. \"🔍 **Auto-Reflexion (Kein Check):** Prüfung übersprungen – keine Codeänderungen\")\n" +
-        "   - Stufe 2 (Schnell-Modus): \"🔍 **Auto-Reflexion:** Gering (0 Fehler)\" (bzw. \"🔍 **Auto-Reflexion:** Gering (X Fehler behoben)\")\n" +
-        "   - Stufe 3 (Sicherheits-Audit): \"🔍 **Auto-Reflexion:** Freigabe (0 Blocker im 4-Augen-Audit)\" (bzw. \"🔍 **Auto-Reflexion:** X Blocker behoben (<Kurzhinweis>)\")\n" +
-        "   - Stufe 4 (Schwarm): \"🔍 **Auto-Reflexion:** Hoch (0 Blocker im Schwarm-Audit)\" (bzw. \"🔍 **Auto-Reflexion:** X Blocker behoben (<Kurzhinweis>)\")\n" +
-        "2. Freigabe-Status (Ampel):\n" +
-        "   \"🚦 **Freigabe-Status:** 🔴 **'go' erforderlich**\" | \"🟢 **'go' ausgeführt**\" | \"🟢 **Nicht erforderlich**\" | \"🟡 **'deploy' erforderlich**\"\n" +
-        "3. Zusammenfassung (Allerletzte Zeile):\n" +
-        "   \"💡  **Einfach gesagt: <Text>** (<DD.MM.YYYY, HH:mm:ss Uhr>)\"{MODIFIED_FILES_BLOCK}]";
+        "[SYSTEM-REFLEXION & QUALITÄTS-GATE]\n" +
+        "Prüfe alle geänderten Dateien anhand der ermittelten Risikostufe:\n" +
+        "{{RISK_DIRECTIVE}}\n" +
+        "Geänderte Dateien:\n{{MODIFIED_FILES}}\n" +
+        "Stelle sicher, dass der Code warnungs- und fehlerfrei kompiliert, keine Regressionen oder Memory-Leaks einführt und alle Projektregeln einhält.";
 
     /// <summary>
     /// Liest alle Zeilen einer Datei unter Freigabe für parallele Schreibzugriffe (FileShare.ReadWrite),
@@ -85,228 +61,243 @@ public static class AutoReflectionManager
     /// </summary>
     public static string[] ReadTailLinesShared(string path, int maxBytes = 512 * 1024)
     {
-        try
-        {
-            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return Array.Empty<string>();
-            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            bool seekedMidFile = false;
-            if (fs.Length > maxBytes)
-            {
-                fs.Seek(-maxBytes, SeekOrigin.End);
-                seekedMidFile = true;
-            }
-            using var reader = new StreamReader(fs, Encoding.UTF8);
-            if (seekedMidFile)
-            {
-                // Erste (potenziell angeschnittene) Zeile verwerfen
-                reader.ReadLine();
-            }
-            var lines = new List<string>();
-            while (reader.ReadLine() is { } line)
-            {
-                lines.Add(line);
-            }
-            return lines.ToArray();
-        }
-        catch (Exception ex)
-        {
-            TelemetryLogger.Log($"[AutoReflectionManager] ReadTailLinesShared error for {path}: {ex.Message}");
-            return Array.Empty<string>();
-        }
+        return AgyCliDashboard.Services.DatabaseService.ReadTailLinesShared(path, maxBytes).ToArray();
     }
 
-    private static string RunGitCommandSafe(string workingDir, string args, int timeoutMs = 500)
+    private static readonly Regex s_concurrencyRiskRegex = new(
+        @"(\block\s*\(|\bSystem\.Threading\.Lock\b|\.EnterScope\s*\(|\bSemaphoreSlim\b|\bMutex\b|\bInterlocked\b|\bTask\.Run\b|\bDispatcherQueue\b|\bThread\b|\basync\s+void\b)",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static string NormalizeGitNumstatPath(string rawGitPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawGitPath)) return string.Empty;
+        string p = rawGitPath.Trim().Trim('"');
+
+        // Fall 1: brace rename "pfad/{alt => neu}/datei.cs"
+        int braceStart = p.IndexOf('{');
+        int braceEnd = p.IndexOf('}', braceStart + 1);
+        if (braceStart >= 0 && braceEnd > braceStart)
+        {
+            string inside = p.Substring(braceStart + 1, braceEnd - braceStart - 1);
+            int arrowIdx = inside.IndexOf("=>", StringComparison.Ordinal);
+            if (arrowIdx >= 0)
+            {
+                string newPart = inside.Substring(arrowIdx + 2).Trim();
+                p = p.Substring(0, braceStart) + newPart + p.Substring(braceEnd + 1);
+            }
+        }
+        else
+        {
+            // Fall 2: full rename "alt/datei.cs => neu/datei.cs" oder "alt -> neu"
+            int fatArrow = p.IndexOf("=>", StringComparison.Ordinal);
+            if (fatArrow >= 0)
+            {
+                p = p.Substring(fatArrow + 2).Trim();
+            }
+            else
+            {
+                int thinArrow = p.IndexOf("->", StringComparison.Ordinal);
+                if (thinArrow >= 0)
+                {
+                    p = p.Substring(thinArrow + 2).Trim();
+                }
+            }
+        }
+
+        return p.Trim('\"', ' ', '\t').Replace('\\', '/');
+    }
+
+    public static string GetDeterministicRiskDirective(IEnumerable<string>? files, string? projectCwd = null)
+    {
+        return GetDeterministicRiskDirective(files?.ToList() ?? (IReadOnlyList<string>)Array.Empty<string>(), projectCwd);
+    }
+
+    public static string GetDeterministicRiskDirective(IReadOnlyList<string> modifiedFiles, string? projectCwd = null)
+    {
+        if (modifiedFiles == null || modifiedFiles.Count == 0)
+        {
+            return "KEIN CHECK NÖTIG (Stufe 1). Grund: Keine relevanten Dateiänderungen erkannt.";
+        }
+
+        var codeExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".cs", ".xaml", ".js", ".ts", ".jsx", ".tsx", ".py", ".rs", ".go", ".cpp", ".c", ".h", ".hpp",
+            ".java", ".kt", ".swift", ".ps1", ".psm1", ".sh", ".cmd", ".bat", ".sql", ".razor", ".vue",
+            ".css", ".scss", ".less", ".html", ".htm", ".csproj", ".targets", ".props", ".slnx"
+        };
+
+        var uiMarkupOnlyExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".xaml", ".css", ".scss", ".less", ".html", ".htm", ".razor", ".vue"
+        };
+
+        int codeCount = 0;
+        int logicCodeCount = 0;
+        bool hasConcurrencyOrSecurityRisk = false;
+        var normalizedTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var f in modifiedFiles)
+        {
+            if (string.IsNullOrWhiteSpace(f)) continue;
+            string norm = f.Trim('\"', '\'', ' ', '\t').Replace('\\', '/');
+            normalizedTargets.Add(norm);
+
+            string ext = Path.GetExtension(norm);
+            if (codeExts.Contains(ext))
+            {
+                codeCount++;
+                if (!uiMarkupOnlyExts.Contains(ext))
+                {
+                    logicCodeCount++;
+                }
+            }
+
+            if (norm.Contains("/Services/", StringComparison.OrdinalIgnoreCase) ||
+                norm.Contains("/Security/", StringComparison.OrdinalIgnoreCase) ||
+                norm.Contains("/.agents/hooks/", StringComparison.OrdinalIgnoreCase) ||
+                norm.Contains("/.agents/rules/", StringComparison.OrdinalIgnoreCase))
+            {
+                if (codeExts.Contains(ext))
+                {
+                    hasConcurrencyOrSecurityRisk = true;
+                }
+            }
+        }
+
+        // STUFE 1: 0 Quellcode-/UI-Dateien geändert -> IMMER Stufe 1 (unabhängig von der Textzeilen-Anzahl in .md/.json/.txt)
+        if (codeCount == 0)
+        {
+            return "KEIN CHECK NÖTIG (Stufe 1). Grund: Ausschließlich Dokumentations-, Text- oder Konfigurationsdateien geändert (0 Code-/UI-Dateien).";
+        }
+
+        int totalChangedLines = 0;
+        var matchedInGit = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (!string.IsNullOrWhiteSpace(projectCwd) && Directory.Exists(projectCwd))
+        {
+            string numstat = RunGitCommandSafe("diff HEAD --numstat", projectCwd, 800);
+            if (string.IsNullOrWhiteSpace(numstat))
+            {
+                numstat = RunGitCommandSafe("diff --numstat", projectCwd, 800);
+            }
+
+            if (!string.IsNullOrWhiteSpace(numstat))
+            {
+                var lines = numstat.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                foreach (var line in lines)
+                {
+                    var parts = line.Split('\t');
+                    if (parts.Length < 3) continue;
+
+                    string gitPath = NormalizeGitNumstatPath(parts[2]);
+                    bool matches = false;
+                    foreach (var t in normalizedTargets)
+                    {
+                        if (string.Equals(t, gitPath, StringComparison.OrdinalIgnoreCase) ||
+                            t.EndsWith("/" + gitPath, StringComparison.OrdinalIgnoreCase) ||
+                            gitPath.EndsWith("/" + t, StringComparison.OrdinalIgnoreCase))
+                        {
+                            matches = true;
+                            matchedInGit.Add(t);
+                        }
+                    }
+
+                    if (!matches) continue;
+
+                    if (int.TryParse(parts[0], out int added)) totalChangedLines += added;
+                    if (int.TryParse(parts[1], out int deleted)) totalChangedLines += deleted;
+                }
+            }
+
+            // Concurrency- & Zeilenzählung für neue/untracked Code-Dateien (die noch nicht im Git-Diff stehen)
+            foreach (var relOrAbs in normalizedTargets)
+            {
+                string ext = Path.GetExtension(relOrAbs);
+                if (!codeExts.Contains(ext)) continue;
+
+                string fullPath = Path.IsPathRooted(relOrAbs)
+                    ? relOrAbs
+                    : Path.Combine(projectCwd, relOrAbs.Replace('/', Path.DirectorySeparatorChar));
+
+                if (File.Exists(fullPath))
+                {
+                    try
+                    {
+                        string content = File.ReadAllText(fullPath);
+                        if (s_concurrencyRiskRegex.IsMatch(content))
+                        {
+                            hasConcurrencyOrSecurityRisk = true;
+                        }
+                        if (!matchedInGit.Contains(relOrAbs))
+                        {
+                            totalChangedLines += content.Split('\n').Length;
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        // Sicherheits-Netz: Wenn codeCount > 0 ist, aber totalChangedLines trotzdem 0 blieb (z.B. kein Git-Repo),
+        // erzwinge mindestens 15 Zeilen als Schätzwert, damit NIEMALS Stufe 1 bei Code-Änderungen ausgelöst wird.
+        if (totalChangedLines <= 0)
+        {
+            totalChangedLines = codeCount * 15;
+        }
+
+        // STUFE 4: Großer Umbau (>= 5 Code-Dateien oder > 150 geänderte Zeilen bei mindestens 1 Code-Datei)
+        if (codeCount >= 5 || totalChangedLines > 150)
+        {
+            return $"PFLICHT-CHECK STUFE 4 (Schwarm-Audit): {codeCount} Code-/UI-Datei(en) und ca. {totalChangedLines} geänderte Zeilen erkannt.";
+        }
+
+        // STUFE 3: Mittlere Komplexität, mehrere Logik-Dateien oder Concurrency/Security-Relevanz
+        if (hasConcurrencyOrSecurityRisk || logicCodeCount >= 2 || totalChangedLines > 80)
+        {
+            return $"PFLICHT-CHECK STUFE 3 (Subagenten-Review): {codeCount} Code-/UI-Datei(en) ({totalChangedLines} Zeilen, Concurrency/Kernlogik={hasConcurrencyOrSecurityRisk}).";
+        }
+
+        // STUFE 2: Kleine Code-Änderung oder reine UI/Markup-Änderung bis 80 Zeilen
+        return $"PFLICHT-CHECK STUFE 2 ( Kompakter Selbst-Check + Build ): {codeCount} Code-/UI-Datei(en) mit ca. {totalChangedLines} geänderten Zeilen.";
+    }
+
+    private static string RunGitCommandSafe(string arguments, string workingDirectory, int timeoutMs = 500)
     {
         try
         {
-            var psi = new System.Diagnostics.ProcessStartInfo("git", args)
+            var psi = new System.Diagnostics.ProcessStartInfo
             {
-                WorkingDirectory = workingDir,
-                RedirectStandardOutput = true,
-                RedirectStandardError = false,
+                FileName = "git",
+                Arguments = arguments,
+                WorkingDirectory = workingDirectory,
                 UseShellExecute = false,
                 CreateNoWindow = true,
-                StandardOutputEncoding = Encoding.UTF8
+                WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
             };
+
             using var proc = System.Diagnostics.Process.Start(psi);
             if (proc == null) return string.Empty;
-            var readTask = proc.StandardOutput.ReadToEndAsync();
+
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+            var stderrTask = proc.StandardError.ReadToEndAsync();
+
             if (!proc.WaitForExit(timeoutMs))
             {
-                try { proc.Kill(true); } catch { }
+                try { proc.Kill(entireProcessTree: true); } catch { }
                 return string.Empty;
             }
-            return readTask.GetAwaiter().GetResult();
+
+            System.Threading.Tasks.Task.WaitAll(new System.Threading.Tasks.Task[] { stdoutTask, stderrTask }, 200);
+            return stdoutTask.IsCompletedSuccessfully ? stdoutTask.Result : string.Empty;
         }
         catch
         {
             return string.Empty;
         }
-    }
-
-    /// <summary>
-    /// Evaluates modified files against deterministic risk rules (git diff numstat, semantic concurrency check, file count)
-    /// and generates a binding effort directive based on the 4-tier model.
-    /// </summary>
-    public static string GetDeterministicRiskDirective(IEnumerable<string>? files, string? projectCwd = null)
-    {
-        if (files == null) return string.Empty;
-        var list = files.Where(f => !string.IsNullOrWhiteSpace(f)).Select(f => f.Trim().Replace('\\', '/')).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (list.Count == 0) return string.Empty;
-
-        var codeExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            ".cs", ".go", ".ts", ".js", ".py", ".rs", ".c", ".cpp", ".java", ".kt", ".swift", ".rb", ".php",
-            ".tsx", ".jsx", ".vue", ".svelte", ".razor", ".proto", ".sql", ".prisma",
-            ".ps1", ".sh", ".cmd", ".bat", ".csproj", ".targets", ".props", ".slnx"
-        };
-
-        var uiMarkupExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            ".xaml", ".css", ".scss", ".less", ".html"
-        };
-
-        int codeCount = 0;
-        int uiCount = 0;
-        foreach (var f in list)
-        {
-            string ext = Path.GetExtension(f);
-            if (codeExts.Contains(ext)) codeCount++;
-            else if (uiMarkupExts.Contains(ext)) uiCount++;
-        }
-
-        // STUFE 1 (Kein Check): Greift IMMER und NUR DANN, wenn 0 Code- und 0 UI-Dateien betroffen sind (unabhängig von der Zeilenanzahl!)
-        if (codeCount == 0 && uiCount == 0)
-        {
-            return "\n\n[AUFWAND-CHECK: KEIN CHECK NÖTIG (Stufe 1). Grund: Ausschließlich Dokumentations-, Text-, Asset- oder Konfigurationsdateien geändert ('🔍 **Auto-Reflexion:** Übersprungen').]";
-        }
-
-        int totalChangedLines = -1;
-        bool hasConcurrency = false;
-        var matchedInGit = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        const string ConcurrencyPattern = @"(?i)(?:\b(?:lock\s*\(|System\.Threading\.Lock\b|SemaphoreSlim|Interlocked\.|Monitor\.|ReaderWriterLockSlim|Channel<|BlockingCollection<|ConcurrentDictionary<|Task\.Run\b|Parallel\.For|DllImport|PInvoke|AllocHGlobal|SetWindowLong|sync\.(?:Mutex|RWMutex|WaitGroup|Once)|SharedArrayBuffer|Atomics\.|async-mutex|(?:threading|asyncio)\.(?:Lock|Semaphore|Event)|tokio::sync::Mutex|BackgroundWorker)\b|\.EnterScope\s*\(|\bchan\s*<-\s*|\bchan\s+(?:\w|\*|\[)|\bgo\s+(?:func\b|[a-zA-Z_]\w*\s*\()|\bnew\s+(?:Shared)?Worker\s*\()";
-
-        if (!string.IsNullOrWhiteSpace(projectCwd) && Directory.Exists(Path.Combine(projectCwd, ".git")))
-        {
-            try
-            {
-                string output = RunGitCommandSafe(projectCwd, "diff --numstat HEAD", 800);
-                if (string.IsNullOrWhiteSpace(output))
-                    output = RunGitCommandSafe(projectCwd, "diff --numstat HEAD~1 HEAD", 800);
-                if (string.IsNullOrWhiteSpace(output))
-                    output = RunGitCommandSafe(projectCwd, "diff --numstat", 800);
-                if (string.IsNullOrWhiteSpace(output))
-                    output = RunGitCommandSafe(projectCwd, "diff --numstat HEAD~5 HEAD", 800);
-
-                int sum = 0;
-                if (!string.IsNullOrWhiteSpace(output))
-                {
-                    foreach (var line in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-                    {
-                        var parts = line.Split('\t');
-                        if (parts.Length >= 3)
-                        {
-                            string rawFile = parts[2].Trim().Replace('\\', '/');
-                            string fName = rawFile;
-                            if (fName.Contains("=>"))
-                            {
-                                fName = Regex.Replace(fName, @"\{.*?\s*=>\s*(.*?)\}", "$1");
-                                if (fName.Contains("=>"))
-                                {
-                                    var arrowParts = fName.Split(new[] { "=>" }, StringSplitOptions.RemoveEmptyEntries);
-                                    if (arrowParts.Length > 1) fName = arrowParts[1].Trim();
-                                }
-                            }
-                            var matchedItem = list.FirstOrDefault(x =>
-                                fName.Equals(x, StringComparison.OrdinalIgnoreCase) ||
-                                fName.EndsWith("/" + x, StringComparison.OrdinalIgnoreCase) ||
-                                x.EndsWith("/" + fName, StringComparison.OrdinalIgnoreCase));
-
-                            if (matchedItem != null)
-                            {
-                                matchedInGit.Add(matchedItem);
-                                int.TryParse(parts[0], out int a);
-                                int.TryParse(parts[1], out int d);
-                                sum += (a + d);
-                            }
-                        }
-                    }
-                }
-
-                // Schlupfloch schließen: Neue (untracked) Dateien sind nicht in 'git diff' enthalten -> Zeilen & Concurrency direkt aus Datei lesen
-                foreach (var f in list)
-                {
-                    if (!matchedInGit.Contains(f))
-                    {
-                        string fullPath = Path.IsPathRooted(f) ? f : Path.Combine(projectCwd, f);
-                        if (File.Exists(fullPath))
-                        {
-                            var fileLines = ReadAllLinesShared(fullPath);
-                            sum += fileLines.Length;
-                            if (!hasConcurrency && codeCount > 0)
-                            {
-                                foreach (var fl in fileLines)
-                                {
-                                    string trimmed = fl.Trim();
-                                    if (trimmed.StartsWith("//") || trimmed.StartsWith("/*") || trimmed.StartsWith("*") || trimmed.StartsWith("#")) continue;
-                                    if (Regex.IsMatch(trimmed, ConcurrencyPattern))
-                                    {
-                                        hasConcurrency = true;
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (sum > 0) totalChangedLines = sum;
-
-                // Concurrency-Prüfung im Git-Diff (nur wenn echter Code geändert wurde)
-                if (!hasConcurrency && codeCount > 0)
-                {
-                    string diffOut = RunGitCommandSafe(projectCwd, "diff -U0 HEAD", 800);
-                    if (string.IsNullOrWhiteSpace(diffOut))
-                        diffOut = RunGitCommandSafe(projectCwd, "diff -U0 HEAD~1 HEAD", 800);
-
-                    foreach (var dLine in diffOut.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
-                    {
-                        if ((dLine.StartsWith("+") || dLine.StartsWith("-")) && !dLine.StartsWith("+++") && !dLine.StartsWith("---"))
-                        {
-                            string codeLine = dLine.Substring(1).Trim();
-                            if (codeLine.StartsWith("//") || codeLine.StartsWith("/*") || codeLine.StartsWith("*") || codeLine.StartsWith("#")) continue;
-
-                            if (Regex.IsMatch(codeLine, ConcurrencyPattern))
-                            {
-                                hasConcurrency = true;
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-            catch { }
-        }
-
-        // STUFE 4: Schwarm (ab 5 Code-Dateien oder > 150 geänderten Code-/UI-Zeilen)
-        if (codeCount >= 5 || totalChangedLines > 150)
-        {
-            string linesInfo = totalChangedLines > 0 ? $"{totalChangedLines} Zeilen in " : "";
-            return $"\n\n[AUFWAND-CHECK: HOHER AUFWAND (Schwarm)\nGrund: Umfangreiche Änderung ({linesInfo}{list.Count} Datei(en)).\nDIREKTIVE: Beauftrage parallele neutrale Subagents mit geteiltem Fokus (Schwarm-Audit) und schließe mit Stufe 4 ('🔍 **Auto-Reflexion:** Hoch (0 Blocker im Schwarm-Audit)') ab.]";
-        }
-
-        // STUFE 2: Schnell-Modus ohne Subagent (NUR wenn Zeilenanzahl bekannt (> 0 und <= 80), keine Concurrency, und <= 2 Code-Dateien bzw. reine UI)
-        if (!hasConcurrency && totalChangedLines > 0 && totalChangedLines <= 80 &&
-            ((codeCount > 0 && codeCount <= 2) || (codeCount == 0 && uiCount > 0)))
-        {
-            return $"\n\n[AUFWAND-CHECK: GERINGER AUFWAND (Einzelcheck ohne Subagent)\nGrund: Überschaubare Änderung ({totalChangedLines} Zeilen in {list.Count} Datei(en), keine Concurrency-Eingriffe im Diff).\nDIREKTIVE: KEIN Subagent erforderlich! Verifiziere die Änderungen im Schnell-Modus (Build-/Syntaxcheck oder 1–3 Sätze Selbstprüfung) und schließe mit Stufe 2 ('🔍 **Auto-Reflexion:** Gering (0 Fehler)') ab.]";
-        }
-
-        // STUFE 3: 1 Subagent (Sicherheits-Audit für echte Logik, Concurrency oder wenn Zeilenanzahl wegen Git-Timeout/Löschung unbekannt ist)
-        string concurrencyReason = hasConcurrency ? " (inkl. Concurrency-Eingriff im Diff)" : "";
-        string linesReason = totalChangedLines > 0 ? $"{totalChangedLines} Zeilen in " : "";
-        return $"\n\n[AUFWAND-CHECK: MITTLERER AUFWAND (1 Subagent)\nGrund: Signifikanter Änderungsumfang ({linesReason}{list.Count} Datei(en){concurrencyReason}).\nDIREKTIVE: Beauftrage genau 1 neutralen Subagenten (Read-Only Code Auditor) mit dem aktuellen Arbeitsstand und schließe nach dem Audit mit Stufe 3 ('🔍 **Auto-Reflexion:** Freigabe (0 Blocker im 4-Augen-Audit)') ab.]";
     }
 
     /// <summary>
@@ -367,6 +358,8 @@ public static class AutoReflectionManager
     {
         string template = GetReflectionPromptTemplate();
         string filesBlock = string.Empty;
+        string riskDirective = string.Empty;
+        string fileListStr = string.Empty;
 
         if (!string.IsNullOrWhiteSpace(modifiedFiles))
         {
@@ -376,11 +369,20 @@ public static class AutoReflectionManager
                                         .Distinct()
                                         .ToList();
 
-            string riskDirective = GetDeterministicRiskDirective(fileList, projectCwd);
-            filesBlock = $"\n\nGeänderte Dateien: {string.Join(", ", fileList)}{riskDirective}";
+            riskDirective = GetDeterministicRiskDirective(fileList, projectCwd);
+            fileListStr = string.Join(", ", fileList);
+            filesBlock = $"\n\nGeänderte Dateien: {fileListStr}\n{riskDirective}";
         }
 
-        return template.Replace("{MODIFIED_FILES_BLOCK}", filesBlock);
+        string result = template;
+        if (result.Contains("{{RISK_DIRECTIVE}}"))
+            result = result.Replace("{{RISK_DIRECTIVE}}", riskDirective);
+        if (result.Contains("{{MODIFIED_FILES}}"))
+            result = result.Replace("{{MODIFIED_FILES}}", fileListStr);
+        if (result.Contains("{MODIFIED_FILES_BLOCK}"))
+            result = result.Replace("{MODIFIED_FILES_BLOCK}", filesBlock);
+
+        return result;
     }
 
 
@@ -558,7 +560,7 @@ public static class AutoReflectionManager
                 string gitDir = Path.Combine(projectCwd, ".git");
                 if (Directory.Exists(gitDir))
                 {
-                    string output = RunGitCommandSafe(projectCwd, "-c core.quotepath=false status --porcelain", 1000);
+                    string output = RunGitCommandSafe("-c core.quotepath=false status --porcelain", projectCwd, 1000);
                     if (!string.IsNullOrWhiteSpace(output))
                     {
                         var gitFiles = new List<string>();
@@ -630,8 +632,6 @@ public static class AutoReflectionManager
     private static ReflectionIgnoreConfig _cachedGlobalConfig = new();
     private static readonly System.Threading.Lock _globalConfigLock = new();
 
-    private static readonly ConcurrentDictionary<string, (DateTime LastWrite, HashSet<string> Files, List<string> PathPatterns)> _projectIgnoreCache = new(StringComparer.OrdinalIgnoreCase);
-
     public static void EnsureGlobalIgnoreFileExists()
     {
         try
@@ -681,21 +681,17 @@ public static class AutoReflectionManager
             string ignoreFile = Path.Combine(projectCwd, ".reflectionignore");
             if (!File.Exists(ignoreFile))
             {
-                var sb = new StringBuilder();
-                sb.AppendLine("# Projekt-spezifische Ignorier-Muster für die Auto-Reflexion (wie .gitignore)");
-                sb.AppendLine("# Jede Zeile definiert eine Datei oder einen Pfad, der keine Code-Reflexion auslösen soll.");
-                sb.AppendLine();
-                sb.AppendLine("# Projekt-spezifische Tracking-Dateien");
-                sb.AppendLine("docs/error-tracker.json");
-                sb.AppendLine("docs/fehlerhistorie.md");
-                sb.AppendLine("docs/error-reports/");
-                sb.AppendLine("_archive/");
-                sb.AppendLine("scripts/right_loop_lab.py");
-                sb.AppendLine();
-                sb.AppendLine("# Temporäre Logs & Auswertungen");
-                sb.AppendLine("*.log");
-                sb.AppendLine("*.tmp");
-                File.WriteAllText(ignoreFile, sb.ToString(), Encoding.UTF8);
+                string defaultContent =
+                    "# .reflectionignore - Dateien und Ordner, die keinen Auto-Reflexions-Check auslösen\n" +
+                    "docs/bugs/\n" +
+                    "docs/error-reports/\n" +
+                    "docs/error-tracker/\n" +
+                    "_archive/\n" +
+                    "scripts/test_runner.py\n" +
+                    "*.log\n" +
+                    "*.lock\n" +
+                    "*.tmp\n";
+                File.WriteAllText(ignoreFile, defaultContent, Encoding.UTF8);
             }
         }
         catch (Exception ex)
@@ -785,57 +781,6 @@ public static class AutoReflectionManager
         return _cachedGlobalConfig;
     }
 
-    private static (HashSet<string> Files, List<string> PathPatterns) GetProjectIgnoreConfig(string? projectCwd)
-    {
-        if (string.IsNullOrWhiteSpace(projectCwd) || !Directory.Exists(projectCwd))
-        {
-            return (new HashSet<string>(StringComparer.OrdinalIgnoreCase), new List<string>());
-        }
-
-        string ignoreFile = Path.Combine(projectCwd, ".reflectionignore");
-        if (!File.Exists(ignoreFile))
-        {
-            return (new HashSet<string>(StringComparer.OrdinalIgnoreCase), new List<string>());
-        }
-
-        try
-        {
-            var lastWrite = File.GetLastWriteTimeUtc(ignoreFile);
-            if (_projectIgnoreCache.TryGetValue(projectCwd, out var cached) && cached.LastWrite == lastWrite)
-            {
-                return (cached.Files, cached.PathPatterns);
-            }
-
-            var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var paths = new List<string>();
-
-            foreach (var line in File.ReadAllLines(ignoreFile))
-            {
-                string trimmed = line.Trim();
-                if (string.IsNullOrWhiteSpace(trimmed) || trimmed.StartsWith("#")) continue;
-
-                bool isDirectory = trimmed.EndsWith('/') || trimmed.EndsWith('\\');
-                string normalized = trimmed.Replace('\\', '/').TrimEnd('/');
-                if (isDirectory || normalized.Contains('/') || normalized.Contains('*'))
-                {
-                    paths.Add(normalized);
-                }
-                else
-                {
-                    files.Add(normalized);
-                }
-            }
-
-            _projectIgnoreCache[projectCwd] = (lastWrite, files, paths);
-            return (files, paths);
-        }
-        catch (Exception ex)
-        {
-            TelemetryLogger.Log($"[AutoReflectionManager] Error loading .reflectionignore from {projectCwd}: {ex.Message}");
-            return (new HashSet<string>(StringComparer.OrdinalIgnoreCase), new List<string>());
-        }
-    }
-
     private static readonly HashSet<string> IgnoredFileNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "protocol.md",
@@ -867,13 +812,19 @@ public static class AutoReflectionManager
 
     private static readonly string[] IgnoredPathKeywords = new[]
     {
-        "custom-knowledge",
+        "/custom-knowledge/",
         "/.lock/",
         "/.log/",
-        ".agents",
-        "docs/bugs",
-        "docs/error-reports",
-        "docs/error-tracker"
+        "/.agents/orchestrator/",
+        "/.agents/sentinel/",
+        "/.agents/auditor_",
+        "/.agents/challenger_",
+        "/.agents/explorer_",
+        "/.agents/reviewer_",
+        "/.agents/worker_",
+        "/docs/bugs/",
+        "/docs/error-reports/",
+        "/docs/error-tracker/"
     };
 
     public static bool IsIgnoredFile(string rawPath, string? projectCwd = null)
@@ -883,18 +834,21 @@ public static class AutoReflectionManager
         string normalized = rawPath.Trim('\"', '\'', ' ', '\t').Replace('\\', '/');
         string fileName = Path.GetFileName(normalized);
 
-        // 1. Hardcoded Ignored File Names
+        // 0. Explizite Negation (!pattern) in projektlokaler .reflectionignore hat höchsten Vorrang
+        if (!string.IsNullOrWhiteSpace(projectCwd) && IgnoreRuleMatcher.IsReflectionRuleNegated(projectCwd, normalized))
+            return false;
+
+        // 1. Projektlokale .reflectionignore über zentrale IgnoreRuleMatcher-Engine (Single Source of Truth)
+        if (!string.IsNullOrWhiteSpace(projectCwd) && IgnoreRuleMatcher.IsReflectionRuleIgnored(projectCwd, normalized))
+            return true;
+
+        // 2. Hardcoded Ignored File Names
         if (IgnoredFileNames.Contains(fileName))
             return true;
 
-        // 2. Global custom ignored file names
+        // 3. Global custom ignored file names
         var globalCfg = GetGlobalIgnoreConfig();
         if (globalCfg.IgnoredFiles.Contains(fileName, StringComparer.OrdinalIgnoreCase))
-            return true;
-
-        // 3. Project-local .reflectionignore
-        var (projFiles, projPaths) = GetProjectIgnoreConfig(projectCwd);
-        if (projFiles.Contains(fileName))
             return true;
 
         // 4. Gezielte Ignorierung aller Plan-Markdown-Dateien
@@ -915,29 +869,23 @@ public static class AutoReflectionManager
             return true;
 
         // 5. Gezielte Ignorierung interner Antigravity-Brain/Log-Pfade
-        if (normalized.Contains("/.gemini/antigravity-cli/brain/", StringComparison.OrdinalIgnoreCase) ||
-            normalized.Contains("/.system_generated/", StringComparison.OrdinalIgnoreCase) ||
-            normalized.Contains("/brain/scratch/", StringComparison.OrdinalIgnoreCase))
+        string slashNorm = normalized.StartsWith('/') ? normalized : "/" + normalized;
+        if (slashNorm.Contains("/.gemini/antigravity-cli/brain/", StringComparison.OrdinalIgnoreCase) ||
+            slashNorm.Contains("/.system_generated/", StringComparison.OrdinalIgnoreCase) ||
+            slashNorm.Contains("/brain/scratch/", StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }
 
-        // 6. Hardcoded Ignored Path Keywords
+        // 6. Hardcoded Ignored Path Keywords (sauber verankert mit führendem '/')
         foreach (var keyword in IgnoredPathKeywords)
         {
-            if (normalized.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0)
+            if (slashNorm.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) >= 0)
                 return true;
         }
 
         // 7. Global custom ignored path patterns
         foreach (var p in globalCfg.IgnoredPaths)
-        {
-            if (MatchesPathPattern(normalized, fileName, p))
-                return true;
-        }
-
-        // 8. Project-local ignored path patterns
-        foreach (var p in projPaths)
         {
             if (MatchesPathPattern(normalized, fileName, p))
                 return true;
@@ -1054,8 +1002,17 @@ public static class AutoReflectionManager
         }
     }
 
-    public static string GetShellHookCommand()
+    public static string GetShellHookCommand() => GetShellHookCommand(GlobalHookScriptPath);
+
+    public static string GetShellHookCommand(string scriptPath)
     {
+        if (string.IsNullOrWhiteSpace(scriptPath)) return string.Empty;
+        string cleanPath = scriptPath.Trim().Trim('"').Replace('\\', '/');
+        if (cleanPath.EndsWith(".js", StringComparison.OrdinalIgnoreCase))
+        {
+            return $"node \"{cleanPath}\"";
+        }
+
         bool hasPwsh = false;
         try
         {
@@ -1075,23 +1032,24 @@ public static class AutoReflectionManager
         catch { }
 
         string shell = hasPwsh ? "pwsh" : "powershell";
-        string scriptPath = GlobalHookScriptPath.Replace('\\', '/');
-        return $"{shell} -NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\"";
+        return $"{shell} -NoProfile -ExecutionPolicy Bypass -File \"{cleanPath}\"";
     }
 
-    private static void EnsureHookInConfigFile(string configPath)
+    private static void EnsureHookInConfigFile(string configFilePath, string? hookScriptPath = null)
     {
         try
         {
-            string? dir = Path.GetDirectoryName(configPath);
+            string actualScript = string.IsNullOrWhiteSpace(hookScriptPath) ? GlobalHookScriptPath : hookScriptPath;
+            string? dir = Path.GetDirectoryName(configFilePath);
             if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
             {
                 Directory.CreateDirectory(dir);
             }
 
-            string hookCmd = GetShellHookCommand();
+            string expectedCmd = GetShellHookCommand(actualScript);
+            string normalizedScript = actualScript.Trim().Trim('"').Replace('\\', '/');
 
-            if (!File.Exists(configPath))
+            if (!File.Exists(configFilePath))
             {
                 var root = new Dictionary<string, object>
                 {
@@ -1102,7 +1060,7 @@ public static class AutoReflectionManager
                             new Dictionary<string, object>
                             {
                                 ["type"] = "command",
-                                ["command"] = hookCmd,
+                                ["command"] = expectedCmd,
                                 ["timeout"] = 15
                             }
                         }
@@ -1110,31 +1068,52 @@ public static class AutoReflectionManager
                 };
 
                 string json = JsonSerializer.Serialize(root, new JsonSerializerOptions { WriteIndented = true });
-                File.WriteAllText(configPath, json, Encoding.UTF8);
-                TelemetryLogger.Log($"[AutoReflectionManager] Created hooks config: {configPath}");
+                File.WriteAllText(configFilePath, json, Encoding.UTF8);
+                TelemetryLogger.Log($"[AutoReflectionManager] Created hooks config: {configFilePath}");
             }
             else
             {
-                string existing = File.ReadAllText(configPath);
+                string existing = File.ReadAllText(configFilePath);
                 bool needsUpdate = false;
 
-                string escapedCmd = hookCmd.Replace("\"", "\\\"");
+                string escapedCmd = expectedCmd.Replace("\"", "\\\"");
 
                 if (!existing.Contains("auto-reflection", StringComparison.OrdinalIgnoreCase) &&
                     !existing.Contains("auto_reflection", StringComparison.OrdinalIgnoreCase))
                 {
                     needsUpdate = true;
                 }
-                else if (existing.Contains(hookCmd, StringComparison.OrdinalIgnoreCase) ||
-                         existing.Contains(escapedCmd, StringComparison.OrdinalIgnoreCase))
-                {
-                    // Befehl mit gequotetem Pfad ist bereits aktuell und gültig
-                    needsUpdate = false;
-                }
                 else
                 {
-                    // Fix outdated/broken quoting command oder abweichender Befehl
-                    needsUpdate = true;
+                    var existingHooks = new List<string>();
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(existing);
+                        if (doc.RootElement.TryGetProperty("auto-reflection-gate", out var gate) &&
+                            gate.TryGetProperty("Stop", out var stopArray) &&
+                            stopArray.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var item in stopArray.EnumerateArray())
+                            {
+                                if (item.TryGetProperty("command", out var cmdProp))
+                                {
+                                    existingHooks.Add(cmdProp.GetString() ?? string.Empty);
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+
+                    bool alreadyRegistered = existingHooks.Any(cmd =>
+                        !string.IsNullOrWhiteSpace(cmd) &&
+                        cmd.Replace('\\', '/').Contains(normalizedScript, StringComparison.OrdinalIgnoreCase));
+
+                    if (!alreadyRegistered ||
+                        (!existing.Contains(expectedCmd, StringComparison.OrdinalIgnoreCase) &&
+                         !existing.Contains(escapedCmd, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        needsUpdate = true;
+                    }
                 }
 
                 if (needsUpdate)
@@ -1155,26 +1134,27 @@ public static class AutoReflectionManager
                                 new Dictionary<string, object>
                                 {
                                     ["type"] = "command",
-                                    ["command"] = hookCmd,
+                                    ["command"] = expectedCmd,
                                     ["timeout"] = 15
                                 }
                             }
                         };
 
                         string mergedJson = JsonSerializer.Serialize(dict, new JsonSerializerOptions { WriteIndented = true });
-                        File.WriteAllText(configPath, mergedJson, Encoding.UTF8);
-                        TelemetryLogger.Log($"[AutoReflectionManager] Updated auto-reflection-gate in {configPath}");
+                        File.WriteAllText(configFilePath, mergedJson, Encoding.UTF8);
+                        TelemetryLogger.Log($"[AutoReflectionManager] Updated auto-reflection-gate in {configFilePath}");
                     }
                     catch (Exception ex)
                     {
-                        TelemetryLogger.Log($"[AutoReflectionManager] Failed to update {configPath}: {ex.Message}");
+                        TelemetryLogger.Log($"[AutoReflectionManager] Failed to update {configFilePath}: {ex.Message}");
                     }
                 }
             }
         }
         catch (Exception ex)
         {
-            TelemetryLogger.Log($"[AutoReflectionManager] EnsureHookInConfigFile ({configPath}) error: {ex.Message}");
+            TelemetryLogger.Log($"[AutoReflectionManager] EnsureHookInConfigFile ({configFilePath}) error: {ex.Message}");
         }
     }
 }
+

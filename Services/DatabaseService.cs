@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -16,6 +17,7 @@ public class DatabaseService : IDatabaseService
     private static readonly string DbPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "conversation_summaries.db");
     public static readonly string JetboxPbPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "jetbox_summaries_proto.pb");
     public static readonly string PresencePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "presence");
+    public static readonly string PinnedBackupsPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "pinned_backups");
     public static bool IsProtobufTurboActive { get; private set; }
     public static string LoaderStatusMessage { get; private set; } = "Initialisierung...";
     private static readonly string TranscriptCachePath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "dashboard_transcript_cache.json");
@@ -98,6 +100,134 @@ public class DatabaseService : IDatabaseService
                 }
                 catch { }
             }
+        }
+    }
+
+    /// <summary>
+    /// Sichert angepinnte Chats (.db und transcript.jsonl) in pinned_backups/ und stellt fehlende
+    /// Konversationen bei aggressivem CLI-Pruning (nach 10-12 Tagen) automatisch wieder her.
+    /// </summary>
+    public static void SyncPinnedChatBackups(IEnumerable<string>? pinnedIds)
+    {
+        if (pinnedIds == null) return;
+        var pinnedSet = new HashSet<string>(pinnedIds.Where(id => !string.IsNullOrWhiteSpace(id)), StringComparer.OrdinalIgnoreCase);
+        if (pinnedSet.Count == 0) return;
+
+        try
+        {
+            if (!Directory.Exists(PinnedBackupsPath))
+            {
+                Directory.CreateDirectory(PinnedBackupsPath);
+            }
+
+            foreach (var convId in pinnedSet)
+            {
+                try
+                {
+                    string backupDir = Path.Combine(PinnedBackupsPath, convId);
+                    string originalDb = Path.Combine(ConversationsPath, $"{convId}.db");
+                    string origTranscriptDir = Path.Combine(BrainPath, convId, ".system_generated", "logs");
+                    string originalTranscript = Path.Combine(origTranscriptDir, "transcript.jsonl");
+
+                    string backupDb = Path.Combine(backupDir, $"{convId}.db");
+                    string backupTranscript = Path.Combine(backupDir, "transcript.jsonl");
+
+                    bool origDbExists = File.Exists(originalDb);
+                    bool backupDbExists = File.Exists(backupDb);
+
+                    // 1. Restore-Fall: Original .db fehlt (wurde von agy.exe bereinigt), aber Backup existiert!
+                    if (!origDbExists && backupDbExists)
+                    {
+                        try
+                        {
+                            if (!Directory.Exists(ConversationsPath)) Directory.CreateDirectory(ConversationsPath);
+                            File.Copy(backupDb, originalDb, true);
+                            File.SetLastWriteTimeUtc(originalDb, DateTime.UtcNow);
+
+                            if (File.Exists(backupTranscript) && !File.Exists(originalTranscript))
+                            {
+                                if (!Directory.Exists(origTranscriptDir)) Directory.CreateDirectory(origTranscriptDir);
+                                File.Copy(backupTranscript, originalTranscript, true);
+                                File.SetLastWriteTimeUtc(originalTranscript, DateTime.UtcNow);
+                            }
+
+                            // Sicherstellen, dass die Konversation auch wieder in conversation_summaries.db registriert ist
+                            try
+                            {
+                                string wsPath = Environment.CurrentDirectory;
+                                var dbSvc = new DatabaseService();
+                                dbSvc.EnsureChatSummary(convId, wsPath, 0, -1);
+                            }
+                            catch { }
+
+                            TelemetryLogger.Log($"[DatabaseService] Restored pruned pinned chat from backup: {convId}");
+                        }
+                        catch (Exception rx)
+                        {
+                            TelemetryLogger.Log($"[DatabaseService] Error restoring pinned chat {convId}: {rx.Message}");
+                        }
+                        continue;
+                    }
+
+                    // 2. Backup-Fall: Original existiert -> sichern, falls Backup fehlt oder älter ist
+                    if (origDbExists)
+                    {
+                        if (!Directory.Exists(backupDir)) Directory.CreateDirectory(backupDir);
+
+                        var origDbFi = new FileInfo(originalDb);
+                        if (!backupDbExists || File.GetLastWriteTimeUtc(backupDb) < origDbFi.LastWriteTimeUtc)
+                        {
+                            using (var src = new FileStream(originalDb, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                            using (var dst = new FileStream(backupDb, FileMode.Create, FileAccess.Write, FileShare.None))
+                            {
+                                src.CopyTo(dst);
+                            }
+                            File.SetLastWriteTimeUtc(backupDb, origDbFi.LastWriteTimeUtc);
+                        }
+
+                        if (File.Exists(originalTranscript))
+                        {
+                            var origTrFi = new FileInfo(originalTranscript);
+                            if (!File.Exists(backupTranscript) || File.GetLastWriteTimeUtc(backupTranscript) < origTrFi.LastWriteTimeUtc)
+                            {
+                                using (var src = new FileStream(originalTranscript, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                                using (var dst = new FileStream(backupTranscript, FileMode.Create, FileAccess.Write, FileShare.None))
+                                {
+                                    src.CopyTo(dst);
+                                }
+                                File.SetLastWriteTimeUtc(backupTranscript, origTrFi.LastWriteTimeUtc);
+                            }
+                        }
+                    }
+                }
+                catch (Exception cx)
+                {
+                    TelemetryLogger.Log($"[DatabaseService] Error syncing backup for chat {convId}: {cx.Message}");
+                }
+            }
+
+            // 3. Bereinigung: Veraltete Backups entfernen, die nicht mehr angepinnt sind
+            try
+            {
+                var existingDirs = Directory.GetDirectories(PinnedBackupsPath);
+                foreach (var dir in existingDirs)
+                {
+                    string dirName = Path.GetFileName(dir);
+                    if (!pinnedSet.Contains(dirName))
+                    {
+                        try
+                        {
+                            Directory.Delete(dir, true);
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[DatabaseService] SyncPinnedChatBackups error: {ex.Message}");
         }
     }
 
@@ -230,7 +360,7 @@ public class DatabaseService : IDatabaseService
                                     string rawFirst = uriDoc.RootElement[0].GetString() ?? "";
                                     if (!string.IsNullOrEmpty(rawFirst))
                                     {
-                                        workspace = NormalizePath(rawFirst);
+                                        workspace = NormalizeWorkspaceUri(rawFirst);
                                     }
                                 }
                             }
@@ -242,7 +372,7 @@ public class DatabaseService : IDatabaseService
                                     var match = WorkspaceUriRegex.Match(unescaped);
                                     if (match.Success)
                                     {
-                                        workspace = NormalizePath(match.Value);
+                                        workspace = NormalizeWorkspaceUri(match.Value);
                                     }
                                 }
                                 catch
@@ -250,7 +380,7 @@ public class DatabaseService : IDatabaseService
                                     var match = WorkspaceUriRegex.Match(uris);
                                     if (match.Success)
                                     {
-                                        workspace = NormalizePath(match.Value);
+                                        workspace = NormalizeWorkspaceUri(match.Value);
                                     }
                                 }
                             }
@@ -1048,6 +1178,79 @@ public class DatabaseService : IDatabaseService
         return text;
     }
 
+    public static List<string> ReadTailLinesShared(string filePath, int maxBytes = 524288)
+    {
+        var result = new List<string>();
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+            return result;
+
+        try
+        {
+            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 32768);
+            long fileLen = fs.Length;
+            if (fileLen == 0) return result;
+
+            string? firstHeaderLine = null;
+            bool jumpedToTail = fileLen > maxBytes;
+
+            if (jumpedToTail)
+            {
+                using (var headerReader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 4096, leaveOpen: true))
+                {
+                    firstHeaderLine = headerReader.ReadLine();
+                }
+                fs.Seek(-maxBytes, SeekOrigin.End);
+            }
+            else
+            {
+                fs.Seek(0, SeekOrigin.Begin);
+            }
+
+            using var tailReader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 32768, leaveOpen: true);
+
+            if (jumpedToTail)
+            {
+                // Erste Zeile nach dem Seek(-maxBytes) ist mitten im Byte-Stream angeschnitten -> zwingend verwerfen!
+                _ = tailReader.ReadLine();
+                if (!string.IsNullOrWhiteSpace(firstHeaderLine))
+                {
+                    result.Add(firstHeaderLine);
+                }
+            }
+
+            string? line;
+            while ((line = tailReader.ReadLine()) != null)
+            {
+                if (!string.IsNullOrWhiteSpace(line))
+                {
+                    result.Add(line);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[ReadTailLinesShared Error] {ex.Message}");
+        }
+
+        return result;
+    }
+
+    public static string NormalizeWorkspaceUri(string? rawUri)
+    {
+        if (string.IsNullOrWhiteSpace(rawUri)) return string.Empty;
+        string clean = rawUri.Trim().Trim('\"', '[', ']');
+        if (clean.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
+        {
+            clean = clean.Substring(8);
+        }
+        try
+        {
+            clean = Uri.UnescapeDataString(clean);
+        }
+        catch { }
+        return clean.Replace('/', '\\').TrimEnd('\\');
+    }
+
     public static string NormalizePath(string? path)
     {
         if (string.IsNullOrWhiteSpace(path)) return string.Empty;
@@ -1708,6 +1911,8 @@ public class DatabaseService : IDatabaseService
         public int ModelStepCount { get; set; }
         public int ThinkingTokenCount { get; set; }
         public int OutputTokenCount { get; set; }
+        public long CachedInputTokens { get; set; }
+        public long RequestCost { get; set; }
         public string ActivePhase { get; set; } = "FERTIG";
         public DateTime UtcTimestamp { get; set; }
         public bool HasError { get; set; }
@@ -1728,6 +1933,8 @@ public class DatabaseService : IDatabaseService
         public int ModelStepCount { get; set; }
         public int ThinkingTokenCount { get; set; }
         public int OutputTokenCount { get; set; }
+        public long CachedInputTokens { get; set; }
+        public long RequestCost { get; set; }
         public List<(double Start, double End, bool IsRunningTool)> ToolIntervals { get; set; } = new();
         public double? RunningModelStepStartUnixSec { get; set; }
         public bool HasRunningToolStep { get; set; }
@@ -1867,6 +2074,8 @@ public class DatabaseService : IDatabaseService
                 ModelStepCount = snap.ModelStepCount,
                 ThinkingTokenCount = snap.ThinkingTokenCount,
                 OutputTokenCount = snap.OutputTokenCount,
+                CachedInputTokens = snap.CachedInputTokens,
+                RequestCost = snap.RequestCost,
                 ActivePhase = activePhase,
                 UtcTimestamp = startUtc,
                 HasError = snap.HasError,
@@ -1892,6 +2101,8 @@ public class DatabaseService : IDatabaseService
                 ModelStepCount = snap.ModelStepCount,
                 ThinkingTokenCount = snap.ThinkingTokenCount,
                 OutputTokenCount = snap.OutputTokenCount,
+                CachedInputTokens = snap.CachedInputTokens,
+                RequestCost = snap.RequestCost,
                 ActivePhase = "FERTIG",
                 UtcTimestamp = endUtc,
                 HasError = snap.HasError,
@@ -1940,7 +2151,12 @@ public class DatabaseService : IDatabaseService
                         out double completedAt,
                         out double startedAt,
                         out int outTokens,
-                        out int thinkTokens);
+                        out int thinkTokens,
+                        out long cachedTokens,
+                        out long reqCost);
+
+                    snap.CachedInputTokens += cachedTokens;
+                    snap.RequestCost += reqCost;
 
                     if (!hasAnyRow)
                     {
@@ -2137,6 +2353,31 @@ public class DatabaseService : IDatabaseService
         out int outputTokens,
         out int thinkingTokens)
     {
+        ParseCortexStepMetadata(
+            buf,
+            out createdAt,
+            out viewableAt,
+            out finishedGenAt,
+            out completedAt,
+            out startedAt,
+            out outputTokens,
+            out thinkingTokens,
+            out _,
+            out _);
+    }
+
+    private static void ParseCortexStepMetadata(
+        ReadOnlySpan<byte> buf,
+        out double createdAt,
+        out double viewableAt,
+        out double finishedGenAt,
+        out double completedAt,
+        out double startedAt,
+        out int outputTokens,
+        out int thinkingTokens,
+        out long cachedInputTokens,
+        out long requestCost)
+    {
         createdAt = 0;
         viewableAt = 0;
         finishedGenAt = 0;
@@ -2144,6 +2385,8 @@ public class DatabaseService : IDatabaseService
         startedAt = 0;
         outputTokens = 0;
         thinkingTokens = 0;
+        cachedInputTokens = 0;
+        requestCost = 0;
 
         if (buf.IsEmpty) return;
 
@@ -2156,7 +2399,11 @@ public class DatabaseService : IDatabaseService
 
             if (wireType == 0)
             {
-                if (!TryReadProtobufVarint(buf, ref pos, out _)) break;
+                if (!TryReadProtobufVarint(buf, ref pos, out ulong val)) break;
+                if (fieldNum == 14)
+                {
+                    requestCost = (long)val;
+                }
             }
             else if (wireType == 2)
             {
@@ -2181,7 +2428,7 @@ public class DatabaseService : IDatabaseService
                         completedAt = ParseProtobufTimestampOrDuration(sub);
                         break;
                     case 9:
-                        ParseModelUsageTokens(sub, out outputTokens, out thinkingTokens);
+                        ParseModelUsageTokens(sub, out outputTokens, out thinkingTokens, out cachedInputTokens);
                         break;
                     case 32:
                         startedAt = ParseProtobufTimestampOrDuration(sub);
@@ -2207,8 +2454,14 @@ public class DatabaseService : IDatabaseService
 
     private static void ParseModelUsageTokens(ReadOnlySpan<byte> buf, out int outputTokens, out int thinkingTokens)
     {
+        ParseModelUsageTokens(buf, out outputTokens, out thinkingTokens, out _);
+    }
+
+    private static void ParseModelUsageTokens(ReadOnlySpan<byte> buf, out int outputTokens, out int thinkingTokens, out long cachedInputTokens)
+    {
         outputTokens = 0;
         thinkingTokens = 0;
+        cachedInputTokens = 0;
         int pos = 0;
         while (pos < buf.Length)
         {
@@ -2219,7 +2472,8 @@ public class DatabaseService : IDatabaseService
             if (wireType == 0)
             {
                 if (!TryReadProtobufVarint(buf, ref pos, out ulong val)) break;
-                if (fieldNum == 9) outputTokens = (int)val;
+                if (fieldNum == 5) cachedInputTokens = (long)val;
+                else if (fieldNum == 9) outputTokens = (int)val;
                 else if (fieldNum == 10) thinkingTokens = (int)val;
             }
             else if (wireType == 2)
@@ -3362,6 +3616,84 @@ public class DatabaseService : IDatabaseService
             else break;
         }
         return false;
+    }
+
+    public void EnsureChatSummary(string convId, string workspacePath, int stepCount, int lastUserStep)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(convId) || !File.Exists(DbPath)) return;
+
+            if (stepCount <= 0)
+            {
+                string singleConvDb = Path.Combine(ConversationsPath, $"{convId}.db");
+                if (File.Exists(singleConvDb))
+                {
+                    try
+                    {
+                        using var convConn = new SqliteConnection($"Data Source={singleConvDb};Mode=ReadOnly;Default Timeout=3;");
+                        convConn.Open();
+                        using var countCmd = convConn.CreateCommand();
+                        countCmd.CommandText = "SELECT COUNT(*), COALESCE(MAX(CASE WHEN step_type = 14 THEN idx ELSE -1 END), -1) FROM steps;";
+                        using var reader = countCmd.ExecuteReader();
+                        if (reader.Read())
+                        {
+                            stepCount = reader.GetInt32(0);
+                            lastUserStep = reader.GetInt32(1);
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            string nowUtc = DateTime.UtcNow.ToString("o");
+            string workspaceUri = "file:///" + workspacePath.Replace('\\', '/');
+            string workspaceJson = JsonSerializer.Serialize(new[] { workspaceUri });
+
+            using var conn = new SqliteConnection($"Data Source={DbPath};Default Timeout=10;");
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = @"
+                INSERT INTO conversation_summaries (conversation_id, parent_conversation_id, title, preview, workspace_uris, step_count, last_user_input_step_index, last_modified_time, last_user_input_time)
+                VALUES (@id, '', 'Neuer Chat', '', @workspaceUris, @stepCount, @lastUserStep, @nowUtc, @nowUtc)
+                ON CONFLICT(conversation_id) DO UPDATE SET
+                    step_count = excluded.step_count,
+                    last_user_input_step_index = CASE WHEN excluded.last_user_input_step_index >= 0 THEN excluded.last_user_input_step_index ELSE last_user_input_step_index END,
+                    last_modified_time = excluded.last_modified_time,
+                    last_user_input_time = excluded.last_user_input_time;";
+            cmd.Parameters.AddWithValue("@id", convId);
+            cmd.Parameters.AddWithValue("@workspaceUris", workspaceJson);
+            cmd.Parameters.AddWithValue("@stepCount", stepCount);
+            cmd.Parameters.AddWithValue("@lastUserStep", lastUserStep);
+            cmd.Parameters.AddWithValue("@nowUtc", nowUtc);
+            cmd.ExecuteNonQuery();
+
+            TelemetryLogger.Log($"[DatabaseService] EnsureChatSummary direct metadata for convId '{convId}' (StepCount: {stepCount}, LastUserStep: {lastUserStep}).");
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[DatabaseService] EnsureChatSummary error for convId '{convId}': {ex.Message}");
+        }
+    }
+
+    public string? GetWorkspaceUris(string convId)
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(convId) || !File.Exists(DbPath)) return null;
+
+            using var conn = new SqliteConnection($"Data Source={DbPath};Mode=ReadOnly;Default Timeout=5;");
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = @id LIMIT 1";
+            cmd.Parameters.AddWithValue("@id", convId);
+            return cmd.ExecuteScalar()?.ToString();
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[DatabaseService] GetWorkspaceUris error for '{convId}': {ex.Message}");
+            return null;
+        }
     }
 }
 

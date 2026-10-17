@@ -7,49 +7,36 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Windows.ApplicationModel.DataTransfer;
+using AgyCliDashboard.Helpers;
 
 namespace AgyCliDashboard;
 
 public sealed partial class MainWindow : Window
 {
-    private const int HOTKEY_ID_COPY_TERMINAL = 0x0001;
-    private const int VK_CONTROL_KEY = 0x11;
-    private const int VK_SHIFT_KEY = 0x10;
-    private const uint MOD_CONTROL = 0x0002;
-    private const uint MOD_SHIFT = 0x0004;
-    private const uint VK_C = 0x43;
-    private const uint VK_RETURN = 0x0D;
-    private const int WH_KEYBOARD = 2;
-    private const uint WM_HOTKEY = 0x0312;
-    private const uint WM_CONTEXTMENU = 0x007B;
-    private const uint WM_NCRBUTTONUP = 0x00A5;
-    private const int GWLP_WNDPROC = -4;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct POINT
-    {
-        public int X;
-        public int Y;
-    }
-
-    [DllImport("user32.dll")]
-    private static extern bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
-
-    [DllImport("user32.dll")]
-    private static extern short GetKeyState(int nVirtKey);
-
+    private const int HOTKEY_ID_COPY_TERMINAL = NativeWindowInteropHelper.HOTKEY_ID_COPY_TERMINAL;
+    private const int VK_CONTROL_KEY = NativeWindowInteropHelper.VK_CONTROL_KEY;
+    private const int VK_SHIFT_KEY = NativeWindowInteropHelper.VK_SHIFT_KEY;
+    private const uint MOD_CONTROL = NativeWindowInteropHelper.MOD_CONTROL;
+    private const uint MOD_SHIFT = NativeWindowInteropHelper.MOD_SHIFT;
+    private const uint VK_C = NativeWindowInteropHelper.VK_C;
+    private const uint VK_RETURN = NativeWindowInteropHelper.VK_RETURN;
+    private const int WH_KEYBOARD = NativeWindowInteropHelper.WH_KEYBOARD;
+    private const uint WM_HOTKEY = NativeWindowInteropHelper.WM_HOTKEY;
+    private const uint WM_CONTEXTMENU = NativeWindowInteropHelper.WM_CONTEXTMENU;
+    private const uint WM_NCRBUTTONUP = NativeWindowInteropHelper.WM_NCRBUTTONUP;
+    private const int GWLP_WNDPROC = NativeWindowInteropHelper.GWLP_WNDPROC;
     private bool _isCopyHotkeyRegistered = false;
     private long _lastCopyTerminalTimestamp = 0;
 
     private IntPtr _hKeyboardHook = IntPtr.Zero;
-    private HookProc? _keyboardHookDelegate;
+    private NativeWindowInteropHelper.HookProc? _keyboardHookDelegate;
 
     private static readonly Regex AnsiCsiRegex = new(@"\x1B\[[0-9;]*[a-zA-Z]", RegexOptions.Compiled);
     private static readonly Regex AnsiOscRegex = new(@"\x1B\][^\x07]*\x07", RegexOptions.Compiled);
     private static readonly Regex AnsiEscRegex = new(@"\x1B[()][A-Z0-9]", RegexOptions.Compiled);
 
     private IntPtr _oldWndProc = IntPtr.Zero;
-    private WndProcDelegate? _wndProcDelegate;
+    private NativeWindowInteropHelper.WndProcDelegate? _wndProcDelegate;
 
     /// <summary>
     /// Registriert einen thread-lokalen Keyboard-Hook, um Tastatur-Events (insb. Enter)
@@ -62,7 +49,7 @@ public sealed partial class MainWindow : Window
         if (_hKeyboardHook != IntPtr.Zero) return;
         try
         {
-            _keyboardHookDelegate = new HookProc(TerminalKeyboardHookProc);
+            _keyboardHookDelegate = new NativeWindowInteropHelper.HookProc(TerminalKeyboardHookProc);
             uint threadId = GetCurrentThreadId();
             _hKeyboardHook = SetWindowsHookEx(WH_KEYBOARD, _keyboardHookDelegate, IntPtr.Zero, threadId);
             TelemetryLogger.Log($"[RegisterTerminalKeyboardHook] Hook installed = {_hKeyboardHook != IntPtr.Zero}, threadId = {threadId}");
@@ -109,8 +96,8 @@ public sealed partial class MainWindow : Window
             // (z.B. durch Mehrfachstart, Vorinstanz-Races oder externe Software wie Radeon/DevTools).
             if (vkCode == (int)VK_C && !isKeyUp)
             {
-                bool isCtrl = (GetKeyState(VK_CONTROL_KEY) & 0x8000) != 0;
-                bool isShift = (GetKeyState(VK_SHIFT_KEY) & 0x8000) != 0;
+                bool isCtrl = (NativeWindowInteropHelper.GetKeyState(VK_CONTROL_KEY) & 0x8000) != 0;
+                bool isShift = (NativeWindowInteropHelper.GetKeyState(VK_SHIFT_KEY) & 0x8000) != 0;
 
                 if (isCtrl && isShift)
                 {
@@ -196,7 +183,7 @@ public sealed partial class MainWindow : Window
         {
             if (_oldWndProc == IntPtr.Zero)
             {
-                _wndProcDelegate = new WndProcDelegate(HotkeyWndProc);
+                _wndProcDelegate = new NativeWindowInteropHelper.WndProcDelegate(HotkeyWndProc);
                 _oldWndProc = SetWindowLongPtr(_hwnd, GWLP_WNDPROC,
                     Marshal.GetFunctionPointerForDelegate(_wndProcDelegate));
             }
@@ -342,8 +329,8 @@ public sealed partial class MainWindow : Window
         if (element == null || !element.IsLoaded || element.Visibility != Visibility.Visible || _hwnd == IntPtr.Zero)
             return false;
 
-        var pt = new POINT { X = screenX, Y = screenY };
-        if (!ScreenToClient(_hwnd, ref pt))
+        var pt = new NativeWindowInteropHelper.POINT { X = screenX, Y = screenY };
+        if (!NativeWindowInteropHelper.ScreenToClient(_hwnd, ref pt))
             return false;
 
         try

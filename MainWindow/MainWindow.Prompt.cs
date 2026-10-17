@@ -21,6 +21,12 @@ using Windows.System;
 
 namespace AgyCliDashboard;
 
+/// <summary>
+/// Partial class MainWindow: Chat-Prompt-Eingabe, Tastatur-Interaktion & Schnellaktions-Buttons.
+/// Verwaltet die zentrale Texteingabe, Dateianhänge, Schnellschaltflächen (DeepThink, Reflexion, Tests etc.) und das Dispatching an ConPTY.
+/// Für Transkript-Prompt-Historie siehe MainWindow.Prompts.cs.
+/// Für benutzerdefinierte Vorlagen siehe MainWindow.CustomPrompts.cs.
+/// </summary>
 public sealed partial class MainWindow : Window
 {
     public TextBox TxtChatInput => UcPromptEditor.TxtChatInput;

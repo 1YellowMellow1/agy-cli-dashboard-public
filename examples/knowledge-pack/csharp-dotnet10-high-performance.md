@@ -1,12 +1,12 @@
-﻿# Community Knowledge Pack: .NET 10 & C# - Roslyn Item Inclusion, UTF-16 Surrogate Pairs & Async Lambdas
+# Community Knowledge Pack: .NET 10 & C# - Roslyn Item Inclusion, UTF-16 Surrogate Pairs & Async Lambdas
 
-> **Battle-Tested AI Knowledge Pack for Google Antigravity CLI (gy) & AI Pair Programmers**
+> **Battle-Tested AI Knowledge Pack for Google Antigravity CLI (`agy`) & AI Pair Programmers**
 > 
-> Curated patterns, bug workarounds, and undocument framework edge cases.
+> Curated patterns, bug workarounds, and undocumented framework edge cases.
 > Free to use, adapt, and share under the MIT License.
 >
-> 💡 *How to use:* Copy this file into ~/.gemini/antigravity-cli/skills/knowledge-base/custom-knowledge/
-> or directly into your project's .gemini/rules/ or docs/knowledge.md to equip your AI assistant with these solutions.
+> 💡 *How to use:* Copy this file into `~/.gemini/antigravity-cli/skills/knowledge-base/custom-knowledge/`
+> or directly into your project's `.gemini/rules/` or `docs/knowledge.md` to equip your AI assistant with these solutions.
 
 ---
 # .NET 10 & C# High-Performance Game Engine Patterns
@@ -327,5 +327,4 @@
   - **Zero-Allocation Byte-Span Parsing**: Direkte Iteration über das `byte[]` oder `ReadOnlySpan<byte>` mit einem internen `TryReadVarint`-Helper.
   - **Strikte Schutzprüfungen**: Vor jedem Lesen von Sub-Blöcken (Wire-Type 2) sicherstellen, dass `shift <= 63`, `subLen <= (ulong)(totalBytes - offset)` und `(int)subLen >= 0` gelten.
   - **Hybrides Lade-Modell**: Schnelle binäre Snapshot-Dateien (`.pb`) für 20x schnellere Erststarts nutzen und historische Datenbestände transparent aus SQLite-Datenbanken nachladen.
-
 

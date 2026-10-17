@@ -16,7 +16,30 @@
 
         <!-- Top Action / Confirmation Bars & Section Header -->
         <StackPanel Grid.Row="0" Spacing="4" Margin="0,0,0,6">
-            <TextBlock x:Name="TxtChatsHeader" Style="{StaticResource AgySidebarSectionHeaderStyle}" Text="CHATS &amp; SESSIONS" Margin="0,0,0,4" />
+            <Grid Margin="0,0,0,4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="TxtChatsHeader" Style="{StaticResource AgySidebarSectionHeaderStyle}" Text="CHATS &amp; SESSIONS" VerticalAlignment="Center" />
+                <Button Grid.Column="1" Style="{StaticResource AgyGhostButtonStyle}" x:Name="BtnExportProjectClone" Width="26" Height="26" Padding="0" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusSm}" ToolTipService.ToolTip="Projekt als Markdown (.md) in Downloads klonen">
+                    <ImageIcon Source="ms-appx:///Assets/Icons/arrow-down.svg" Width="14" Height="14" />
+                    <Button.Flyout>
+                        <MenuFlyout MenuFlyoutPresenterStyle="{StaticResource AgyMenuFlyoutPresenterStyle}" Placement="BottomEdgeAlignedRight">
+                            <MenuFlyoutItem x:Name="MenuExportFullProject" Text="Vollständiger Projekt-Klon (Code &amp; Konfiguration)" Click="MenuExportFullProject_Click" ToolTipService.ToolTip="Klon des gesamten Projekts (ohne Binärdateien wie .pdf, .png, .db, .exe)">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="&#xE943;" FontSize="14" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem x:Name="MenuExportKnowledgeBase" Text="KI-Wissensdatenbank (NotebookLM / menschliche Sprache)" Click="MenuExportKnowledgeBase_Click" ToolTipService.ToolTip="Gezielter Export für NotebookLM: nur Wissensdokumente (.md &amp; .txt), ohne Quellcode und ohne Binärdaten">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="&#xE82D;" FontSize="14" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                        </MenuFlyout>
+                    </Button.Flyout>
+                </Button>
+            </Grid>
 
             <!-- MULTI SELECT BATCH DELETE BAR -->
             <Border x:Name="PnlMultiSelectBar" Visibility="Collapsed" Background="{StaticResource AgyCardBg}" BorderBrush="{StaticResource AgyStatusDanger}" BorderThickness="1" CornerRadius="{StaticResource AgyRadiusLg}" Padding="8,6" Margin="0,0,0,8">

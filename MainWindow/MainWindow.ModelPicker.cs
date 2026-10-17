@@ -37,6 +37,7 @@ public sealed partial class MainWindow : Window
 
     private void OnSettingsFileChanged(object sender, FileSystemEventArgs e)
     {
+        if (_isWatchersDisposed || DispatcherQueue == null) return;
         if (!string.Equals(e.Name, "settings.json", StringComparison.OrdinalIgnoreCase)) return;
 
         lock (_settingsDebounceLock)
@@ -54,6 +55,7 @@ public sealed partial class MainWindow : Window
 
     private void OnSettingsFileRenamed(object sender, RenamedEventArgs e)
     {
+        if (_isWatchersDisposed || DispatcherQueue == null) return;
         if (!string.Equals(e.Name, "settings.json", StringComparison.OrdinalIgnoreCase)) return;
 
         lock (_settingsDebounceLock)

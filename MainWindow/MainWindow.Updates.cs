@@ -69,6 +69,7 @@ public sealed partial class MainWindow : Window
 
     private void OnAgyFileChanged(object sender, FileSystemEventArgs e)
     {
+        if (_isWatchersDisposed || DispatcherQueue == null) return;
         string fileName = e.Name ?? string.Empty;
         if (!fileName.Contains("agy", StringComparison.OrdinalIgnoreCase)) return;
 

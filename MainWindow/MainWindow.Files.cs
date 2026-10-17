@@ -6,8 +6,10 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using Windows.ApplicationModel.DataTransfer;
+using AgyCliDashboard.Helpers;
 
 namespace AgyCliDashboard;
 
@@ -939,6 +941,27 @@ public sealed partial class MainWindow : Window
                 copyAbsPathItem.Click += (_, _) => CopyFilePathToClipboard(fullPath, isRelative: false);
                 flyout.Items.Add(copyAbsPathItem);
 
+                var exportFolderSubItem = new MenuFlyoutSubItem
+                {
+                    Text = "Ordner als Markdown (.md) klonen",
+                    Icon = new FontIcon { Glyph = "\uE896" }
+                };
+                var exportFullItem = new MenuFlyoutItem
+                {
+                    Text = "Vollständiger Klon (Code & Konfiguration)",
+                    Icon = new FontIcon { Glyph = "\uE943" }
+                };
+                exportFullItem.Click += (_, _) => _ = ExportPathAsMarkdownCloneAsync(fullPath, isFolder: true, mode: MarkdownExportMode.FullCodeAndConfig);
+                var exportKnowledgeItem = new MenuFlyoutItem
+                {
+                    Text = "KI-Wissensdatenbank (NotebookLM / Sprache)",
+                    Icon = new FontIcon { Glyph = "\uE82D" }
+                };
+                exportKnowledgeItem.Click += (_, _) => _ = ExportPathAsMarkdownCloneAsync(fullPath, isFolder: true, mode: MarkdownExportMode.KnowledgeBaseOnly);
+                exportFolderSubItem.Items.Add(exportFullItem);
+                exportFolderSubItem.Items.Add(exportKnowledgeItem);
+                flyout.Items.Add(exportFolderSubItem);
+
                 flyout.Items.Add(new MenuFlyoutSeparator());
 
                 var ignoreFolderItem = CreateIgnoreSubItem(fullPath, isFolder: true, ignoreStatus);
@@ -1223,6 +1246,14 @@ public sealed partial class MainWindow : Window
                 };
                 copyAbsPathItem.Click += (_, _) => CopyFilePathToClipboard(fullPath, isRelative: false);
                 flyout.Items.Add(copyAbsPathItem);
+
+                var exportMarkdownItem = new MenuFlyoutItem
+                {
+                    Text = "Datei als Markdown (.md) in Downloads exportieren",
+                    Icon = new FontIcon { Glyph = "\uE896" }
+                };
+                exportMarkdownItem.Click += (_, _) => _ = ExportPathAsMarkdownCloneAsync(fullPath, isFolder: false);
+                flyout.Items.Add(exportMarkdownItem);
 
                 flyout.Items.Add(new MenuFlyoutSeparator());
 
@@ -2798,6 +2829,85 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async Task ExportPathAsMarkdownCloneAsync(string sourcePath, bool isFolder, MarkdownExportMode mode = MarkdownExportMode.FullCodeAndConfig)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(sourcePath) || (!isFolder && !File.Exists(sourcePath)) || (isFolder && !Directory.Exists(sourcePath)))
+            {
+                ShowNotice("Export fehlgeschlagen", "Der angegebene Pfad existiert nicht oder ist ungültig.", InfoBarSeverity.Error);
+                return;
+            }
+
+            string itemName = Path.GetFileName(sourcePath);
+            if (string.IsNullOrEmpty(itemName) && isFolder)
+            {
+                itemName = new DirectoryInfo(sourcePath).Name;
+            }
+
+            string downloadsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+
+            if (!isFolder)
+            {
+                // Einzelne Datei als .md
+                if (MarkdownCloneHelper.IsBinaryFile(sourcePath))
+                {
+                    ShowNotice("Export nicht möglich", $"Die Datei '{itemName}' ist eine Binärdatei (.pdf, .png, .db etc.) und kann nicht als Markdown exportiert werden.", InfoBarSeverity.Warning);
+                    return;
+                }
+
+                ShowNotice("Export wird erstellt", $"Exportiere '{itemName}' als Markdown...", InfoBarSeverity.Informational);
+
+                var fileResult = await Task.Run(() => MarkdownCloneHelper.ExportSingleFile(sourcePath, downloadsDir));
+
+                ShowNotice("Datei exportiert", $"'{fileResult.fileName}' in Downloads gespeichert ({fileResult.sizeMb:F2} MB).", InfoBarSeverity.Success);
+                return;
+            }
+
+            // Ordner-Export
+            string modeLabel = mode == MarkdownExportMode.KnowledgeBaseOnly
+                ? "Wissensdatenbank"
+                : "Ordner-Klon";
+
+            ShowNotice($"{modeLabel} wird erstellt", $"Exportiere '{itemName}' als Markdown...", InfoBarSeverity.Informational);
+
+            var result = await Task.Run(() => MarkdownCloneHelper.ExportDirectory(sourcePath, downloadsDir, mode, itemName));
+
+            if (result.FileCount == 0)
+            {
+                string emptyMsg = mode == MarkdownExportMode.KnowledgeBaseOnly
+                    ? $"Im Ordner '{itemName}' wurden keine Markdown- oder Textdokumente gefunden."
+                    : $"Im Ordner '{itemName}' wurden keine exportierbaren Quellcode-Dateien gefunden.";
+                ShowNotice("Keine Dateien exportiert", emptyMsg, InfoBarSeverity.Warning);
+                return;
+            }
+
+            double totalMb = result.Files.Sum(f => f.SizeMb);
+            string binNote = result.ExcludedBinaryCount > 0 && mode == MarkdownExportMode.FullCodeAndConfig
+                ? $" ({result.ExcludedBinaryCount} Binärdateien ausgeschlossen)"
+                : "";
+
+            if (result.PartsCount > 1)
+            {
+                ShowNotice($"{modeLabel} in {result.PartsCount} Parts aufgeteilt",
+                    $"{result.FileCount} Dateien in {result.PartsCount} Parts im Ordner 'Downloads/{result.FolderName}' gespeichert ({totalMb:F2} MB){binNote}.",
+                    InfoBarSeverity.Success);
+            }
+            else
+            {
+                var single = result.Files.FirstOrDefault();
+                ShowNotice($"{modeLabel} erfolgreich erstellt",
+                    $"{result.FileCount} Dateien als '{single.FileName}' im Ordner 'Downloads/{result.FolderName}' gespeichert ({single.SizeMb:F2} MB){binNote}.",
+                    InfoBarSeverity.Success);
+            }
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"ExportPathAsMarkdownClone error: {ex.Message}");
+            ShowNotice("Fehler beim Exportieren", $"Der Export konnte nicht erstellt werden: {ex.Message}", InfoBarSeverity.Error);
+        }
+    }
+
     private static async Task OpenUrlInDefaultBrowserAsync(string url)
     {
         if (string.IsNullOrWhiteSpace(url)) return;
@@ -2807,4 +2917,6 @@ public sealed partial class MainWindow : Window
         await Task.CompletedTask;
     }
 }
+
+
 
