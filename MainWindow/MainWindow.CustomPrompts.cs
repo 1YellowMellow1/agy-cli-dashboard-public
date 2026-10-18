@@ -1,6 +1,7 @@
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using System;
@@ -563,13 +564,14 @@ public sealed partial class MainWindow : Window
         if (PnlRareAuditCardsList == null) return;
         PnlRareAuditCardsList.Children.Clear();
 
-        var rareAudits = new (string Name, string Badge, string Color, string Subtitle, string Prompt, string? MaintenanceKey, string TabTitle)[]
+        var rareAudits = new (string Name, string Badge, string Color, string Subtitle, string ModelRecommendation, string Prompt, string? MaintenanceKey, string TabTitle)[]
         {
             (
                 "Refactoring-Analyse",
                 "Architektur",
                 "#06B6D4",
                 "Prüft God-Classes, Kopplung, Performance & Wartbarkeit nach Nutzen vs. Risiko",
+                "Claude Opus 5.5 (High)",
                 RefactoringAuditPromptText,
                 "refactoring_audit",
                 "Refactoring-Analyse"
@@ -579,6 +581,7 @@ public sealed partial class MainWindow : Window
                 "Vereinfachung",
                 "#8B5CF6",
                 "Beseitigt Overengineering, überflüssige Wrapper und Rube-Goldberg-Logik",
+                "Gemini 4 Argon (High)",
                 SimplifyPromptText,
                 "simplify_audit",
                 "KISS-Audit"
@@ -588,6 +591,7 @@ public sealed partial class MainWindow : Window
                 "Defensiv-Check",
                 "#F43F5E",
                 "Tiefen-Scan auf Race Conditions, Null-Checks, Memory-Leaks & Grenzwerte",
+                "Gemini 4 Argon (High)",
                 ZeroBugPromptText,
                 "zero_bug_audit",
                 "Zero-Bug-Audit"
@@ -597,6 +601,7 @@ public sealed partial class MainWindow : Window
                 "Stresstest",
                 "#F59E0B",
                 "Multi-Agenten Real-User-Simulation & Co-Browser Chaos-Auditing",
+                "Gemini 3.8 Flash (High)",
                 DauTestPromptText,
                 "dau_test",
                 "DAU-Simulationstest"
@@ -613,7 +618,7 @@ public sealed partial class MainWindow : Window
                 CornerRadius = new CornerRadius(8),
                 Padding = new Thickness(10, 8, 10, 8)
             };
-            ToolTipService.SetToolTip(cardBorder, $"{audit.Name}: {audit.Subtitle}\n(Klick: Sofort im Terminal starten oder an bestehenden Text im Eingabefeld anhängen)");
+            ToolTipService.SetToolTip(cardBorder, $"{audit.Name} · Empfehlung: {audit.ModelRecommendation}\n{audit.Subtitle}\n(Klick: Sofort im Terminal starten oder an bestehenden Text im Eingabefeld anhängen)");
 
             var cardGrid = new Grid();
             cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -635,13 +640,23 @@ public sealed partial class MainWindow : Window
             headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var txtAuditName = new TextBlock
             {
-                Text = audit.Name,
                 FontSize = 13,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextPrimary"],
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis
             };
+            txtAuditName.Inlines.Add(new Run
+            {
+                Text = audit.Name,
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextPrimary"]
+            });
+            txtAuditName.Inlines.Add(new Run
+            {
+                Text = $" · {audit.ModelRecommendation}",
+                FontSize = 11,
+                FontWeight = Microsoft.UI.Text.FontWeights.Normal,
+                Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextMuted"]
+            });
             Grid.SetColumn(txtAuditName, 0);
             headerRow.Children.Add(txtAuditName);
 

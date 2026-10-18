@@ -245,10 +245,11 @@ public static class MarkdownCloneHelper
         CollectFiles(sourcePath);
         allFiles.Sort(StringComparer.OrdinalIgnoreCase);
 
-        // NotebookLM Best-Practice: Max ~1.8 MB UTF-8 Text pro Datei (ca. 250k Wörter) für Code-Archive.
-        // Für KI-Wissensdatenbanken (KnowledgeBaseOnly) jedoch max 30 KB (~30.000 Bytes, ca. 400-500 Zeilen),
-        // da NotebookLM beim Chat-Retrieval größere Dokumente im Chat-Kontext abschneidet.
-        int maxPartSizeBytes = mode == MarkdownExportMode.KnowledgeBaseOnly ? 30_000 : 1_800_000;
+        // Google NotebookLM / Gemini Notebook Spezifikation: Max. 500.000 Wörter / 200 MB pro Datei.
+        // Bei reinem UTF-8-Text entsprechen 2,0 MB rund 280.000 bis 350.000 Wörtern.
+        // Damit bleibt der Export garantiert sicher unter der harten Google-Wortgrenze und exportiert
+        // typische Wissensdatenbanken komplett an einem Stück als 1 einzige saubere Datei.
+        int maxPartSizeBytes = mode == MarkdownExportMode.KnowledgeBaseOnly ? 2_000_000 : 1_800_000;
 
         var fileChunks = new List<(string RelPath, string Ext, string Lang, int Lines, string Content, int ApproxBytes)>();
         foreach (var file in allFiles)
@@ -348,7 +349,7 @@ public static class MarkdownCloneHelper
             }
             sb.AppendLine();
             sb.AppendLine("> [!NOTE]");
-            string noteLimit = mode == MarkdownExportMode.KnowledgeBaseOnly ? "<= 30 KB (Retrieval-Optimierung für Chat)" : "<= 1.8 MB";
+            string noteLimit = mode == MarkdownExportMode.KnowledgeBaseOnly ? "<= 2.0 MB (unter 500k Wörter für Gemini Notebook)" : "<= 1.8 MB";
             sb.AppendLine($"> Optimiert für **Google NotebookLM** und LLM-Codeanalysen (Aufteilung in Parts {noteLimit}).");
             sb.AppendLine();
             sb.AppendLine("---");
@@ -408,7 +409,7 @@ public static class MarkdownCloneHelper
         };
     }
 
-    public static (string fileName, double sizeMb) ExportSingleFile(string sourceFilePath, string targetBaseDir)
+    public static MarkdownCloneResult ExportSingleFile(string sourceFilePath, string targetBaseDir, MarkdownExportMode mode = MarkdownExportMode.FullCodeAndConfig)
     {
         if (string.IsNullOrWhiteSpace(sourceFilePath) || !File.Exists(sourceFilePath))
         {
@@ -421,48 +422,150 @@ public static class MarkdownCloneHelper
         }
 
         string itemName = Path.GetFileName(sourceFilePath);
+        string fileBaseName = Path.GetFileNameWithoutExtension(sourceFilePath);
         string timestamp = DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss");
         string ext = Path.GetExtension(sourceFilePath);
         string lang = TextExtensions.TryGetValue(ext, out var l) ? l : "";
-        string content = File.ReadAllText(sourceFilePath, Encoding.UTF8);
-        int lines = content.Split('\n').Length;
+        string rawContent = File.ReadAllText(sourceFilePath, Encoding.UTF8);
 
-        string targetFileName = $"{Path.GetFileNameWithoutExtension(sourceFilePath)}_{timestamp}.md";
-        string targetFilePath = Path.Combine(targetBaseDir, targetFileName);
+        int maxPartSizeBytes = mode == MarkdownExportMode.KnowledgeBaseOnly ? 2_000_000 : 1_800_000;
+        int rawByteCount = Encoding.UTF8.GetByteCount(rawContent);
 
-        var sb = new StringBuilder();
-        sb.AppendLine($"# Datei-Export: {itemName}");
-        sb.AppendLine($"**Dateipfad:** `{sourceFilePath}`  ");
-        sb.AppendLine($"**Exportiert am:** {DateTime.Now:dd.MM.yyyy HH:mm:ss} Uhr  ");
-        sb.AppendLine($"**Zeilen:** {lines}  ");
-        sb.AppendLine();
-        sb.AppendLine("> [!NOTE]");
-        sb.AppendLine("> Optimiert für **Google NotebookLM** und LLM-Codeanalysen.");
-        sb.AppendLine();
-        sb.AppendLine("---");
-        sb.AppendLine();
-        sb.AppendLine($"## File: {itemName}");
-        if (lang == "markdown")
+        // Einzeldateien bis 2.0 MB / 1.8 MB immer unzerstückelt als 1 saubere Datei exportieren
+        if (rawByteCount <= maxPartSizeBytes)
         {
-            sb.AppendLine($"> **Pfad:** `{itemName}` | **Umfang:** {lines} Zeilen");
-            sb.AppendLine();
-            sb.AppendLine(content);
-            sb.AppendLine();
-            sb.AppendLine("---");
-        }
-        else
-        {
-            sb.AppendLine($"> **Sprache:** `{lang}` | **Umfang:** {lines} Zeilen");
-            sb.AppendLine();
-            string fence = GetAdaptiveFence(content);
-            sb.AppendLine($"{fence}{lang}");
-            sb.AppendLine(content);
-            sb.AppendLine(fence);
+            string targetFileName = $"{fileBaseName}_{timestamp}.md";
+            string targetFilePath = Path.Combine(targetBaseDir, targetFileName);
+
+            string finalOutput;
+            if (mode == MarkdownExportMode.KnowledgeBaseOnly || lang == "markdown")
+            {
+                // Für NotebookLM und Markdown-Dateien: Direkter, nativer Markdown-Inhalt ohne Codeblock-Fences
+                finalOutput = rawContent;
+            }
+            else
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine($"# Datei-Export: {itemName}");
+                sb.AppendLine($"**Dateipfad:** `{sourceFilePath}`  ");
+                sb.AppendLine($"**Exportiert am:** {DateTime.Now:dd.MM.yyyy HH:mm:ss} Uhr  ");
+                sb.AppendLine($"**Zeilen:** {rawContent.Split('\n').Length}  ");
+                sb.AppendLine();
+                sb.AppendLine("> [!NOTE]");
+                sb.AppendLine("> Optimiert für **Google NotebookLM** und LLM-Codeanalysen.");
+                sb.AppendLine();
+                sb.AppendLine("---");
+                sb.AppendLine();
+                sb.AppendLine($"## File: {itemName}");
+                sb.AppendLine($"> **Sprache:** `{lang}` | **Umfang:** {rawContent.Split('\n').Length} Zeilen");
+                sb.AppendLine();
+                string fence = GetAdaptiveFence(rawContent);
+                sb.AppendLine($"{fence}{lang}");
+                sb.AppendLine(rawContent);
+                sb.AppendLine(fence);
+                finalOutput = sb.ToString();
+            }
+
+            File.WriteAllText(targetFilePath, finalOutput, Encoding.UTF8);
+            var fi = new FileInfo(targetFilePath);
+            return new MarkdownCloneResult
+            {
+                FileCount = 1,
+                PartsCount = 1,
+                FolderName = "Downloads",
+                ExportFolder = targetBaseDir,
+                Files = new List<(string FileName, double SizeMb)> { (targetFileName, fi.Length / (1024.0 * 1024.0)) },
+                ExcludedBinaryCount = 0
+            };
         }
 
-        File.WriteAllText(targetFilePath, sb.ToString(), Encoding.UTF8);
-        var fi = new FileInfo(targetFilePath);
-        return (targetFileName, fi.Length / (1024.0 * 1024.0));
+        // Falls eine Einzeldatei tatsächlich größer als 2 MB sein sollte (extrem selten bei Text),
+        // wird sie erst dann an Absatzgrenzen geteilt:
+        string exportFolder = Path.Combine(targetBaseDir, $"{fileBaseName}_Export_{timestamp}");
+        if (!Directory.Exists(exportFolder))
+        {
+            Directory.CreateDirectory(exportFolder);
+        }
+
+        var lines = rawContent.Split('\n');
+        var parts = new List<List<string>>();
+        var currentPartLines = new List<string>();
+        int currentPartBytes = 0;
+
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string line = lines[i];
+            int lineBytes = Encoding.UTF8.GetByteCount(line) + 1;
+
+            if (currentPartLines.Count > 0 && (currentPartBytes + lineBytes) > maxPartSizeBytes)
+            {
+                parts.Add(currentPartLines);
+                currentPartLines = new List<string>();
+                currentPartBytes = 0;
+            }
+
+            currentPartLines.Add(line);
+            currentPartBytes += lineBytes;
+        }
+
+        if (currentPartLines.Count > 0)
+        {
+            parts.Add(currentPartLines);
+        }
+
+        int totalParts = parts.Count;
+        var writtenFiles = new List<(string FileName, double SizeMb)>();
+
+        for (int p = 0; p < totalParts; p++)
+        {
+            int partIndex = p + 1;
+            string partFileName = $"{fileBaseName}_Part{partIndex}_{timestamp}.md";
+            string partFilePath = Path.Combine(exportFolder, partFileName);
+
+            var partContent = string.Join('\n', parts[p]);
+            string finalPartOutput;
+
+            if (mode == MarkdownExportMode.KnowledgeBaseOnly || lang == "markdown")
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine($"# {itemName} (Teil {partIndex} von {totalParts})");
+                sb.AppendLine();
+                sb.AppendLine(partContent);
+                finalPartOutput = sb.ToString();
+            }
+            else
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine($"# Datei-Export: {itemName} (Teil {partIndex} von {totalParts})");
+                sb.AppendLine($"**Dateipfad:** `{sourceFilePath}`  ");
+                sb.AppendLine($"**Exportiert am:** {DateTime.Now:dd.MM.yyyy HH:mm:ss} Uhr  ");
+                sb.AppendLine();
+                sb.AppendLine("---");
+                sb.AppendLine();
+                sb.AppendLine($"## File: {itemName} (Teil {partIndex})");
+                sb.AppendLine($"> **Sprache:** `{lang}`");
+                sb.AppendLine();
+                string fence = GetAdaptiveFence(partContent);
+                sb.AppendLine($"{fence}{lang}");
+                sb.AppendLine(partContent);
+                sb.AppendLine(fence);
+                finalPartOutput = sb.ToString();
+            }
+
+            File.WriteAllText(partFilePath, finalPartOutput, Encoding.UTF8);
+            var fi = new FileInfo(partFilePath);
+            writtenFiles.Add((partFileName, fi.Length / (1024.0 * 1024.0)));
+        }
+
+        return new MarkdownCloneResult
+        {
+            FileCount = 1,
+            PartsCount = totalParts,
+            FolderName = Path.GetFileName(exportFolder),
+            ExportFolder = exportFolder,
+            Files = writtenFiles,
+            ExcludedBinaryCount = 0
+        };
     }
 
     public static string GetAdaptiveFence(string content)

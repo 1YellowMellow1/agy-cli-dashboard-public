@@ -1247,13 +1247,26 @@ public sealed partial class MainWindow : Window
                 copyAbsPathItem.Click += (_, _) => CopyFilePathToClipboard(fullPath, isRelative: false);
                 flyout.Items.Add(copyAbsPathItem);
 
-                var exportMarkdownItem = new MenuFlyoutItem
+                var exportMarkdownSubItem = new MenuFlyoutSubItem
                 {
-                    Text = "Datei als Markdown (.md) in Downloads exportieren",
+                    Text = "Datei als Markdown (.md) exportieren",
                     Icon = new FontIcon { Glyph = "\uE896" }
                 };
-                exportMarkdownItem.Click += (_, _) => _ = ExportPathAsMarkdownCloneAsync(fullPath, isFolder: false);
-                flyout.Items.Add(exportMarkdownItem);
+                var exportFileFullItem = new MenuFlyoutItem
+                {
+                    Text = "Vollständiger Klon (Code & Konfiguration)",
+                    Icon = new FontIcon { Glyph = "\uE943" }
+                };
+                exportFileFullItem.Click += (_, _) => _ = ExportPathAsMarkdownCloneAsync(fullPath, isFolder: false, mode: MarkdownExportMode.FullCodeAndConfig);
+                var exportFileKnowledgeItem = new MenuFlyoutItem
+                {
+                    Text = "KI-Wissensdatenbank (NotebookLM / Sprache)",
+                    Icon = new FontIcon { Glyph = "\uE82D" }
+                };
+                exportFileKnowledgeItem.Click += (_, _) => _ = ExportPathAsMarkdownCloneAsync(fullPath, isFolder: false, mode: MarkdownExportMode.KnowledgeBaseOnly);
+                exportMarkdownSubItem.Items.Add(exportFileFullItem);
+                exportMarkdownSubItem.Items.Add(exportFileKnowledgeItem);
+                flyout.Items.Add(exportMarkdownSubItem);
 
                 flyout.Items.Add(new MenuFlyoutSeparator());
 
@@ -2856,11 +2869,23 @@ public sealed partial class MainWindow : Window
                     return;
                 }
 
-                ShowNotice("Export wird erstellt", $"Exportiere '{itemName}' als Markdown...", InfoBarSeverity.Informational);
+                string singleModeLabel = mode == MarkdownExportMode.KnowledgeBaseOnly ? "Wissensdatei (NotebookLM)" : "Datei";
+                ShowNotice("Export wird erstellt", $"Exportiere '{itemName}' als Markdown ({singleModeLabel})...", InfoBarSeverity.Informational);
 
-                var fileResult = await Task.Run(() => MarkdownCloneHelper.ExportSingleFile(sourcePath, downloadsDir));
+                var fileResult = await Task.Run(() => MarkdownCloneHelper.ExportSingleFile(sourcePath, downloadsDir, mode));
 
-                ShowNotice("Datei exportiert", $"'{fileResult.fileName}' in Downloads gespeichert ({fileResult.sizeMb:F2} MB).", InfoBarSeverity.Success);
+                if (fileResult.PartsCount > 1)
+                {
+                    double singleTotalMb = fileResult.Files.Sum(f => f.SizeMb);
+                    ShowNotice($"{singleModeLabel} in {fileResult.PartsCount} Parts aufgeteilt",
+                        $"Datei '{itemName}' wurde wegen des 2,0-MB-Limits in {fileResult.PartsCount} Parts im Ordner 'Downloads/{fileResult.FolderName}' gespeichert ({singleTotalMb:F2} MB).",
+                        InfoBarSeverity.Success);
+                }
+                else
+                {
+                    var single = fileResult.Files.FirstOrDefault();
+                    ShowNotice("Datei exportiert", $"'{single.FileName}' in Downloads gespeichert ({single.SizeMb:F2} MB).", InfoBarSeverity.Success);
+                }
                 return;
             }
 

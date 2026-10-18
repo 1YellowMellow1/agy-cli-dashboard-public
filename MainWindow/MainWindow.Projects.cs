@@ -140,21 +140,37 @@ public sealed partial class MainWindow : Window
 
     private void UpdateActiveTabContent()
     {
-        FilterChatsBySelectedProject();
+        string activeTab = _uiStates.LastActiveTab ?? "chats";
+        if (activeTab == "todos") activeTab = "notes";
 
         string selectedProject = GetSelectedProjectName();
         bool isGlobal = string.IsNullOrWhiteSpace(selectedProject) || selectedProject.Contains("Global") || selectedProject.Equals("all", StringComparison.OrdinalIgnoreCase);
         string projectPath = isGlobal ? string.Empty : Path.Combine(_projectSettings.BaseFolder, selectedProject);
 
-        if (string.Equals(_uiStates.LastActiveTab, "prompts", StringComparison.OrdinalIgnoreCase))
+        switch (activeTab.ToLowerInvariant())
         {
-            UpdatePromptsTab();
+            case "chats":
+                FilterChatsBySelectedProject();
+                break;
+            case "prompts":
+                UpdatePromptsTab();
+                break;
+            case "files":
+                UpdateFilesTab(isGlobal, projectPath, selectedProject);
+                break;
+            case "docs":
+                UpdateDocsTab(isGlobal, projectPath, selectedProject);
+                break;
+            case "git":
+                UpdateGitTab(isGlobal, projectPath);
+                break;
+            case "notes":
+                UpdateNotesTab(isGlobal, projectPath, selectedProject);
+                break;
+            default:
+                FilterChatsBySelectedProject();
+                break;
         }
-
-        UpdateFilesTab(isGlobal, projectPath, selectedProject);
-        UpdateDocsTab(isGlobal, projectPath, selectedProject);
-        UpdateGitTab(isGlobal, projectPath);
-        UpdateNotesTab(isGlobal, projectPath, selectedProject);
     }
 
     private void BtnCloseInlineSettings_Click(object sender, RoutedEventArgs e)
