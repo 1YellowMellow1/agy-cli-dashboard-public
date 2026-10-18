@@ -216,8 +216,9 @@ public sealed partial class MainWindow : Window
             if (firstPrompt == null || string.IsNullOrWhiteSpace(firstPrompt.Prompt))
             {
                 string currentProject = GetEffectiveProjectName();
-                ShowNotice("Kein Custom Prompt", $"Für '{currentProject}' ist noch kein Prompt definiert. Im geöffneten Menü kannst du sofort einen anlegen.", InfoBarSeverity.Informational);
-                ShowCustomPromptEditorPanel();
+                ShowNotice("Kein Custom Prompt", $"Für '{currentProject}' ist noch kein Prompt definiert. In der Vorlagen-Sidebar kannst du sofort einen anlegen.", InfoBarSeverity.Informational);
+                OpenCustomPromptsSidebarTemplates();
+                OpenPromptEditorForm(-1);
             }
             else
             {
@@ -237,7 +238,7 @@ public sealed partial class MainWindow : Window
     private void BtnCustomPrompt_RightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         TelemetryLogger.Log($"[RightClick Trace] {nameof(BtnCustomPrompt_RightTapped)} triggered.");
-        ShowCustomPromptEditorPanel();
+        OpenCustomPromptsSidebarTemplates();
         e.Handled = true;
     }
 
@@ -286,9 +287,8 @@ public sealed partial class MainWindow : Window
 
     public void SyncCustomPromptEditorPanel(bool force = false)
     {
-        bool isOverlayVisible = PnlCustomPromptEditor != null && PnlCustomPromptEditor.Visibility == Visibility.Visible;
         bool isSidebarVisible = UcPromptsSidebar != null && UcPromptsSidebar.Visibility == Visibility.Visible;
-        if (!isOverlayVisible && !isSidebarVisible && !force)
+        if (!isSidebarVisible && !force)
         {
             return;
         }
@@ -301,15 +301,6 @@ public sealed partial class MainWindow : Window
 
         _currentCustomPromptProject = currentProject;
         LoadProjectCustomPrompts();
-
-        if (TxtCustomPromptProjectBadge != null)
-        {
-            TxtCustomPromptProjectBadge.Text = currentProject;
-        }
-        if (TxtCustomPromptPanelTitle != null)
-        {
-            TxtCustomPromptPanelTitle.Text = "CUSTOM PROMPTS";
-        }
 
         ProjectCustomPromptsData? data = null;
         if (_projectCustomPrompts.TryGetValue(currentProject, out var directData) && directData != null && directData.Items.Count > 0)
@@ -340,26 +331,26 @@ public sealed partial class MainWindow : Window
             };
         }
 
-        // Switch to List View by default on project sync/open
-        if (PnlCustomPromptListView != null) PnlCustomPromptListView.Visibility = Visibility.Visible;
-        if (PnlCustomPromptFormView != null) PnlCustomPromptFormView.Visibility = Visibility.Collapsed;
-
+        UcPromptsSidebar?.HideFormView();
         RenderCustomPromptCardsList();
+    }
+
+    public void OpenCustomPromptsSidebarTemplates()
+    {
+        if (!_isSidebarVisible)
+        {
+            _isSidebarVisible = true;
+            ApplySidebarWidth();
+        }
+
+        SelectSidebarTab("prompts");
+        UcPromptsSidebar?.SwitchToTemplatesMode();
+        SyncCustomPromptEditorPanel(force: true);
     }
 
     private void ShowCustomPromptEditorPanel()
     {
-        // Hide conflicting full-sidebar panels
-        if (UcModelPicker != null) UcModelPicker.Visibility = Visibility.Collapsed;
-        if (UcTerminalShortcuts != null) UcTerminalShortcuts.Visibility = Visibility.Collapsed;
-        if (PnlSystemCheckPanel != null) PnlSystemCheckPanel.Visibility = Visibility.Collapsed;
-
-        if (PnlCustomPromptEditor != null)
-        {
-            PnlCustomPromptEditor.Visibility = Visibility.Visible;
-        }
-
-        SyncCustomPromptEditorPanel(force: true);
+        OpenCustomPromptsSidebarTemplates();
     }
 
     private void RenderCustomPromptCardsList()
@@ -372,22 +363,6 @@ public sealed partial class MainWindow : Window
         UcPromptsSidebar?.SetTemplatesCount(itemCount);
 
         if (_currentEditingProjectData == null) return;
-
-        if (PnlCustomPromptCardsList != null)
-        {
-            PnlCustomPromptCardsList.Children.Clear();
-            if (itemCount == 0)
-            {
-                PnlCustomPromptCardsList.Children.Add(CreateCustomPromptEmptyStateBorder(currentProj));
-            }
-            else
-            {
-                for (int i = 0; i < itemCount; i++)
-                {
-                    PnlCustomPromptCardsList.Children.Add(CreateCustomPromptCardItem(_currentEditingProjectData.Items[i], i));
-                }
-            }
-        }
 
         if (UcPromptsSidebar?.CustomPromptCardsPanel != null)
         {
@@ -538,7 +513,6 @@ public sealed partial class MainWindow : Window
         };
         editBtn.Click += (s, e) =>
         {
-            ShowCustomPromptEditorPanel();
             OpenPromptEditorForm(itemIndex);
         };
 
@@ -602,8 +576,8 @@ public sealed partial class MainWindow : Window
                 "Architektur",
                 "#06B6D4",
                 "Prüft God-Classes, Kopplung, Performance & Wartbarkeit nach Nutzen vs. Risiko",
-                "Claude Opus 5.5 (High) / Gemini 4 Argon (High)",
-                "claude-opus-5-5-high",
+                "Gemini 4 Argon (High)",
+                "gemini-4-argon-high",
                 RefactoringAuditPromptText,
                 "refactoring_audit",
                 "Refactoring-Analyse"
@@ -642,15 +616,6 @@ public sealed partial class MainWindow : Window
                 "DAU-Simulationstest"
             )
         };
-
-        if (PnlRareAuditCardsList != null)
-        {
-            PnlRareAuditCardsList.Children.Clear();
-            foreach (var audit in rareAudits)
-            {
-                PnlRareAuditCardsList.Children.Add(CreateRareAuditCardBorder(audit));
-            }
-        }
 
         if (UcPromptsSidebar?.RareAuditCardsPanel != null)
         {
@@ -784,6 +749,7 @@ public sealed partial class MainWindow : Window
             {
                 RecordProjectMaintenanceTimestamp(GetCurrentTargetProjectForMaintenance(), maintenanceKey);
             }
+            _pendingAuditOneShotSlug = oneShotModelSlug;
             ExecuteSpecificCustomPrompt(promptText);
         }
     }
@@ -839,35 +805,27 @@ public sealed partial class MainWindow : Window
         _editingCustomPromptIndex = index;
         string currentProj = GetEffectiveProjectName();
 
-        if (PnlCustomPromptListView != null) PnlCustomPromptListView.Visibility = Visibility.Collapsed;
-        if (PnlCustomPromptFormView != null) PnlCustomPromptFormView.Visibility = Visibility.Visible;
-
         if (index < 0 || _currentEditingProjectData == null || index >= _currentEditingProjectData.Items.Count)
         {
-            if (TxtCustomPromptPanelTitle != null) TxtCustomPromptPanelTitle.Text = "NEUER PROMPT";
-            if (TxtCustomPromptName != null) TxtCustomPromptName.Text = $"Prompt {(_currentEditingProjectData?.Items.Count ?? 0) + 1}";
+            string defaultName = $"Prompt {(_currentEditingProjectData?.Items.Count ?? 0) + 1}";
             _selectedEditingColorHex = PromptColorPalette[(_currentEditingProjectData?.Items.Count ?? 0) % PromptColorPalette.Length].Hex;
-            if (TxtCustomPromptInput != null) TxtCustomPromptInput.Text = "";
+            UcPromptsSidebar?.ShowFormView(isNew: true, defaultName, "", _selectedEditingColorHex);
         }
         else
         {
-            if (TxtCustomPromptPanelTitle != null) TxtCustomPromptPanelTitle.Text = "PROMPT BEARBEITEN";
             var item = _currentEditingProjectData.Items[index];
-            if (TxtCustomPromptName != null) TxtCustomPromptName.Text = item.Name;
             _selectedEditingColorHex = item.Color;
-            if (TxtCustomPromptInput != null) TxtCustomPromptInput.Text = item.Prompt;
+            UcPromptsSidebar?.ShowFormView(isNew: false, item.Name, item.Prompt, item.Color);
         }
 
         RenderColorPalette(_selectedEditingColorHex);
-
-        TxtCustomPromptName?.Focus(FocusState.Programmatic);
-        TxtCustomPromptName?.SelectAll();
     }
 
     private void RenderColorPalette(string selectedHex)
     {
-        if (PnlColorPalette == null) return;
-        PnlColorPalette.Children.Clear();
+        var panel = UcPromptsSidebar?.ColorPalettePanel;
+        if (panel == null) return;
+        panel.Children.Clear();
 
         foreach (var (hex, name) in PromptColorPalette)
         {
@@ -906,15 +864,13 @@ public sealed partial class MainWindow : Window
                 RenderColorPalette(targetHex);
             };
 
-            PnlColorPalette.Children.Add(colorBtn);
+            panel.Children.Add(colorBtn);
         }
     }
 
     private void BtnBackToPromptList_Click(object sender, RoutedEventArgs e)
     {
-        if (PnlCustomPromptFormView != null) PnlCustomPromptFormView.Visibility = Visibility.Collapsed;
-        if (PnlCustomPromptListView != null) PnlCustomPromptListView.Visibility = Visibility.Visible;
-        if (TxtCustomPromptPanelTitle != null) TxtCustomPromptPanelTitle.Text = "CUSTOM PROMPTS";
+        UcPromptsSidebar?.HideFormView();
         RenderCustomPromptCardsList();
     }
 
@@ -926,8 +882,8 @@ public sealed partial class MainWindow : Window
     private void ExecuteSaveCustomPromptForm()
     {
         string currentProject = GetEffectiveProjectName();
-        string name = TxtCustomPromptName?.Text.Trim() ?? "";
-        string prompt = TxtCustomPromptInput?.Text.Trim() ?? "";
+        string name = UcPromptsSidebar?.PromptNameInput?.Text.Trim() ?? "";
+        string prompt = UcPromptsSidebar?.PromptContentInput?.Text.Trim() ?? "";
 
         if (string.IsNullOrWhiteSpace(name)) name = "Custom Prompt";
 
@@ -959,7 +915,8 @@ public sealed partial class MainWindow : Window
         UpdateCustomPromptButtonToolTip();
         UpdateModeButtonVisuals();
 
-        BtnBackToPromptList_Click(this, new RoutedEventArgs());
+        UcPromptsSidebar?.HideFormView();
+        RenderCustomPromptCardsList();
         ShowNotice("Custom Prompt gespeichert", $"Prompt '{name}' für '{currentProject}' erfolgreich gesichert.", InfoBarSeverity.Success);
     }
 
@@ -981,53 +938,20 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void HideCustomPromptEditorPanel()
-    {
-        if (PnlCustomPromptEditor != null)
-        {
-            PnlCustomPromptEditor.Visibility = Visibility.Collapsed;
-        }
-        _currentCustomPromptProject = string.Empty;
-    }
-
-    private void BtnCloseCustomPromptPanel_Click(object sender, RoutedEventArgs e)
-    {
-        HideCustomPromptEditorPanel();
-    }
-
-    private void TxtCustomPromptInput_KeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key == Windows.System.VirtualKey.Enter)
-        {
-            var ctrlState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control);
-            if (ctrlState.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
-            {
-                e.Handled = true;
-                ExecuteSaveCustomPromptForm();
-            }
-        }
-        else if (e.Key == Windows.System.VirtualKey.Escape)
-        {
-            e.Handled = true;
-            BtnBackToPromptList_Click(this, new RoutedEventArgs());
-        }
-    }
-
     public void UpdateCustomPromptButtonToolTip()
     {
         if (BtnCustomPrompt == null) return;
         string currentProject = GetEffectiveProjectName();
         var firstPrompt = GetFirstCustomPrompt();
 
-        if ((PnlCustomPromptEditor != null && PnlCustomPromptEditor.Visibility == Visibility.Visible) ||
-            (UcPromptsSidebar != null && UcPromptsSidebar.Visibility == Visibility.Visible))
+        if (UcPromptsSidebar != null && UcPromptsSidebar.Visibility == Visibility.Visible)
         {
             SyncCustomPromptEditorPanel(force: false);
         }
 
         if (firstPrompt == null || string.IsNullOrWhiteSpace(firstPrompt.Prompt))
         {
-            ToolTipService.SetToolTip(BtnCustomPrompt, $"Custom Prompt ({currentProject}): [Noch nicht definiert] (Klick: Ausführen / Einfügen | Rechtsklick: Buttons verwalten)");
+            ToolTipService.SetToolTip(BtnCustomPrompt, $"Custom Prompt ({currentProject}): [Noch nicht definiert] (Klick: Vorlagen-Sidebar öffnen | Rechtsklick: Buttons verwalten)");
         }
         else
         {

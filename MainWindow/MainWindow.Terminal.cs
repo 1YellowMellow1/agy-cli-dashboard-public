@@ -1,4 +1,4 @@
-﻿using Microsoft.UI.Input;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -1518,11 +1518,6 @@ public sealed partial class MainWindow : Window
         if (PnlSystemCheckPanel != null) PnlSystemCheckPanel.Visibility = Visibility.Collapsed;
 
         // Forciertes Live-Update für geöffnete Sidebar-Panels bei Tabwechsel
-        if (PnlCustomPromptEditor != null && PnlCustomPromptEditor.Visibility == Visibility.Visible)
-        {
-            SyncCustomPromptEditorPanel(force: true);
-        }
-
         if (string.Equals(_uiStates.LastActiveTab, "prompts", StringComparison.OrdinalIgnoreCase))
         {
             UpdatePromptsTab(force: true);

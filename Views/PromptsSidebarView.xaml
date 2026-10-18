@@ -24,11 +24,11 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <TextBlock x:Name="TxtPromptsHeader" Grid.Column="0" Style="{StaticResource AgySidebarSectionHeaderStyle}" Text="PROMPT-VORLAGEN" />
+                <TextBlock x:Name="TxtPromptsHeader" Grid.Column="0" Style="{StaticResource AgySidebarSectionHeaderStyle}" Text="CHAT-PROMPTS" />
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <Border Background="{StaticResource AgyAccentSubtle}" CornerRadius="10" Padding="7,2" VerticalAlignment="Center">
-                        <TextBlock x:Name="TxtPromptCount" Text="0 Vorlagen" FontSize="{StaticResource AgyFontSizeMicro}" FontWeight="SemiBold" Foreground="{StaticResource AgyAccent}" />
+                        <TextBlock x:Name="TxtPromptCount" Text="0 Prompts" FontSize="{StaticResource AgyFontSizeMicro}" FontWeight="SemiBold" Foreground="{StaticResource AgyAccent}" />
                     </Border>
                     <Button x:Name="BtnRefreshPrompts" Style="{StaticResource AgyGhostButtonStyle}" Click="BtnRefresh_Click" Width="26" Height="26" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusSm}" HorizontalAlignment="Right" ToolTipService.ToolTip="Ansicht neu laden">
                         <ImageIcon Source="ms-appx:///Assets/Icons/refresh-cw.svg" Width="12" Height="12" />
@@ -36,7 +36,7 @@
                 </StackPanel>
             </Grid>
 
-            <!-- Segmented View Switcher: Vorlagen vs. Chat-Verlauf -->
+            <!-- Segmented View Switcher: Chat-Verlauf vs. Vorlagen -->
             <Border Background="{StaticResource AgyMainBg}" BorderBrush="{StaticResource AgyBorderDefault}" BorderThickness="1" CornerRadius="{StaticResource AgyRadiusMd}" Padding="3" Margin="0,4,0,2">
                 <Grid ColumnSpacing="4">
                     <Grid.ColumnDefinitions>
@@ -44,27 +44,27 @@
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
 
-                    <!-- Segment 1: Vorlagen & Audits -->
-                    <Button x:Name="BtnSegmentTemplates" Grid.Column="0" Click="BtnSegmentTemplates_Click"
+                    <!-- Segment 1: Chat-Verlauf (Position 0 = Links) -->
+                    <Button x:Name="BtnSegmentHistory" Grid.Column="0" Click="BtnSegmentHistory_Click"
                             Height="28" Padding="6,0" CornerRadius="{StaticResource AgyRadiusSm}"
                             Background="{StaticResource AgyCardBg}" BorderBrush="{StaticResource AgyBorderDefault}" BorderThickness="1"
+                            HorizontalAlignment="Stretch" ToolTipService.ToolTip="Bisherige Prompts des aktiven Chats anzeigen">
+                        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <ImageIcon Source="ms-appx:///Assets/Icons/history.svg" Width="12" Height="12" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TxtSegmentHistoryLabel" Text="Chat-Verlauf" FontSize="{StaticResource AgyFontSizeSubtitle}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextPrimary}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <!-- Segment 2: Vorlagen & Audits (Position 1 = Rechts) -->
+                    <Button x:Name="BtnSegmentTemplates" Grid.Column="1" Click="BtnSegmentTemplates_Click"
+                            Height="28" Padding="6,0" CornerRadius="{StaticResource AgyRadiusSm}"
+                            Background="Transparent" BorderThickness="0"
                             HorizontalAlignment="Stretch" ToolTipService.ToolTip="Projekt-Vorlagen &amp; Tiefen-Audits anzeigen">
                         <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <Viewbox Width="12" Height="12">
                                 <Path Data="M13 2L3 14h9l-1 8 10-12h-9l1-8z" Fill="{StaticResource AgyAccent}" Stretch="Uniform" />
                             </Viewbox>
-                            <TextBlock x:Name="TxtSegmentTemplatesLabel" Text="Vorlagen" FontSize="{StaticResource AgyFontSizeSubtitle}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextPrimary}" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-
-                    <!-- Segment 2: Chat-Verlauf -->
-                    <Button x:Name="BtnSegmentHistory" Grid.Column="1" Click="BtnSegmentHistory_Click"
-                            Height="28" Padding="6,0" CornerRadius="{StaticResource AgyRadiusSm}"
-                            Background="Transparent" BorderThickness="0"
-                            HorizontalAlignment="Stretch" ToolTipService.ToolTip="Bisherige Prompts des aktiven Chats anzeigen">
-                        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <ImageIcon Source="ms-appx:///Assets/Icons/history.svg" Width="12" Height="12" VerticalAlignment="Center" />
-                            <TextBlock x:Name="TxtSegmentHistoryLabel" Text="Chat-Verlauf" FontSize="{StaticResource AgyFontSizeSubtitle}" FontWeight="Medium" Foreground="{StaticResource AgyTextMuted}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TxtSegmentTemplatesLabel" Text="Vorlagen" FontSize="{StaticResource AgyFontSizeSubtitle}" FontWeight="Medium" Foreground="{StaticResource AgyTextMuted}" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
                 </Grid>
@@ -72,62 +72,149 @@
         </StackPanel>
 
         <!-- ==================== VIEW 1: VORLAGEN & AUDITS ==================== -->
-        <Grid x:Name="PnlTemplatesView" Grid.Row="1" Visibility="Visible">
-            <Grid.RowDefinitions>
-                <RowDefinition Height="Auto" />
-                <RowDefinition Height="*" />
-            </Grid.RowDefinitions>
+        <Grid x:Name="PnlTemplatesView" Grid.Row="1" Visibility="Collapsed">
+            <!-- 1.1: Vorlagen & Audits Kartenliste -->
+            <Grid x:Name="PnlTemplatesListView" Visibility="Visible">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
 
-            <!-- Actions Row: Title + Project Badge + Add Button -->
-            <Grid Grid.Row="0" Margin="0,2,0,8" ColumnSpacing="6">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+                <!-- Actions Row: Title + Project Badge + Add Button -->
+                <Grid Grid.Row="0" Margin="0,2,0,8" ColumnSpacing="6">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <TextBlock Text="Schnellstart-Buttons:" FontSize="{StaticResource AgyFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextStrong}" />
-                        <Border x:Name="BadgeProject" Background="{StaticResource AgyAccentSubtle}" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
-                            <TextBlock x:Name="TxtProjectBadge" Text="Projekt" FontSize="{StaticResource AgyFontSizeMicro}" FontFamily="Consolas" FontWeight="SemiBold" Foreground="{StaticResource AgyAccent}" />
-                        </Border>
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="Schnellstart-Buttons:" FontSize="{StaticResource AgyFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextStrong}" />
+                            <Border x:Name="BadgeProject" Background="{StaticResource AgyAccentSubtle}" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                <TextBlock x:Name="TxtProjectBadge" Text="Projekt" FontSize="{StaticResource AgyFontSizeMicro}" FontFamily="Consolas" FontWeight="SemiBold" Foreground="{StaticResource AgyAccent}" />
+                            </Border>
+                        </StackPanel>
+                        <TextBlock Text="Klicke auf einen Button zur sofortigen Ausführung." FontSize="{StaticResource AgyFontSizeMicro}" Foreground="{StaticResource AgyTextMuted}" TextWrapping="Wrap" />
                     </StackPanel>
-                    <TextBlock Text="Klicke auf einen Button zur sofortigen Ausführung." FontSize="{StaticResource AgyFontSizeMicro}" Foreground="{StaticResource AgyTextMuted}" TextWrapping="Wrap" />
-                </StackPanel>
 
-                <Button Style="{StaticResource AgyPrimaryButtonStyle}" x:Name="BtnAddCustomPrompt" Grid.Column="1" Click="BtnAddCustomPrompt_Click" Padding="8,4" VerticalAlignment="Center" ToolTipService.ToolTip="Neuen Custom Button anlegen">
-                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                        <TextBlock Text="+" FontSize="{StaticResource AgyFontSizeBody}" FontWeight="Bold" Foreground="White" />
-                        <TextBlock Text="Neu" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="SemiBold" Foreground="White" />
+                    <Button Style="{StaticResource AgyPrimaryButtonStyle}" x:Name="BtnAddCustomPrompt" Grid.Column="1" Click="BtnAddCustomPrompt_Click" Padding="8,4" VerticalAlignment="Center" ToolTipService.ToolTip="Neuen Custom Button anlegen">
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                            <TextBlock Text="+" FontSize="{StaticResource AgyFontSizeBody}" FontWeight="Bold" Foreground="White" />
+                            <TextBlock Text="Neu" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="SemiBold" Foreground="White" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+
+                <!-- Scrollable Templates & Audits Cards List -->
+                <ScrollViewer Grid.Row="1" Padding="0,0,4,16" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="10">
+                        <!-- Custom Prompts List (dynamically populated) -->
+                        <StackPanel x:Name="PnlCustomPromptCardsList" Spacing="8">
+                            <!-- Dynamic Custom Prompt Cards -->
+                        </StackPanel>
+
+                        <!-- Tiefen-Audits & Spezial-Analysen Section -->
+                        <Border Height="1" Background="{StaticResource AgyBorderDefault}" Margin="0,4,0,2" />
+                        <StackPanel Spacing="2" Margin="0,2,0,2">
+                            <TextBlock Text="Tiefen-Audits &amp; Spezial-Analysen:" FontSize="{StaticResource AgyFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextStrong}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="Seltene Groß-Audits – Klick zum sofortigen Starten oder Anhängen." FontSize="{StaticResource AgyFontSizeMicro}" Foreground="{StaticResource AgyTextMuted}" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <!-- Rare Audits List (dynamically populated) -->
+                        <StackPanel x:Name="PnlRareAuditCardsList" Spacing="8">
+                            <!-- Dynamic Rare Audit Cards -->
+                        </StackPanel>
                     </StackPanel>
-                </Button>
+                </ScrollViewer>
             </Grid>
 
-            <!-- Scrollable Templates & Audits Cards List -->
-            <ScrollViewer Grid.Row="1" Padding="0,0,4,16" VerticalScrollBarVisibility="Auto">
-                <StackPanel Spacing="10">
-                    <!-- Custom Prompts List (dynamically populated) -->
-                    <StackPanel x:Name="PnlCustomPromptCardsList" Spacing="8">
-                        <!-- Dynamic Custom Prompt Cards -->
+            <!-- 1.2: Inline-Editor Formular -->
+            <Grid x:Name="PnlTemplatesFormView" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Top Section -->
+                <StackPanel Grid.Row="0" Margin="0,0,0,6" Spacing="8">
+                    <!-- Back to list button -->
+                    <Button Style="{StaticResource AgyGhostButtonStyle}" x:Name="BtnBackToTemplatesList" Click="BtnBackToTemplatesList_Click" Padding="6,3" HorizontalAlignment="Left" ToolTipService.ToolTip="Zurück zur Vorlagenliste (Esc)">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="← Zurück zur Liste" FontSize="{StaticResource AgyFontSizeCaption}" Foreground="{StaticResource AgyTextSecondary}" />
+                        </StackPanel>
+                    </Button>
+
+                    <!-- Form Title -->
+                    <TextBlock x:Name="TxtFormTitle" Text="NEUER PROMPT" FontSize="{StaticResource AgyFontSizeSubtitle}" FontWeight="Bold" Foreground="{StaticResource AgyTextSecondary}" CharacterSpacing="6" />
+
+                    <!-- Button Name -->
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="Button-Name:" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" />
+                        <TextBox x:Name="TxtCustomPromptName"
+                                 PlaceholderText="z. B. Reflexion oder Test-Suite"
+                                 MaxLength="30"
+                                 FontSize="{StaticResource AgyFontSizeBody}"
+                                 CornerRadius="{StaticResource AgyRadiusMd}"
+                                 Background="{StaticResource AgyMainBg}"
+                                 Foreground="{StaticResource AgyTextPrimary}"
+                                 BorderBrush="{StaticResource AgyBorderDefault}"
+                                 Padding="8,5" />
                     </StackPanel>
 
-                    <!-- Tiefen-Audits & Spezial-Analysen Section -->
-                    <Border Height="1" Background="{StaticResource AgyBorderDefault}" Margin="0,4,0,2" />
-                    <StackPanel Spacing="2" Margin="0,2,0,2">
-                        <TextBlock Text="Tiefen-Audits &amp; Spezial-Analysen:" FontSize="{StaticResource AgyFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextStrong}" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Text="Seltene Groß-Audits – Klick zum sofortigen Starten oder Anhängen." FontSize="{StaticResource AgyFontSizeMicro}" Foreground="{StaticResource AgyTextMuted}" TextWrapping="Wrap" />
-                    </StackPanel>
-
-                    <!-- Rare Audits List (dynamically populated) -->
-                    <StackPanel x:Name="PnlRareAuditCardsList" Spacing="8">
-                        <!-- Dynamic Rare Audit Cards -->
+                    <!-- Farbwahl Palette -->
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="Farbe &amp; Icon-Akzent:" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" />
+                        <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                            <StackPanel x:Name="PnlColorPalette" Orientation="Horizontal" Spacing="6" Padding="0,2">
+                                <!-- Farbkreise -->
+                            </StackPanel>
+                        </ScrollViewer>
                     </StackPanel>
                 </StackPanel>
-            </ScrollViewer>
+
+                <!-- Prompt Editor Area -->
+                <Grid Grid.Row="1" Margin="0,2,0,8">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <TextBlock Grid.Row="0" Text="Prompt-Inhalt:" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" Margin="0,0,0,4" />
+                    <TextBox x:Name="TxtCustomPromptInput"
+                             Grid.Row="1"
+                             PlaceholderText="z. B. [Prüfe deine letzte Arbeit adaptiv nach Risiko und Aufwand... (go).]"
+                             AcceptsReturn="True"
+                             TextWrapping="Wrap"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             VerticalAlignment="Stretch"
+                             HorizontalAlignment="Stretch"
+                             FontSize="{StaticResource AgyFontSizeCaption}"
+                             FontFamily="Consolas"
+                             CornerRadius="{StaticResource AgyRadiusMd}"
+                             Background="{StaticResource AgyMainBg}"
+                             Foreground="{StaticResource AgyTextPrimary}"
+                             BorderBrush="{StaticResource AgyBorderDefault}"
+                             Padding="8,6"
+                             KeyDown="TxtCustomPromptInput_KeyDown" />
+                </Grid>
+
+                <!-- Pinned Action Buttons Footer -->
+                <Border Grid.Row="2" Background="{StaticResource AgySurfaceBg}" BorderBrush="{StaticResource AgyBorderDefault}" BorderThickness="0,1,0,0" Padding="0,8,0,4">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button AllowFocusOnInteraction="False" x:Name="BtnCancelPromptForm" Click="BtnCancelPromptForm_Click" Grid.Column="0" Content="Abbrechen" HorizontalAlignment="Stretch" CornerRadius="{StaticResource AgyRadiusMd}" MinHeight="32" FontSize="{StaticResource AgyFontSizeCaption}" Background="Transparent" BorderBrush="{StaticResource AgyBorderDefault}" Foreground="{StaticResource AgyTextSecondary}" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" ToolTipService.ToolTip="Abbrechen und zurück zur Liste (Esc)" />
+                        <Button AllowFocusOnInteraction="False" x:Name="BtnSavePromptForm" Click="BtnSavePromptForm_Click" Grid.Column="1" Content="Speichern" HorizontalAlignment="Stretch" CornerRadius="{StaticResource AgyRadiusMd}" MinHeight="32" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="SemiBold" Background="{StaticResource AgyAccent}" Foreground="White" VerticalContentAlignment="Center" HorizontalContentAlignment="Center" ToolTipService.ToolTip="Prompt speichern (Strg+Enter)" />
+                    </Grid>
+                </Border>
+            </Grid>
         </Grid>
 
         <!-- ==================== VIEW 2: CHAT-VERLAUF (User Prompts) ==================== -->
-        <Grid x:Name="PnlHistoryView" Grid.Row="1" Visibility="Collapsed">
+        <Grid x:Name="PnlHistoryView" Grid.Row="1" Visibility="Visible">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />

@@ -101,7 +101,7 @@ public sealed partial class MainWindow : Window
     private bool _isCustomPromptModeEnabled = false;
     private bool _isProjectCleanupModeEnabled = false;
     private bool _isPromptDispatching = false;
-
+    private string? _pendingAuditOneShotSlug = null;
 
     private string _longPressTarget = "deep-think";
     private DateTime _sendBtnPointerDownTime = DateTime.MinValue;
@@ -476,6 +476,29 @@ public sealed partial class MainWindow : Window
         }
 
         text = sb.ToString().Trim();
+
+        // Automatische One-Shot-Modellauswahl für Tiefen-Audits und Spezial-Analysen (immer Gemini-Modelle):
+        if (string.IsNullOrWhiteSpace(oneShotModelId))
+        {
+            if (simplifyActive || zeroBugActive ||
+                (!string.IsNullOrEmpty(text) && (
+                    text.Contains("[Architektur- & Refactoring-Bedarfsanalyse]", StringComparison.OrdinalIgnoreCase) ||
+                    text.Contains("[Overengineering, KISS-Audit & Regressions-Check]", StringComparison.OrdinalIgnoreCase) ||
+                    text.Contains("[Zero-Bug-Audit & Reliability-Exterminator]", StringComparison.OrdinalIgnoreCase))))
+            {
+                oneShotModelId = "gemini-4-argon-high";
+            }
+            else if (dauTestActive ||
+                (!string.IsNullOrEmpty(text) && text.Contains("[DAU- & Robustheits-Audit: Real-User & Chaos-Testing]", StringComparison.OrdinalIgnoreCase)))
+            {
+                oneShotModelId = "gemini-3.8-flash-high";
+            }
+            else if (!string.IsNullOrWhiteSpace(_pendingAuditOneShotSlug))
+            {
+                oneShotModelId = _pendingAuditOneShotSlug;
+            }
+        }
+        _pendingAuditOneShotSlug = null;
 
         // One-Shot-Modellausführung (z. B. Rechtsklick auf Senden oder Google-Chat-Autonomie -> /model gemini-4-argon-high <prompt>):
         // Führt exakt diesen einen Turn mit dem angegebenen Modell aus und stellt danach automatisch das vorherige Session-Modell wieder her.
@@ -867,7 +890,7 @@ public sealed partial class MainWindow : Window
 
     private void SendDirectSimplify()
     {
-        PrepareAndDispatchDirectCommand(SimplifyPromptText, "simplify_audit", "KISS-Audit");
+        PrepareAndDispatchDirectCommand(SimplifyPromptText, "simplify_audit", "KISS-Audit", "gemini-4-argon-high");
     }
 
     private static readonly string ZeroBugPromptText =
@@ -904,7 +927,7 @@ public sealed partial class MainWindow : Window
 
     private void SendDirectZeroBug()
     {
-        PrepareAndDispatchDirectCommand(ZeroBugPromptText, "zero_bug_audit", "Zero-Bug-Audit");
+        PrepareAndDispatchDirectCommand(ZeroBugPromptText, "zero_bug_audit", "Zero-Bug-Audit", "gemini-4-argon-high");
     }
 
     private static readonly string DauTestPromptText =
@@ -936,7 +959,7 @@ public sealed partial class MainWindow : Window
 
     private void SendDirectDauTest()
     {
-        PrepareAndDispatchDirectCommand(DauTestPromptText, "dau_test", "DAU-Simulationstest");
+        PrepareAndDispatchDirectCommand(DauTestPromptText, "dau_test", "DAU-Simulationstest", "gemini-3.8-flash-high");
     }
 
     private static readonly string ProjectCleanupPromptText =
@@ -1835,6 +1858,7 @@ public sealed partial class MainWindow : Window
         _isDauTestModeEnabled = false;
         _isCustomPromptModeEnabled = false;
         _isProjectCleanupModeEnabled = false;
+        _pendingAuditOneShotSlug = null;
         _isVoiceRecordingActive = false;
         _isVoicePendingInTerminal = false;
         _voiceStartTime = DateTime.MinValue;

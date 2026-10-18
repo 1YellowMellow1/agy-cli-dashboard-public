@@ -1,4 +1,4 @@
-﻿namespace AgyCliDashboard;
+namespace AgyCliDashboard;
 
 public sealed partial class MainWindow : Microsoft.UI.Xaml.Window
 {

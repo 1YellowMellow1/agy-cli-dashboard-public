@@ -17,6 +17,8 @@ public sealed partial class PromptsSidebarView : UserControl
     public event EventHandler<UserPromptItem>? PromptOpenInEditorRequested;
     public event EventHandler? RefreshRequested;
     public event EventHandler? AddCustomPromptRequested;
+    public event EventHandler? SavePromptRequested;
+    public event EventHandler? CancelPromptRequested;
 
     public ObservableCollection<UserPromptItem> DisplayedPrompts { get; } = new();
     private readonly List<UserPromptItem> _allPrompts = new();
@@ -29,10 +31,17 @@ public sealed partial class PromptsSidebarView : UserControl
     public StackPanel CustomCardsHost => PnlCustomPromptCardsList;
     public StackPanel AuditCardsHost => PnlRareAuditCardsList;
     public bool IsTemplatesMode => PnlTemplatesView?.Visibility == Visibility.Visible;
+    public bool IsFormOpen => PnlTemplatesFormView?.Visibility == Visibility.Visible;
+
+    public TextBox PromptNameInput => TxtCustomPromptName;
+    public TextBox PromptContentInput => TxtCustomPromptInput;
+    public StackPanel ColorPalettePanel => PnlColorPalette;
+    public TextBlock FormTitleText => TxtFormTitle;
 
     public PromptsSidebarView()
     {
         this.InitializeComponent();
+        SwitchToHistoryMode();
     }
 
     public void SwitchToTemplatesMode()
@@ -74,6 +83,7 @@ public sealed partial class PromptsSidebarView : UserControl
     public void SwitchToHistoryMode()
     {
         if (PnlTemplatesView == null || PnlHistoryView == null) return;
+        HideFormView();
         PnlTemplatesView.Visibility = Visibility.Collapsed;
         PnlHistoryView.Visibility = Visibility.Visible;
 
@@ -106,6 +116,35 @@ public sealed partial class PromptsSidebarView : UserControl
         }
         UpdateHeaderAndEmptyState();
         ScrollToBottom();
+    }
+
+    public void ShowFormView(bool isNew, string name, string prompt, string colorHex)
+    {
+        if (PnlTemplatesView == null || PnlTemplatesListView == null || PnlTemplatesFormView == null) return;
+        SwitchToTemplatesMode();
+        PnlTemplatesListView.Visibility = Visibility.Collapsed;
+        PnlTemplatesFormView.Visibility = Visibility.Visible;
+
+        if (TxtFormTitle != null)
+        {
+            TxtFormTitle.Text = isNew ? "NEUER PROMPT" : "PROMPT BEARBEITEN";
+        }
+        if (TxtCustomPromptName != null)
+        {
+            TxtCustomPromptName.Text = name ?? string.Empty;
+            TxtCustomPromptName.Focus(FocusState.Programmatic);
+            TxtCustomPromptName.SelectAll();
+        }
+        if (TxtCustomPromptInput != null)
+        {
+            TxtCustomPromptInput.Text = prompt ?? string.Empty;
+        }
+    }
+
+    public void HideFormView()
+    {
+        if (PnlTemplatesFormView != null) PnlTemplatesFormView.Visibility = Visibility.Collapsed;
+        if (PnlTemplatesListView != null) PnlTemplatesListView.Visibility = Visibility.Visible;
     }
 
     public void SetTemplatesCount(int count)
@@ -276,6 +315,39 @@ public sealed partial class PromptsSidebarView : UserControl
     private void BtnAddCustomPrompt_Click(object sender, RoutedEventArgs e)
     {
         AddCustomPromptRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void BtnBackToTemplatesList_Click(object sender, RoutedEventArgs e)
+    {
+        CancelPromptRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void BtnCancelPromptForm_Click(object sender, RoutedEventArgs e)
+    {
+        CancelPromptRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void BtnSavePromptForm_Click(object sender, RoutedEventArgs e)
+    {
+        SavePromptRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void TxtCustomPromptInput_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Enter)
+        {
+            var ctrlState = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control);
+            if (ctrlState.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
+            {
+                e.Handled = true;
+                SavePromptRequested?.Invoke(this, EventArgs.Empty);
+            }
+        }
+        else if (e.Key == Windows.System.VirtualKey.Escape)
+        {
+            e.Handled = true;
+            CancelPromptRequested?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     private void BtnRefresh_Click(object sender, RoutedEventArgs e)

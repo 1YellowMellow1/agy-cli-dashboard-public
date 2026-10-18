@@ -30,6 +30,8 @@ public sealed partial class MainWindow : Window
             UcPromptsSidebar.PromptOpenInEditorRequested += UcPromptsSidebar_PromptOpenInEditorRequested;
             UcPromptsSidebar.RefreshRequested += UcPromptsSidebar_RefreshRequested;
             UcPromptsSidebar.AddCustomPromptRequested += UcPromptsSidebar_AddCustomPromptRequested;
+            UcPromptsSidebar.SavePromptRequested += UcPromptsSidebar_SavePromptRequested;
+            UcPromptsSidebar.CancelPromptRequested += UcPromptsSidebar_CancelPromptRequested;
         }
     }
 
@@ -41,7 +43,19 @@ public sealed partial class MainWindow : Window
             UcPromptsSidebar.PromptOpenInEditorRequested -= UcPromptsSidebar_PromptOpenInEditorRequested;
             UcPromptsSidebar.RefreshRequested -= UcPromptsSidebar_RefreshRequested;
             UcPromptsSidebar.AddCustomPromptRequested -= UcPromptsSidebar_AddCustomPromptRequested;
+            UcPromptsSidebar.SavePromptRequested -= UcPromptsSidebar_SavePromptRequested;
+            UcPromptsSidebar.CancelPromptRequested -= UcPromptsSidebar_CancelPromptRequested;
         }
+    }
+
+    private void UcPromptsSidebar_SavePromptRequested(object? sender, EventArgs e)
+    {
+        ExecuteSaveCustomPromptForm();
+    }
+
+    private void UcPromptsSidebar_CancelPromptRequested(object? sender, EventArgs e)
+    {
+        BtnBackToPromptList_Click(this, new RoutedEventArgs());
     }
 
     private void UcPromptsSidebar_PromptSelectedForInput(object? sender, string promptText)
@@ -96,7 +110,6 @@ public sealed partial class MainWindow : Window
 
     private void UcPromptsSidebar_AddCustomPromptRequested(object? sender, EventArgs e)
     {
-        ShowCustomPromptEditorPanel();
         OpenPromptEditorForm(-1);
     }
 

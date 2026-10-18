@@ -207,48 +207,52 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    public void SelectSidebarTab(string tabTag)
+    {
+        if (tabTag == "todos") tabTag = "notes";
+        _uiStates.LastActiveTab = tabTag;
+        SaveUiStates();
+
+        UpdateSidebarTabVisuals(tabTag);
+
+        // Toggle Panel Visibility
+        UcChatSidebar.Visibility = tabTag == "chats" ? Visibility.Visible : Visibility.Collapsed;
+        UcPromptsSidebar.Visibility = tabTag == "prompts" ? Visibility.Visible : Visibility.Collapsed;
+        UcFilesSidebar.Visibility = tabTag == "files" ? Visibility.Visible : Visibility.Collapsed;
+        UcDocsSidebar.Visibility = tabTag == "docs" ? Visibility.Visible : Visibility.Collapsed;
+        UcGitSidebar.Visibility = tabTag == "git" ? Visibility.Visible : Visibility.Collapsed;
+        UcNotesSidebar.Visibility = tabTag == "notes" ? Visibility.Visible : Visibility.Collapsed;
+
+        if (tabTag == "prompts")
+        {
+            SyncCustomPromptEditorPanel(force: true);
+            if (UcPromptsSidebar?.IsTemplatesMode == false)
+            {
+                UcPromptsSidebar?.ScrollToBottom();
+            }
+        }
+
+        // Auto-close fullscreen overlays on tab change
+        ShowExclusiveOverlay(null);
+
+        // Toggle Header Chat Buttons Visibility
+        if (BtnChatsMore != null) BtnChatsMore.Visibility = tabTag == "chats" ? Visibility.Visible : Visibility.Collapsed;
+
+        UpdateActiveTabContent();
+    }
+
     private void TabNav_Click(object sender, RoutedEventArgs e)
     {
         TelemetryLogger.Log($"[Click Trace] {nameof(TabNav_Click)} triggered.");
         if (sender is Button btn && btn.Tag is string tabTag)
         {
-            if (tabTag == "todos") tabTag = "notes";
-            _uiStates.LastActiveTab = tabTag;
-            SaveUiStates();
-
-            UpdateSidebarTabVisuals(tabTag);
-
-            // Toggle Panel Visibility
-            UcChatSidebar.Visibility = tabTag == "chats" ? Visibility.Visible : Visibility.Collapsed;
-            UcPromptsSidebar.Visibility = tabTag == "prompts" ? Visibility.Visible : Visibility.Collapsed;
-            UcFilesSidebar.Visibility = tabTag == "files" ? Visibility.Visible : Visibility.Collapsed;
-            UcDocsSidebar.Visibility = tabTag == "docs" ? Visibility.Visible : Visibility.Collapsed;
-            UcGitSidebar.Visibility = tabTag == "git" ? Visibility.Visible : Visibility.Collapsed;
-            UcNotesSidebar.Visibility = tabTag == "notes" ? Visibility.Visible : Visibility.Collapsed;
-
-            if (tabTag == "prompts")
-            {
-                SyncCustomPromptEditorPanel(force: true);
-                if (UcPromptsSidebar?.IsTemplatesMode == false)
-                {
-                    UcPromptsSidebar?.ScrollToBottom();
-                }
-            }
-
-            // Auto-close fullscreen overlays on tab change
-            HideCustomPromptEditorPanel();
-            ShowExclusiveOverlay(null);
-
-            // Toggle Header Chat Buttons Visibility
-            if (BtnChatsMore != null) BtnChatsMore.Visibility = tabTag == "chats" ? Visibility.Visible : Visibility.Collapsed;
-
-            UpdateActiveTabContent();
+            SelectSidebarTab(tabTag);
         }
     }
 
     public void ShowExclusiveOverlay(UIElement? activeOverlay)
     {
-        var overlays = new UIElement?[] { UcModelPicker, PnlSystemCheckPanel, PnlCustomPromptEditor, UcTerminalShortcuts };
+        var overlays = new UIElement?[] { UcModelPicker, PnlSystemCheckPanel, UcTerminalShortcuts };
         foreach (var overlay in overlays)
         {
             if (overlay != null && overlay != activeOverlay)

@@ -1,4 +1,4 @@
-﻿using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using System;
@@ -250,7 +250,6 @@ public sealed partial class MainWindow : Window
 
     private async Task ShowModelPickerPanel()
     {
-        HideCustomPromptEditorPanel();
         if (UcModelPicker != null) UcModelPicker.Visibility = Visibility.Visible;
         if (PnlModelPicker != null) PnlModelPicker.Visibility = Visibility.Visible;
         if (TxtModelSearch != null) TxtModelSearch.Text = string.Empty;
