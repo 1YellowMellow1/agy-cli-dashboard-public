@@ -737,7 +737,7 @@ public sealed partial class MainWindow : Window
         "- Gibt es aufgeblähte Codeteile, die durch vorherige Lösungsversuche\n" +
         "  entstanden sind und jetzt sauber aufgeräumt werden können?";
 
-    private bool PrepareAndDispatchDirectCommand(string text, string? maintenanceKey = null, string? tabTitle = null)
+    private bool PrepareAndDispatchDirectCommand(string text, string? maintenanceKey = null, string? tabTitle = null, string? oneShotModelId = null)
     {
         if (ActiveTerminal?.ConPTYTerm == null)
         {
@@ -762,6 +762,15 @@ public sealed partial class MainWindow : Window
         if (!string.IsNullOrEmpty(maintenanceKey))
         {
             RecordProjectMaintenanceTimestamp(GetCurrentTargetProjectForMaintenance(), maintenanceKey);
+        }
+
+        if (!string.IsNullOrWhiteSpace(oneShotModelId) &&
+            !string.IsNullOrWhiteSpace(text) &&
+            activeSession?.AgentType != "clawcode" &&
+            !text.StartsWith("/model ", StringComparison.OrdinalIgnoreCase))
+        {
+            text = $"/model {oneShotModelId} {text}";
+            TelemetryLogger.Log($"[PrepareAndDispatchDirectCommand] One-shot model prefix applied: /model {oneShotModelId}");
         }
 
         try

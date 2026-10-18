@@ -112,7 +112,9 @@ public sealed class AgyQuotaService
     private const string CredentialTargetName = "gemini:antigravity";
     private const uint CRED_TYPE_GENERIC = 1;
     private const string DefaultQuotaProject = "aicode-consumers";
-    private const string CloudCodeBaseUrl = "https://cloudcode-pa.googleapis.com";
+    private const string CloudCodeBaseUrl = "https://daily-cloudcode-pa.googleapis.com";
+    private const string FallbackCloudCodeBaseUrl = "https://cloudcode-pa.googleapis.com";
+    private const string CliUserAgent = "antigravity/cli/1.4.2 (windows/amd64)";
 
     private static readonly HttpClient _httpClient = new()
     {
@@ -190,8 +192,8 @@ public sealed class AgyQuotaService
                 };
             }
 
-            // Attempt 1: Query quota with current project
-            var (status, jsonBody) = await PostRetrieveQuotaAsync(accessToken, _cachedProject, ct).ConfigureAwait(false);
+            // Attempt 1: Query quota with current project against primary CLI endpoint (daily-cloudcode-pa)
+            var (status, jsonBody) = await PostRetrieveQuotaAsync(CloudCodeBaseUrl, accessToken, _cachedProject, ct).ConfigureAwait(false);
 
             // If 401 Unauthorized, try refreshing token once
             if (status == HttpStatusCode.Unauthorized && !string.IsNullOrEmpty(refreshToken) && !string.IsNullOrEmpty(clientId))
@@ -200,32 +202,41 @@ public sealed class AgyQuotaService
                 if (!string.IsNullOrEmpty(refreshed))
                 {
                     accessToken = refreshed;
-                    (status, jsonBody) = await PostRetrieveQuotaAsync(accessToken, _cachedProject, ct).ConfigureAwait(false);
+                    (status, jsonBody) = await PostRetrieveQuotaAsync(CloudCodeBaseUrl, accessToken, _cachedProject, ct).ConfigureAwait(false);
                 }
             }
 
             // If 403 Forbidden, resolve project dynamically via loadCodeAssist
             if (status == HttpStatusCode.Forbidden)
             {
-                string? resolvedProj = await TryResolveProjectViaLoadCodeAssistAsync(accessToken, ct).ConfigureAwait(false);
+                string? resolvedProj = await TryResolveProjectViaLoadCodeAssistAsync(CloudCodeBaseUrl, accessToken, ct).ConfigureAwait(false);
                 if (!string.IsNullOrEmpty(resolvedProj) && !string.Equals(resolvedProj, _cachedProject, StringComparison.Ordinal))
                 {
                     _cachedProject = resolvedProj;
-                    (status, jsonBody) = await PostRetrieveQuotaAsync(accessToken, _cachedProject, ct).ConfigureAwait(false);
+                    (status, jsonBody) = await PostRetrieveQuotaAsync(CloudCodeBaseUrl, accessToken, _cachedProject, ct).ConfigureAwait(false);
                 }
             }
 
-            if (status != HttpStatusCode.OK || string.IsNullOrWhiteSpace(jsonBody))
+            if (status == HttpStatusCode.OK && !string.IsNullOrWhiteSpace(jsonBody))
             {
-                return new AgyQuotaSummaryResult
-                {
-                    IsSuccess = false,
-                    AccountEmail = email,
-                    ErrorMessage = $"Google Cloud Code API Status {(int)status} ({status})"
-                };
+                var parsed = ParseQuotaResponse(jsonBody, email);
+                if (parsed.IsSuccess)
+                    return parsed;
             }
 
-            return ParseQuotaResponse(jsonBody, email);
+            // Fallback: Query general cloudcode-pa endpoint if daily endpoint failed or returned no Gemini buckets
+            var (fbStatus, fbBody) = await PostRetrieveQuotaAsync(FallbackCloudCodeBaseUrl, accessToken, _cachedProject, ct).ConfigureAwait(false);
+            if (fbStatus == HttpStatusCode.OK && !string.IsNullOrWhiteSpace(fbBody))
+            {
+                return ParseQuotaResponse(fbBody, email);
+            }
+
+            return new AgyQuotaSummaryResult
+            {
+                IsSuccess = false,
+                AccountEmail = email,
+                ErrorMessage = $"Google Cloud Code API Status {(int)status} ({status})"
+            };
         }
         catch (Exception ex)
         {
@@ -237,11 +248,11 @@ public sealed class AgyQuotaService
         }
     }
 
-    private static async Task<(HttpStatusCode Status, string Body)> PostRetrieveQuotaAsync(string accessToken, string project, CancellationToken ct)
+    private static async Task<(HttpStatusCode Status, string Body)> PostRetrieveQuotaAsync(string baseUrl, string accessToken, string project, CancellationToken ct)
     {
-        using var req = new HttpRequestMessage(HttpMethod.Post, $"{CloudCodeBaseUrl}/v1internal:retrieveUserQuotaSummary");
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/v1internal:retrieveUserQuotaSummary");
         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-        req.Headers.UserAgent.ParseAdd("antigravity/1.3.5");
+        req.Headers.TryAddWithoutValidation("User-Agent", CliUserAgent);
         string payload = JsonSerializer.Serialize(new { project });
         req.Content = new StringContent(payload, Encoding.UTF8, "application/json");
 
@@ -250,13 +261,13 @@ public sealed class AgyQuotaService
         return (resp.StatusCode, body);
     }
 
-    private static async Task<string?> TryResolveProjectViaLoadCodeAssistAsync(string accessToken, CancellationToken ct)
+    private static async Task<string?> TryResolveProjectViaLoadCodeAssistAsync(string baseUrl, string accessToken, CancellationToken ct)
     {
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Post, $"{CloudCodeBaseUrl}/v1internal:loadCodeAssist");
+            using var req = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/v1internal:loadCodeAssist");
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-            req.Headers.UserAgent.ParseAdd("antigravity/1.3.5");
+            req.Headers.TryAddWithoutValidation("User-Agent", CliUserAgent);
             const string bodyJson = "{\"metadata\":{\"ideType\":\"ANTIGRAVITY\",\"platform\":\"WINDOWS_AMD64\",\"pluginType\":\"GEMINI\"}}";
             req.Content = new StringContent(bodyJson, Encoding.UTF8, "application/json");
 

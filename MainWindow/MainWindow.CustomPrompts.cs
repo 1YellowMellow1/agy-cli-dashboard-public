@@ -286,7 +286,9 @@ public sealed partial class MainWindow : Window
 
     public void SyncCustomPromptEditorPanel(bool force = false)
     {
-        if (PnlCustomPromptEditor == null || PnlCustomPromptEditor.Visibility != Visibility.Visible)
+        bool isOverlayVisible = PnlCustomPromptEditor != null && PnlCustomPromptEditor.Visibility == Visibility.Visible;
+        bool isSidebarVisible = UcPromptsSidebar != null && UcPromptsSidebar.Visibility == Visibility.Visible;
+        if (!isOverlayVisible && !isSidebarVisible && !force)
         {
             return;
         }
@@ -364,214 +366,244 @@ public sealed partial class MainWindow : Window
     {
         RenderRareAuditCardsList();
 
-        if (PnlCustomPromptCardsList == null || _currentEditingProjectData == null) return;
-        PnlCustomPromptCardsList.Children.Clear();
-
         string currentProj = GetEffectiveProjectName();
+        int itemCount = _currentEditingProjectData?.Items.Count ?? 0;
+        UcPromptsSidebar?.SetProjectBadge(currentProj);
+        UcPromptsSidebar?.SetTemplatesCount(itemCount);
 
-        if (_currentEditingProjectData.Items.Count == 0)
+        if (_currentEditingProjectData == null) return;
+
+        if (PnlCustomPromptCardsList != null)
         {
-            var emptyBorder = new Border
+            PnlCustomPromptCardsList.Children.Clear();
+            if (itemCount == 0)
             {
-                Background = (SolidColorBrush)Application.Current.Resources["AgyAccentSubtle"],
-                BorderBrush = (SolidColorBrush)Application.Current.Resources["AgyBorderDefault"],
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(14, 16, 14, 16),
-                Margin = new Thickness(0, 4, 0, 4)
-            };
-            var emptyStack = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
-            emptyStack.Children.Add(new TextBlock
+                PnlCustomPromptCardsList.Children.Add(CreateCustomPromptEmptyStateBorder(currentProj));
+            }
+            else
             {
-                Text = "Noch keine Custom Buttons vorhanden",
-                FontSize = 13,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextSecondary"],
-                HorizontalAlignment = HorizontalAlignment.Center
-            });
-            emptyStack.Children.Add(new TextBlock
-            {
-                Text = $"Klicke oben auf '+ Neuer Button', um für '{currentProj}' einen Prompt anzulegen.",
-                FontSize = 11.5,
-                Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextMuted"],
-                TextWrapping = TextWrapping.Wrap,
-                TextAlignment = TextAlignment.Center
-            });
-            emptyBorder.Child = emptyStack;
-            PnlCustomPromptCardsList.Children.Add(emptyBorder);
-            return;
+                for (int i = 0; i < itemCount; i++)
+                {
+                    PnlCustomPromptCardsList.Children.Add(CreateCustomPromptCardItem(_currentEditingProjectData.Items[i], i));
+                }
+            }
         }
 
-        for (int i = 0; i < _currentEditingProjectData.Items.Count; i++)
+        if (UcPromptsSidebar?.CustomPromptCardsPanel != null)
         {
-            var item = _currentEditingProjectData.Items[i];
-            int itemIndex = i;
-
-            var cardBorder = new Border
+            var sidebarPanel = UcPromptsSidebar.CustomPromptCardsPanel;
+            sidebarPanel.Children.Clear();
+            if (itemCount == 0)
             {
-                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 28, 32, 40)),
-                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 42, 47, 61)),
+                sidebarPanel.Children.Add(CreateCustomPromptEmptyStateBorder(currentProj));
+            }
+            else
+            {
+                for (int i = 0; i < itemCount; i++)
+                {
+                    sidebarPanel.Children.Add(CreateCustomPromptCardItem(_currentEditingProjectData.Items[i], i));
+                }
+            }
+        }
+    }
+
+    private Border CreateCustomPromptEmptyStateBorder(string currentProj)
+    {
+        var emptyBorder = new Border
+        {
+            Background = (SolidColorBrush)Application.Current.Resources["AgyAccentSubtle"],
+            BorderBrush = (SolidColorBrush)Application.Current.Resources["AgyBorderDefault"],
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(14, 16, 14, 16),
+            Margin = new Thickness(0, 4, 0, 4)
+        };
+        var emptyStack = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Center };
+        emptyStack.Children.Add(new TextBlock
+        {
+            Text = "Noch keine Custom Buttons vorhanden",
+            FontSize = 13,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextSecondary"],
+            HorizontalAlignment = HorizontalAlignment.Center
+        });
+        emptyStack.Children.Add(new TextBlock
+        {
+            Text = $"Klicke oben auf '+ Neu', um für '{currentProj}' einen Prompt anzulegen.",
+            FontSize = 11.5,
+            Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextMuted"],
+            TextWrapping = TextWrapping.Wrap,
+            TextAlignment = TextAlignment.Center
+        });
+        emptyBorder.Child = emptyStack;
+        return emptyBorder;
+    }
+
+    private Border CreateCustomPromptCardItem(CustomPromptItem item, int itemIndex)
+    {
+        var cardBorder = new Border
+        {
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 28, 32, 40)),
+            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 42, 47, 61)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 8, 8, 8)
+        };
+
+        var cardGrid = new Grid();
+        cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        // 1. Color Indicator Circle (Left)
+        var dot = new Microsoft.UI.Xaml.Shapes.Ellipse
+        {
+            Width = 10,
+            Height = 10,
+            Fill = HexToBrush(item.Color),
+            Margin = new Thickness(2, 0, 10, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(dot, 0);
+
+        // 2. Info Column (Title + Prompt preview)
+        var infoStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        var headerRow = new Grid { ColumnSpacing = 6 };
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var txtItemName = new TextBlock
+        {
+            Text = item.Name,
+            FontSize = 13,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextPrimary"],
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        Grid.SetColumn(txtItemName, 0);
+        headerRow.Children.Add(txtItemName);
+        if (itemIndex == 0)
+        {
+            var mainBadge = new Border
+            {
+                Background = new SolidColorBrush(HexToColor(item.Color, 40)),
+                BorderBrush = HexToBrush(item.Color),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(10, 8, 8, 8)
-            };
-
-            var cardGrid = new Grid();
-            cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            // 1. Color Indicator Circle (Left)
-            var dot = new Microsoft.UI.Xaml.Shapes.Ellipse
-            {
-                Width = 10,
-                Height = 10,
-                Fill = HexToBrush(item.Color),
-                Margin = new Thickness(2, 0, 10, 0),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(5, 1, 5, 1),
                 VerticalAlignment = VerticalAlignment.Center
             };
-            Grid.SetColumn(dot, 0);
-
-            // 2. Info Column (Title + Prompt preview)
-            var infoStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-            var headerRow = new Grid { ColumnSpacing = 6 };
-            headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var txtItemName = new TextBlock
+            mainBadge.Child = new TextBlock
             {
-                Text = item.Name,
-                FontSize = 13,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextPrimary"],
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
+                Text = "Toolbar-Stern",
+                FontSize = 10,
+                FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+                Foreground = HexToBrush(item.Color)
             };
-            Grid.SetColumn(txtItemName, 0);
-            headerRow.Children.Add(txtItemName);
-            if (itemIndex == 0)
-            {
-                var mainBadge = new Border
-                {
-                    Background = new SolidColorBrush(HexToColor(item.Color, 40)),
-                    BorderBrush = HexToBrush(item.Color),
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(4),
-                    Padding = new Thickness(5, 1, 5, 1),
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                mainBadge.Child = new TextBlock
-                {
-                    Text = "Toolbar-Stern",
-                    FontSize = 10,
-                    FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-                    Foreground = HexToBrush(item.Color)
-                };
-                Grid.SetColumn(mainBadge, 1);
-                headerRow.Children.Add(mainBadge);
-            }
-            infoStack.Children.Add(headerRow);
-
-            string preview = string.IsNullOrWhiteSpace(item.Prompt) ? "[Kein Text hinterlegt]" : item.Prompt.Replace("\r", " ").Replace("\n", " ");
-            infoStack.Children.Add(new TextBlock
-            {
-                Text = preview,
-                FontSize = 11.5,
-                Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextMuted"],
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxLines = 1
-            });
-            Grid.SetColumn(infoStack, 1);
-
-            // 3. Actions Column (Edit & Delete)
-            var actionsStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
-
-            var editBtn = new Button
-            {
-                AllowFocusOnInteraction = false,
-                Width = 28,
-                Height = 28,
-                Padding = new Thickness(0),
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                BorderThickness = new Thickness(0),
-                CornerRadius = new CornerRadius(5)
-            };
-            ToolTipService.SetToolTip(editBtn, "Button bearbeiten");
-            editBtn.Content = new ImageIcon
-            {
-                Source = CreateHighResSvg("ms-appx:///Assets/Icons/edit-3.svg"),
-                Width = 14,
-                Height = 14
-            };
-            editBtn.Click += (s, e) =>
-            {
-                OpenPromptEditorForm(itemIndex);
-            };
-
-            var deleteBtn = new Button
-            {
-                AllowFocusOnInteraction = false,
-                Width = 28,
-                Height = 28,
-                Padding = new Thickness(0),
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                BorderThickness = new Thickness(0),
-                CornerRadius = new CornerRadius(5)
-            };
-            ToolTipService.SetToolTip(deleteBtn, "Button löschen");
-            deleteBtn.Content = new ImageIcon
-            {
-                Source = CreateHighResSvg("ms-appx:///Assets/Icons/trash-2.svg"),
-                Width = 14,
-                Height = 14
-            };
-            deleteBtn.Click += (s, e) =>
-            {
-                DeleteSpecificCustomPrompt(itemIndex);
-            };
-
-            actionsStack.Children.Add(editBtn);
-            actionsStack.Children.Add(deleteBtn);
-            Grid.SetColumn(actionsStack, 2);
-
-            cardGrid.Children.Add(dot);
-            cardGrid.Children.Add(infoStack);
-            cardGrid.Children.Add(actionsStack);
-            cardBorder.Child = cardGrid;
-
-            // Make the entire card clickable (except actions) to execute prompt
-            cardBorder.PointerEntered += (s, e) =>
-            {
-                cardBorder.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 37, 42, 54));
-                cardBorder.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 59, 66, 84));
-            };
-            cardBorder.PointerExited += (s, e) =>
-            {
-                cardBorder.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 28, 32, 40));
-                cardBorder.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 42, 47, 61));
-            };
-            cardBorder.PointerPressed += (s, e) =>
-            {
-                if (e.OriginalSource is DependencyObject dep && FindParent<Button>(dep) != null) return;
-                ExecuteSpecificCustomPrompt(item.Prompt);
-            };
-
-            PnlCustomPromptCardsList.Children.Add(cardBorder);
+            Grid.SetColumn(mainBadge, 1);
+            headerRow.Children.Add(mainBadge);
         }
+        infoStack.Children.Add(headerRow);
+
+        string preview = string.IsNullOrWhiteSpace(item.Prompt) ? "[Kein Text hinterlegt]" : item.Prompt.Replace("\r", " ").Replace("\n", " ");
+        infoStack.Children.Add(new TextBlock
+        {
+            Text = preview,
+            FontSize = 11.5,
+            Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextMuted"],
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1
+        });
+        Grid.SetColumn(infoStack, 1);
+
+        // 3. Actions Column (Edit & Delete)
+        var actionsStack = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+
+        var editBtn = new Button
+        {
+            AllowFocusOnInteraction = false,
+            Width = 28,
+            Height = 28,
+            Padding = new Thickness(0),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(5)
+        };
+        ToolTipService.SetToolTip(editBtn, "Button bearbeiten");
+        editBtn.Content = new ImageIcon
+        {
+            Source = CreateHighResSvg("ms-appx:///Assets/Icons/edit-3.svg"),
+            Width = 14,
+            Height = 14
+        };
+        editBtn.Click += (s, e) =>
+        {
+            ShowCustomPromptEditorPanel();
+            OpenPromptEditorForm(itemIndex);
+        };
+
+        var deleteBtn = new Button
+        {
+            AllowFocusOnInteraction = false,
+            Width = 28,
+            Height = 28,
+            Padding = new Thickness(0),
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(5)
+        };
+        ToolTipService.SetToolTip(deleteBtn, "Button löschen");
+        deleteBtn.Content = new ImageIcon
+        {
+            Source = CreateHighResSvg("ms-appx:///Assets/Icons/trash-2.svg"),
+            Width = 14,
+            Height = 14
+        };
+        deleteBtn.Click += (s, e) =>
+        {
+            DeleteSpecificCustomPrompt(itemIndex);
+        };
+
+        actionsStack.Children.Add(editBtn);
+        actionsStack.Children.Add(deleteBtn);
+        Grid.SetColumn(actionsStack, 2);
+
+        cardGrid.Children.Add(dot);
+        cardGrid.Children.Add(infoStack);
+        cardGrid.Children.Add(actionsStack);
+        cardBorder.Child = cardGrid;
+
+        // Make the entire card clickable (except actions) to execute prompt
+        cardBorder.PointerEntered += (s, e) =>
+        {
+            cardBorder.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 37, 42, 54));
+            cardBorder.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 59, 66, 84));
+        };
+        cardBorder.PointerExited += (s, e) =>
+        {
+            cardBorder.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 28, 32, 40));
+            cardBorder.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 42, 47, 61));
+        };
+        cardBorder.PointerPressed += (s, e) =>
+        {
+            if (e.OriginalSource is DependencyObject dep && FindParent<Button>(dep) != null) return;
+            ExecuteSpecificCustomPrompt(item.Prompt);
+        };
+
+        return cardBorder;
     }
 
     private void RenderRareAuditCardsList()
     {
-        if (PnlRareAuditCardsList == null) return;
-        PnlRareAuditCardsList.Children.Clear();
-
-        var rareAudits = new (string Name, string Badge, string Color, string Subtitle, string ModelRecommendation, string Prompt, string? MaintenanceKey, string TabTitle)[]
+        var rareAudits = new (string Name, string Badge, string Color, string Subtitle, string ModelRecommendation, string OneShotSlug, string Prompt, string? MaintenanceKey, string TabTitle)[]
         {
             (
                 "Refactoring-Analyse",
                 "Architektur",
                 "#06B6D4",
                 "Prüft God-Classes, Kopplung, Performance & Wartbarkeit nach Nutzen vs. Risiko",
-                "Claude Opus 5.5 (High)",
+                "Claude Opus 5.5 (High) / Gemini 4 Argon (High)",
+                "claude-opus-5-5-high",
                 RefactoringAuditPromptText,
                 "refactoring_audit",
                 "Refactoring-Analyse"
@@ -582,6 +614,7 @@ public sealed partial class MainWindow : Window
                 "#8B5CF6",
                 "Beseitigt Overengineering, überflüssige Wrapper und Rube-Goldberg-Logik",
                 "Gemini 4 Argon (High)",
+                "gemini-4-argon-high",
                 SimplifyPromptText,
                 "simplify_audit",
                 "KISS-Audit"
@@ -592,6 +625,7 @@ public sealed partial class MainWindow : Window
                 "#F43F5E",
                 "Tiefen-Scan auf Race Conditions, Null-Checks, Memory-Leaks & Grenzwerte",
                 "Gemini 4 Argon (High)",
+                "gemini-4-argon-high",
                 ZeroBugPromptText,
                 "zero_bug_audit",
                 "Zero-Bug-Audit"
@@ -602,124 +636,144 @@ public sealed partial class MainWindow : Window
                 "#F59E0B",
                 "Multi-Agenten Real-User-Simulation & Co-Browser Chaos-Auditing",
                 "Gemini 3.8 Flash (High)",
+                "gemini-3.8-flash-high",
                 DauTestPromptText,
                 "dau_test",
                 "DAU-Simulationstest"
             )
         };
 
-        foreach (var audit in rareAudits)
+        if (PnlRareAuditCardsList != null)
         {
-            var cardBorder = new Border
+            PnlRareAuditCardsList.Children.Clear();
+            foreach (var audit in rareAudits)
             {
-                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 28, 32, 40)),
-                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 42, 47, 61)),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(10, 8, 10, 8)
-            };
-            ToolTipService.SetToolTip(cardBorder, $"{audit.Name} · Empfehlung: {audit.ModelRecommendation}\n{audit.Subtitle}\n(Klick: Sofort im Terminal starten oder an bestehenden Text im Eingabefeld anhängen)");
+                PnlRareAuditCardsList.Children.Add(CreateRareAuditCardBorder(audit));
+            }
+        }
 
-            var cardGrid = new Grid();
-            cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            var dot = new Microsoft.UI.Xaml.Shapes.Ellipse
+        if (UcPromptsSidebar?.RareAuditCardsPanel != null)
+        {
+            var sidebarPanel = UcPromptsSidebar.RareAuditCardsPanel;
+            sidebarPanel.Children.Clear();
+            foreach (var audit in rareAudits)
             {
-                Width = 10,
-                Height = 10,
-                Fill = HexToBrush(audit.Color),
-                Margin = new Thickness(2, 0, 10, 0),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            Grid.SetColumn(dot, 0);
-
-            var infoStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-            var headerRow = new Grid { ColumnSpacing = 6 };
-            headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var txtAuditName = new TextBlock
-            {
-                FontSize = 13,
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
-            };
-            txtAuditName.Inlines.Add(new Run
-            {
-                Text = audit.Name,
-                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextPrimary"]
-            });
-            txtAuditName.Inlines.Add(new Run
-            {
-                Text = $" · {audit.ModelRecommendation}",
-                FontSize = 11,
-                FontWeight = Microsoft.UI.Text.FontWeights.Normal,
-                Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextMuted"]
-            });
-            Grid.SetColumn(txtAuditName, 0);
-            headerRow.Children.Add(txtAuditName);
-
-            var badgeBorder = new Border
-            {
-                Background = new SolidColorBrush(HexToColor(audit.Color, 35)),
-                BorderBrush = HexToBrush(audit.Color),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(5, 1, 5, 1),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            badgeBorder.Child = new TextBlock
-            {
-                Text = audit.Badge,
-                FontSize = 9.5,
-                FontWeight = Microsoft.UI.Text.FontWeights.Bold,
-                Foreground = HexToBrush(audit.Color)
-            };
-            Grid.SetColumn(badgeBorder, 1);
-            headerRow.Children.Add(badgeBorder);
-            infoStack.Children.Add(headerRow);
-
-            infoStack.Children.Add(new TextBlock
-            {
-                Text = audit.Subtitle,
-                FontSize = 11.5,
-                Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextMuted"],
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxLines = 1
-            });
-            Grid.SetColumn(infoStack, 1);
-
-            cardGrid.Children.Add(dot);
-            cardGrid.Children.Add(infoStack);
-            cardBorder.Child = cardGrid;
-
-            cardBorder.PointerEntered += (s, e) =>
-            {
-                cardBorder.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 37, 42, 54));
-                cardBorder.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 59, 66, 84));
-            };
-            cardBorder.PointerExited += (s, e) =>
-            {
-                cardBorder.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 28, 32, 40));
-                cardBorder.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 42, 47, 61));
-            };
-            cardBorder.PointerPressed += (s, e) =>
-            {
-                ExecuteRareAuditPrompt(audit.Prompt, audit.MaintenanceKey, audit.TabTitle);
-            };
-
-            PnlRareAuditCardsList.Children.Add(cardBorder);
+                sidebarPanel.Children.Add(CreateRareAuditCardBorder(audit));
+            }
         }
     }
 
-    private void ExecuteRareAuditPrompt(string promptText, string? maintenanceKey, string tabTitle)
+    private Border CreateRareAuditCardBorder((string Name, string Badge, string Color, string Subtitle, string ModelRecommendation, string OneShotSlug, string Prompt, string? MaintenanceKey, string TabTitle) audit)
+    {
+        var cardBorder = new Border
+        {
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 28, 32, 40)),
+            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 42, 47, 61)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 8, 10, 8)
+        };
+        ToolTipService.SetToolTip(cardBorder, $"{audit.Name} · Empfehlung: {audit.ModelRecommendation}\n{audit.Subtitle}\n(Klick: Sofort im Terminal starten oder an bestehenden Text im Eingabefeld anhängen)");
+
+        var cardGrid = new Grid();
+        cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+        var dot = new Microsoft.UI.Xaml.Shapes.Ellipse
+        {
+            Width = 10,
+            Height = 10,
+            Fill = HexToBrush(audit.Color),
+            Margin = new Thickness(2, 0, 10, 0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        Grid.SetColumn(dot, 0);
+
+        var infoStack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        var headerRow = new Grid { ColumnSpacing = 6 };
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headerRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var txtAuditName = new TextBlock
+        {
+            FontSize = 13,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        txtAuditName.Inlines.Add(new Run
+        {
+            Text = audit.Name,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextPrimary"]
+        });
+        txtAuditName.Inlines.Add(new Run
+        {
+            Text = $" · {audit.ModelRecommendation}",
+            FontSize = 11,
+            FontWeight = Microsoft.UI.Text.FontWeights.Normal,
+            Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextMuted"]
+        });
+        Grid.SetColumn(txtAuditName, 0);
+        headerRow.Children.Add(txtAuditName);
+
+        var badgeBorder = new Border
+        {
+            Background = new SolidColorBrush(HexToColor(audit.Color, 35)),
+            BorderBrush = HexToBrush(audit.Color),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(5, 1, 5, 1),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        badgeBorder.Child = new TextBlock
+        {
+            Text = audit.Badge,
+            FontSize = 9.5,
+            FontWeight = Microsoft.UI.Text.FontWeights.Bold,
+            Foreground = HexToBrush(audit.Color)
+        };
+        Grid.SetColumn(badgeBorder, 1);
+        headerRow.Children.Add(badgeBorder);
+        infoStack.Children.Add(headerRow);
+
+        infoStack.Children.Add(new TextBlock
+        {
+            Text = audit.Subtitle,
+            FontSize = 11.5,
+            Foreground = (SolidColorBrush)Application.Current.Resources["AgyTextMuted"],
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            MaxLines = 1
+        });
+        Grid.SetColumn(infoStack, 1);
+
+        cardGrid.Children.Add(dot);
+        cardGrid.Children.Add(infoStack);
+        cardBorder.Child = cardGrid;
+
+        cardBorder.PointerEntered += (s, e) =>
+        {
+            cardBorder.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 37, 42, 54));
+            cardBorder.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 59, 66, 84));
+        };
+        cardBorder.PointerExited += (s, e) =>
+        {
+            cardBorder.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 28, 32, 40));
+            cardBorder.BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 42, 47, 61));
+        };
+        cardBorder.PointerPressed += (s, e) =>
+        {
+            ExecuteRareAuditPrompt(audit.Prompt, audit.MaintenanceKey, audit.TabTitle, audit.OneShotSlug);
+        };
+
+        return cardBorder;
+    }
+
+    private void ExecuteRareAuditPrompt(string promptText, string? maintenanceKey, string tabTitle, string? oneShotModelSlug = null)
     {
         if (string.IsNullOrWhiteSpace(promptText)) return;
 
         if (string.IsNullOrWhiteSpace(TxtChatInput.Text))
         {
-            if (PrepareAndDispatchDirectCommand(promptText, maintenanceKey, tabTitle))
+            if (PrepareAndDispatchDirectCommand(promptText, maintenanceKey, tabTitle, oneShotModelSlug))
             {
                 TriggerPromptResumeSync();
             }
@@ -965,7 +1019,8 @@ public sealed partial class MainWindow : Window
         string currentProject = GetEffectiveProjectName();
         var firstPrompt = GetFirstCustomPrompt();
 
-        if (PnlCustomPromptEditor != null && PnlCustomPromptEditor.Visibility == Visibility.Visible)
+        if ((PnlCustomPromptEditor != null && PnlCustomPromptEditor.Visibility == Visibility.Visible) ||
+            (UcPromptsSidebar != null && UcPromptsSidebar.Visibility == Visibility.Visible))
         {
             SyncCustomPromptEditorPanel(force: false);
         }

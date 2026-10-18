@@ -280,6 +280,8 @@ public sealed partial class MainWindow : Window
             UcPromptEditor.SendMessagePointerReleased += BtnSendMessage_PointerReleased;
             UcPromptEditor.SendMessagePointerExited += BtnSendMessage_PointerExited;
             UcPromptEditor.CancelCommandClick += BtnCancelCommand_Click;
+            UcPromptEditor.OneClickGoClick += BtnOneClickGo_Click;
+            UcPromptEditor.DismissOneClickGoClick += BtnDismissOneClickGo_Click;
         }
 
         // Attach DocsSidebar events
@@ -558,6 +560,8 @@ public sealed partial class MainWindow : Window
             UcPromptEditor.SendMessagePointerReleased -= BtnSendMessage_PointerReleased;
             UcPromptEditor.SendMessagePointerExited -= BtnSendMessage_PointerExited;
             UcPromptEditor.CancelCommandClick -= BtnCancelCommand_Click;
+            UcPromptEditor.OneClickGoClick -= BtnOneClickGo_Click;
+            UcPromptEditor.DismissOneClickGoClick -= BtnDismissOneClickGo_Click;
         }
 
         if (UcDocsSidebar != null)

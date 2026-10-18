@@ -209,4 +209,10 @@ public sealed partial class PromptEditorView : UserControl
     private void BtnSendMessage_PointerExited(object sender, PointerRoutedEventArgs e) => SendMessagePointerExited?.Invoke(sender, e);
 
     private void BtnCancelCommand_Click(object sender, RoutedEventArgs e) => CancelCommandClick?.Invoke(sender, e);
+
+    public event RoutedEventHandler? OneClickGoClick;
+    public event RoutedEventHandler? DismissOneClickGoClick;
+
+    private void BtnOneClickGo_Click(object sender, RoutedEventArgs e) => OneClickGoClick?.Invoke(sender, e);
+    private void BtnDismissOneClickGo_Click(object sender, RoutedEventArgs e) => DismissOneClickGoClick?.Invoke(sender, e);
 }

@@ -829,6 +829,18 @@ public sealed partial class MainWindow : Window
         {
             RenderWorkspaceTabs();
         }
+
+        if (session.Id == _activeTerminalId)
+        {
+            if (session.IsWorking)
+            {
+                HideOneClickGoBar();
+            }
+            else
+            {
+                UpdateRecommendationBanner(session.ConversationId);
+            }
+        }
     }
 
     private Border CreateWorkspaceTabBorder(string title, bool isActive, bool isCloseable, string tag, string agentType = "agy", bool isDocActive = false, bool isWorking = false, bool hasUnreadCompletion = false)
@@ -1498,6 +1510,7 @@ public sealed partial class MainWindow : Window
 
         UpdateProjectFocusBadgeUI();
         UpdateTokenPeakMeter(false);
+        UpdateRecommendationBanner(activeSession?.ConversationId);
 
         // Sidebar-Overlays verbergen, die zum vorherigen Kontext gehörten
         HideModelPickerPanel();

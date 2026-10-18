@@ -228,7 +228,11 @@ public sealed partial class MainWindow : Window
 
             if (tabTag == "prompts")
             {
-                UcPromptsSidebar?.ScrollToBottom();
+                SyncCustomPromptEditorPanel(force: true);
+                if (UcPromptsSidebar?.IsTemplatesMode == false)
+                {
+                    UcPromptsSidebar?.ScrollToBottom();
+                }
             }
 
             // Auto-close fullscreen overlays on tab change

@@ -29,6 +29,7 @@ public sealed partial class MainWindow : Window
             UcPromptsSidebar.PromptSelectedForInput += UcPromptsSidebar_PromptSelectedForInput;
             UcPromptsSidebar.PromptOpenInEditorRequested += UcPromptsSidebar_PromptOpenInEditorRequested;
             UcPromptsSidebar.RefreshRequested += UcPromptsSidebar_RefreshRequested;
+            UcPromptsSidebar.AddCustomPromptRequested += UcPromptsSidebar_AddCustomPromptRequested;
         }
     }
 
@@ -39,6 +40,7 @@ public sealed partial class MainWindow : Window
             UcPromptsSidebar.PromptSelectedForInput -= UcPromptsSidebar_PromptSelectedForInput;
             UcPromptsSidebar.PromptOpenInEditorRequested -= UcPromptsSidebar_PromptOpenInEditorRequested;
             UcPromptsSidebar.RefreshRequested -= UcPromptsSidebar_RefreshRequested;
+            UcPromptsSidebar.AddCustomPromptRequested -= UcPromptsSidebar_AddCustomPromptRequested;
         }
     }
 
@@ -89,6 +91,13 @@ public sealed partial class MainWindow : Window
     private void UcPromptsSidebar_RefreshRequested(object? sender, EventArgs e)
     {
         UpdatePromptsTab(force: true);
+        SyncCustomPromptEditorPanel(force: true);
+    }
+
+    private void UcPromptsSidebar_AddCustomPromptRequested(object? sender, EventArgs e)
+    {
+        ShowCustomPromptEditorPanel();
+        OpenPromptEditorForm(-1);
     }
 
     public async void UpdatePromptsTab(bool force = false)

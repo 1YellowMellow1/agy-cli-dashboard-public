@@ -171,6 +171,13 @@ public sealed partial class MainWindow : Window
                     // a) Altersschutz: Das Transkript bzw. dessen letzte Aktivität muss zeitlich NACH (oder max. 30s vor) der Erstellung des Tabs entstanden sein. Alte Chats dürfen niemals freie Tabs kapern!
                     // b) Projektschutz: Der Projektpfad muss exakt übereinstimmen (oder Tab ist "Globaler Fokus" und Chat liegt im Root-Verzeichnis).
                     // c) Rebinding-Schutz: Hatte ein Tab bereits eine ConversationId, darf er nur dann neu gebunden werden, wenn deren Prozess-Lock (.lock) von agy.exe freigegeben wurde (z. B. nach /undo beim 1. Schritt oder /new), während die neue convId aktiv gesperrt ist!
+                    // d) Subagenten-Schutz: Transkripte ohne reale Benutzer-Eingabe (firstInputUtc == null) dürfen NIEMALS an interaktive UI-Terminal-Tabs gebunden werden!
+
+                    if (firstInputUtc == null)
+                    {
+                        TelemetryLogger.Log($"[BrainSync] Skipping dynamic tab binding for convId '{convId}' - no user input steps found (autonomous background subagent).");
+                        return;
+                    }
 
                     var candidateSessions = _terminalSessions.Where(t => 
                     {

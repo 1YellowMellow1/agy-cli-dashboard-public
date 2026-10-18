@@ -16,13 +16,115 @@ public sealed partial class PromptsSidebarView : UserControl
     public event EventHandler<string>? PromptSelectedForInput;
     public event EventHandler<UserPromptItem>? PromptOpenInEditorRequested;
     public event EventHandler? RefreshRequested;
+    public event EventHandler? AddCustomPromptRequested;
+    public event EventHandler? SegmentChanged;
 
     public ObservableCollection<UserPromptItem> DisplayedPrompts { get; } = new();
     private readonly List<UserPromptItem> _allPrompts = new();
 
+    public bool IsTemplatesMode { get; private set; } = true;
+    private int _templatesCount = 0;
+
+    public StackPanel? CustomPromptCardsPanel => PnlCustomPromptCardsList;
+    public StackPanel? RareAuditCardsPanel => PnlRareAuditCardsList;
+    public TextBlock? ProjectBadgeTextBlock => TxtProjectBadge;
+    public Border? ProjectBadgeBorder => BadgeProject;
+
     public PromptsSidebarView()
     {
         this.InitializeComponent();
+        SetMode(true);
+    }
+
+    public void SetTemplatesCount(int count)
+    {
+        _templatesCount = count;
+        if (IsTemplatesMode && TxtPromptCount != null)
+        {
+            TxtPromptCount.Text = $"{count} Vorlage{(count == 1 ? "" : "n")}";
+        }
+    }
+
+    public void SetProjectBadge(string projectName)
+    {
+        if (TxtProjectBadge != null)
+        {
+            TxtProjectBadge.Text = string.IsNullOrWhiteSpace(projectName) ? "Projekt" : projectName;
+        }
+    }
+
+    public void SetMode(bool isTemplatesMode)
+    {
+        IsTemplatesMode = isTemplatesMode;
+
+        if (PnlTemplatesView != null)
+        {
+            PnlTemplatesView.Visibility = isTemplatesMode ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (PnlHistoryView != null)
+        {
+            PnlHistoryView.Visibility = isTemplatesMode ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        if (BtnSegmentTemplates != null && BtnSegmentHistory != null &&
+            TxtSegmentTemplatesLabel != null && TxtSegmentHistoryLabel != null)
+        {
+            var cardBg = Application.Current.Resources.TryGetValue("AgyCardBg", out var bg) ? (Brush)bg : new SolidColorBrush(Windows.UI.Color.FromArgb(255, 28, 32, 40));
+            var borderBrush = Application.Current.Resources.TryGetValue("AgyBorderDefault", out var bb) ? (Brush)bb : new SolidColorBrush(Windows.UI.Color.FromArgb(255, 42, 47, 61));
+            var textPrimary = Application.Current.Resources.TryGetValue("AgyTextPrimary", out var tp) ? (Brush)tp : new SolidColorBrush(Windows.UI.Color.FromArgb(255, 240, 243, 246));
+            var textMuted = Application.Current.Resources.TryGetValue("AgyTextMuted", out var tm) ? (Brush)tm : new SolidColorBrush(Windows.UI.Color.FromArgb(255, 148, 163, 184));
+
+            if (isTemplatesMode)
+            {
+                BtnSegmentTemplates.Background = cardBg;
+                BtnSegmentTemplates.BorderBrush = borderBrush;
+                BtnSegmentTemplates.BorderThickness = new Thickness(1);
+                TxtSegmentTemplatesLabel.Foreground = textPrimary;
+                TxtSegmentTemplatesLabel.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+
+                BtnSegmentHistory.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                BtnSegmentHistory.BorderThickness = new Thickness(0);
+                TxtSegmentHistoryLabel.Foreground = textMuted;
+                TxtSegmentHistoryLabel.FontWeight = Microsoft.UI.Text.FontWeights.Medium;
+            }
+            else
+            {
+                BtnSegmentTemplates.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                BtnSegmentTemplates.BorderThickness = new Thickness(0);
+                TxtSegmentTemplatesLabel.Foreground = textMuted;
+                TxtSegmentTemplatesLabel.FontWeight = Microsoft.UI.Text.FontWeights.Medium;
+
+                BtnSegmentHistory.Background = cardBg;
+                BtnSegmentHistory.BorderBrush = borderBrush;
+                BtnSegmentHistory.BorderThickness = new Thickness(1);
+                TxtSegmentHistoryLabel.Foreground = textPrimary;
+                TxtSegmentHistoryLabel.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+            }
+        }
+
+        UpdateHeaderAndEmptyState();
+
+        if (!isTemplatesMode)
+        {
+            ScrollToBottom();
+        }
+
+        SegmentChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void BtnSegmentTemplates_Click(object sender, RoutedEventArgs e)
+    {
+        SetMode(isTemplatesMode: true);
+    }
+
+    private void BtnSegmentHistory_Click(object sender, RoutedEventArgs e)
+    {
+        SetMode(isTemplatesMode: false);
+    }
+
+    private void BtnAddCustomPrompt_Click(object sender, RoutedEventArgs e)
+    {
+        AddCustomPromptRequested?.Invoke(this, EventArgs.Empty);
     }
 
     public void SetPrompts(string chatTitle, IEnumerable<UserPromptItem> prompts)
@@ -125,7 +227,20 @@ public sealed partial class PromptsSidebarView : UserControl
     {
         if (TxtPromptCount != null)
         {
-            TxtPromptCount.Text = $"{_allPrompts.Count} Prompt{(_allPrompts.Count == 1 ? "" : "s")}";
+            if (IsTemplatesMode)
+            {
+                TxtPromptCount.Text = $"{_templatesCount} Vorlage{(_templatesCount == 1 ? "" : "n")}";
+            }
+            else
+            {
+                TxtPromptCount.Text = $"{_allPrompts.Count} Prompt{(_allPrompts.Count == 1 ? "" : "s")}";
+            }
+        }
+        if (TxtPromptsHeader != null)
+        {
+            TxtPromptsHeader.Text = IsTemplatesMode
+                ? Helpers.Loc.Tr("Sidebars.Prompts.Header", "PROMPT-VORLAGEN")
+                : Helpers.Loc.Tr("Sidebars.Prompts.HistoryHeader", "CHAT-VERLAUF");
         }
         if (PnlEmptyState != null)
         {
@@ -314,11 +429,21 @@ public sealed partial class PromptsSidebarView : UserControl
     {
         if (TxtPromptsHeader != null)
         {
-            TxtPromptsHeader.Text = Helpers.Loc.Tr("Sidebars.Prompts.Header", "PROMPT-VORLAGEN");
+            TxtPromptsHeader.Text = IsTemplatesMode
+                ? Helpers.Loc.Tr("Sidebars.Prompts.Header", "PROMPT-VORLAGEN")
+                : Helpers.Loc.Tr("Sidebars.Prompts.HistoryHeader", "CHAT-VERLAUF");
+        }
+        if (TxtSegmentTemplatesLabel != null)
+        {
+            TxtSegmentTemplatesLabel.Text = Helpers.Loc.Tr("Sidebars.Prompts.SegmentTemplates", "Vorlagen");
+        }
+        if (TxtSegmentHistoryLabel != null)
+        {
+            TxtSegmentHistoryLabel.Text = Helpers.Loc.Tr("Sidebars.Prompts.SegmentHistory", "Chat-Verlauf");
         }
         if (BtnRefreshPrompts != null)
         {
-            ToolTipService.SetToolTip(BtnRefreshPrompts, Helpers.Loc.Tr("Sidebars.Prompts.RefreshTooltip", "Prompts neu laden"));
+            ToolTipService.SetToolTip(BtnRefreshPrompts, Helpers.Loc.Tr("Sidebars.Prompts.RefreshTooltip", "Ansicht neu laden"));
         }
         if (TxtSearch != null)
         {

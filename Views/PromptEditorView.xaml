@@ -8,9 +8,49 @@
 
     <!-- AUSSEN-CONTAINER MIT MODERNEM FLOATING-PADDING -->
     <Grid Background="{StaticResource AgyInputBg}" Padding="16,2,16,8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- DYNAMISCHE MODELL- & EFFORT-EMPFEHLUNG (One-Click Go) -->
+        <Border x:Name="BdrOneClickGoBar" x:FieldModifier="public" Grid.Row="0"
+                Visibility="Collapsed"
+                Background="{StaticResource AgySurfaceSubtle}"
+                BorderBrush="{StaticResource AgyAccent}"
+                BorderThickness="1"
+                CornerRadius="{StaticResource AgyRadiusMd}"
+                Margin="0,0,0,6"
+                Padding="12,5,10,5">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ImageIcon Grid.Column="0" Source="ms-appx:///Assets/Icons/zap.svg" Width="14" Height="14" VerticalAlignment="Center" UseLayoutRounding="True" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <TextBlock Text="Freigabe erforderlich · Empfohlen:" FontSize="{StaticResource AgyFontSizeCaption}" Foreground="{StaticResource AgyTextSecondary}" VerticalAlignment="Center" />
+                    <Border Background="{StaticResource AgyCardBg}" BorderBrush="{StaticResource AgyBorderStrong}" BorderThickness="1" CornerRadius="{StaticResource AgyRadiusSm}" Padding="6,2" VerticalAlignment="Center">
+                        <TextBlock x:Name="TxtRecommendedModelBadge" x:FieldModifier="public" Text="Gemini 3.8 Flash (High)" FontSize="{StaticResource AgyFontSizeMicro}" FontWeight="SemiBold" Foreground="{StaticResource AgyAccentLight}" />
+                    </Border>
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Button Style="{StaticResource AgyPrimaryButtonStyle}" x:Name="BtnOneClickGo" x:FieldModifier="public" Click="BtnOneClickGo_Click" Padding="12,3" Height="28" CornerRadius="{StaticResource AgyRadiusPill}" ToolTipService.ToolTip="Führt die Freigabe ('go') einmalig mit dem empfohlenen Modell und Effort aus. Danach fällt die Sitzung automatisch wieder auf Ihr Standardmodell zurück.">
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <TextBlock Text="⚡" FontSize="11" />
+                            <TextBlock Text="Mit Empfehlung ausführen ('go')" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="SemiBold" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource AgyBorderlessButtonStyle}" x:Name="BtnDismissOneClickGo" x:FieldModifier="public" Click="BtnDismissOneClickGo_Click" Width="26" Height="26" CornerRadius="{StaticResource AgyRadiusPill}" ToolTipService.ToolTip="Empfehlung ausblenden">
+                        <ImageIcon Source="ms-appx:///Assets/Icons/x.svg" Width="10" Height="10" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
 
         <!-- FLOATING PROMPT CAPSULE (Einheitliche Kapsel nach modernem Dev-Tool-Standard) -->
-        <Grid>
+        <Grid Grid.Row="1">
             <!-- Pulse Glow Border bei aktiver KI-Generierung -->
             <Border x:Name="ChatInputPulseBorder" x:FieldModifier="public"
                     Margin="-2" 
