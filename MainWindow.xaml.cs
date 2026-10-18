@@ -281,6 +281,7 @@ public sealed partial class MainWindow : Window
             UcPromptEditor.SendMessagePointerExited += BtnSendMessage_PointerExited;
             UcPromptEditor.CancelCommandClick += BtnCancelCommand_Click;
             UcPromptEditor.OneClickGoClick += BtnOneClickGo_Click;
+            UcPromptEditor.EcoSendRightTapped += BtnEcoSend_RightTapped;
             UcPromptEditor.DismissOneClickGoClick += BtnDismissOneClickGo_Click;
         }
 
@@ -561,6 +562,7 @@ public sealed partial class MainWindow : Window
             UcPromptEditor.SendMessagePointerExited -= BtnSendMessage_PointerExited;
             UcPromptEditor.CancelCommandClick -= BtnCancelCommand_Click;
             UcPromptEditor.OneClickGoClick -= BtnOneClickGo_Click;
+            UcPromptEditor.EcoSendRightTapped -= BtnEcoSend_RightTapped;
             UcPromptEditor.DismissOneClickGoClick -= BtnDismissOneClickGo_Click;
         }
 

@@ -380,7 +380,36 @@
                                     <ImageIcon x:Name="IconVoice" x:FieldModifier="public" Source="ms-appx:///Assets/Icons/mic.svg" Width="16" Height="16" UseLayoutRounding="True" />
                                 </Button>
 
-                                <Button Style="{StaticResource AgyPrimaryButtonStyle}" x:Name="BtnSendMessage" x:FieldModifier="public" Click="BtnSendMessage_Click" RightTapped="BtnSendMessage_RightTapped" PointerPressed="BtnSendMessage_PointerPressed" PointerReleased="BtnSendMessage_PointerReleased" PointerExited="BtnSendMessage_PointerExited" Width="34" Height="34" Padding="0" CornerRadius="{StaticResource AgyRadiusPill}" ToolTipService.ToolTip="Befehl an Antigravity senden (Eingabetaste: Aktuelles Modell · Rechtsklick: Einmalig mit Modell &amp; Effort senden · Gedrückthalten: mit Schnellaktion senden)">
+                                <!-- ECO / EMPFEHLUNGS-SENDEBUTTON (Dynamisch sichtbar bei aktiver KI-Modell-Empfehlung) -->
+                                <Button x:Name="BtnEcoSendMessage" x:FieldModifier="public"
+                                        Visibility="Collapsed"
+                                        Click="BtnEcoSendMessage_Click"
+                                        RightTapped="BtnEcoSendMessage_RightTapped"
+                                        Height="34" Padding="11,0,12,0"
+                                        Background="#10B981"
+                                        BorderBrush="#34D399"
+                                        BorderThickness="1"
+                                        CornerRadius="{StaticResource AgyRadiusPill}"
+                                        ToolTipService.ToolTip="Mit empfohlenem KI-Modell senden (Eingabetaste oder Linksklick)">
+                                    <Button.Resources>
+                                        <SolidColorBrush x:Key="ButtonBackground" Color="#10B981" />
+                                        <SolidColorBrush x:Key="ButtonBackgroundPointerOver" Color="#059669" />
+                                        <SolidColorBrush x:Key="ButtonBackgroundPressed" Color="#047857" />
+                                        <SolidColorBrush x:Key="ButtonBorderBrush" Color="#34D399" />
+                                        <SolidColorBrush x:Key="ButtonBorderBrushPointerOver" Color="#6EE7B7" />
+                                        <SolidColorBrush x:Key="ButtonBorderBrushPressed" Color="#10B981" />
+                                        <SolidColorBrush x:Key="ButtonForeground" Color="#FFFFFF" />
+                                        <SolidColorBrush x:Key="ButtonForegroundPointerOver" Color="#FFFFFF" />
+                                        <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#FFFFFF" />
+                                    </Button.Resources>
+                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <TextBlock Text="⚡" FontSize="11.5" Foreground="White" VerticalAlignment="Center" Margin="0,-1,0,0" />
+                                        <TextBlock x:Name="TxtEcoSendModelLabel" x:FieldModifier="public" Text="4 Argon · High" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center" />
+                                        <ImageIcon Source="ms-appx:///Assets/Icons/send-white.svg" Width="14" Height="14" VerticalAlignment="Center" UseLayoutRounding="True" Margin="1,0,0,0" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button Style="{StaticResource AgyPrimaryButtonStyle}" x:Name="BtnSendMessage" x:FieldModifier="public" Click="BtnSendMessage_Click" RightTapped="BtnSendMessage_RightTapped" PointerPressed="BtnSendMessage_PointerPressed" PointerReleased="BtnSendMessage_PointerReleased" PointerExited="BtnSendMessage_PointerExited" Width="34" Height="34" Padding="0" CornerRadius="{StaticResource AgyRadiusPill}" ToolTipService.ToolTip="Befehl an Antigravity senden (Eingabetaste: Aktuelles bzw. empfohlenes Modell · Klick auf Blau: Aktuelles Standardmodell · Rechtsklick: Einmalig mit Modell &amp; Effort senden · Gedrückthalten: mit Schnellaktion senden)">
                                     <FlyoutBase.AttachedFlyout>
                                         <Flyout x:Name="FlyoutOneShotSend" x:FieldModifier="public" Placement="TopEdgeAlignedRight" ShouldConstrainToRootBounds="False">
                                             <Flyout.FlyoutPresenterStyle>

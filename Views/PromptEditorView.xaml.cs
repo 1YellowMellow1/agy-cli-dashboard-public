@@ -211,8 +211,11 @@ public sealed partial class PromptEditorView : UserControl
     private void BtnCancelCommand_Click(object sender, RoutedEventArgs e) => CancelCommandClick?.Invoke(sender, e);
 
     public event RoutedEventHandler? OneClickGoClick;
+    public event RightTappedEventHandler? EcoSendRightTapped;
     public event RoutedEventHandler? DismissOneClickGoClick;
 
     private void BtnOneClickGo_Click(object sender, RoutedEventArgs e) => OneClickGoClick?.Invoke(sender, e);
+    private void BtnEcoSendMessage_Click(object sender, RoutedEventArgs e) => OneClickGoClick?.Invoke(sender, e);
+    private void BtnEcoSendMessage_RightTapped(object sender, RightTappedRoutedEventArgs e) => EcoSendRightTapped?.Invoke(sender, e);
     private void BtnDismissOneClickGo_Click(object sender, RoutedEventArgs e) => DismissOneClickGoClick?.Invoke(sender, e);
 }

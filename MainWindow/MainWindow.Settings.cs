@@ -628,7 +628,7 @@ public sealed partial class MainWindow : Window
         {
             ("Deutsch erzwingen", "Kommuniziere mit dem Benutzer ausschließlich auf Deutsch (Deutsch)."),
             ("Freigabe-Pflicht ('go')", "Bevor du Quellcode schreibst, veränderst oder neue Programmdateien erstellst, warte AUSNAHMSLOS IMMER auf die ausdrückliche Freigabe ‚go‘ durch den Benutzer (Ausnahmen: autonomer Ziel-Modus via ‚/goal‘ oder Deployment via ‚deploy‘). Das gilt strikt auch für Bugfixes, kleine Korrekturen und Folgefehler an Quellcode-Dateien! Ausdrücklich ausgenommen von der Freigabe-Pflicht und immer automatisch erlaubt sind interne Wartungs- und Dokumentationsaufgaben: Git-Sicherungen (git commit, git add), das Führen von docs/protocol.md sowie die Wissens-Sicherung in docs/knowledge.md der globalen Wissensdatenbank und das Pflegen der TODO.md. Bevor du ein Schreib-Tool (write_to_file, replace_file_content etc.) für Quellcodedateien aufrufst, MUSST du in deinen internen Gedanken prüfen: ‚Hat der User in dieser Nachricht das Wort „go“ (bzw. „/goal“ oder bei Deployments „deploy“) geschrieben?‘ Nur dann darfst du Quellcode schreiben. Lese-, Analyse- und Suchwerkzeuge dürfen ohne Freigabe ausgeführt werden."),
-            ("Abschlussblock & Status (Auto-Reflexion, Freigabe, Fazit)", "Beende deine finale Antwort eines Turns verbindlich mit einem einheitlichen, kompakten Abschlussblock in exakt dieser Reihenfolge:\n\n1. Trennlinie ('---'):\nLeite den gesamten formalen Abschlussblock immer zwingend mit genau einer horizontalen Trennlinie ('---') ein, um ihn optisch sauber vom eigentlichen Antworttext abzugrenzen. (Wichtig: Es gibt im gesamten Abschlussblock AUSNAHMSLOS NUR DIESE EINE Trennlinie ganz zu Beginn; zwischen den Zeilen Auto-Reflexion, Freigabe-Status und Zusammenfassung dürfen NIEMALS weitere Trennstriche stehen!).\n\n2. Auto-Reflexion:\nIst die Auto-Reflexion deaktiviert (Schild-Button aus, '[Auto-Reflexion: DEAKTIVIERT]' im Prompt, 'IsAutoReflexionEnabled: false' in dashboard_chat.json oder Projekt in DisabledAutoReflexionProjects – WICHTIG: Solange im aktuellen Turn KEINE explizite '[AUFWAND-CHECK...]' / '[Prüfe deine letzte Arbeit...]' Direktive vom Stop-Hook oder Benutzer kam, gilt die Auto-Reflexion standardmäßig immer als DEAKTIVIERT!), führe KEINE Prüfung und keinen Subagenten aus und schreibe an dieser Stelle exakt: '🔍 **Auto-Reflexion:** Deaktiviert' (Freigabe-Status und Zusammenfassung bleiben unverändert bestehen).\nNur wenn sie explizit aktiv ist: Die Zeile steht direkt über dem Freigabe-Status.\n- Bei reinen Fragen/Analysen/Konzepten/Doku ohne Codeänderungen: '🔍 **Auto-Reflexion:** Übersprungen' (bzw. '🔍 **Auto-Reflexion (Kein Check):** Prüfung übersprungen – keine Codeänderungen').\n- Bei geringem Aufwand (Schnell-Modus: <= 2 Dateien und <= 80 Zeilen, UI/Styles oder isolierter Bugfix): Führe im Turn einen schnellen Build-/Syntaxcheck oder präzisen Selbstcheck durch (strikt OHNE Subagent): '🔍 **Auto-Reflexion:** Gering (0 Fehler)' (oder 'Gering (X Fehler behoben)').\n- Bei mittlerem/hohem Aufwand (Sicherheits-Audit: ab 3 Quellcode-Dateien ODER > 80 Zeilen Logik ODER Concurrency im Diff): Beauftrage VOR deiner Antwort zwingend einen neutralen Subagenten (Code Auditor). Die Zeile zeigt transparent das reale Audit-Ergebnis:\n  * Wenn Blocker gefunden und behoben wurden: '🔍 **Auto-Reflexion:** X Blocker behoben (<Kurzhinweis>)' (z. B. '1 Blocker behoben (Pfad korrigiert)').\n  * Wenn keine Blocker gefunden wurden: '🔍 **Auto-Reflexion:** Freigabe (0 Blocker im 4-Augen-Audit)' (bzw. 'Mittel (0 Blocker im 4-Augen-Audit)').\n\n3. Freigabe-Status (Ampel-Icon):\nPlatziere den Freigabe-Status als eigenständigen Absatz vor der Zusammenfassung. Texte müssen maximal KURZ, EINZEILIG und OHNE redundante Zusätze sein:\n- Sobald Code- oder Dateiänderungen vorgeschlagen, geplant, als Konzept/Variante zur Auswahl gestellt werden oder noch anstehen (auch wenn der Benutzer erst eine Variante wählen oder freigeben muss): '🚦 **Freigabe-Status:** 🔴 **'go' erforderlich** (Empfehlung: <Modell>, <Effort>)' – nenne in Klammern stets eine fundierte Modell- und Effort-Empfehlung für die bevorstehende Ausführung (z. B. 'Gemini 3.8 Flash, High', 'Gemini 4 Argon, Low', 'Claude Sonnet 5.5, Med' oder 'Claude Opus 5.5, High' orientiert an Komplexität, Risiko und den Modellauswahl-Optionen des Dashboards).\n- Wenn 'go' in diesem Turn erteilt und die Umsetzung vollendet wurde: '🚦 **Freigabe-Status:** 🟢 **'go' ausgeführt**'\n- Ausschließlich bei reinen Wissensfragen, Code-Erklärungen, abgeschlossenen Recherchen oder wenn alles zu 100% fertig ist und KEINERLEI Codeänderungen mehr anstehen: '🚦 **Freigabe-Status:** 🟢 **Nicht erforderlich**'\n- Bei anstehenden Deployments: '🚦 **Freigabe-Status:** 🟡 **'deploy' erforderlich**'\n\n4. Zusammenfassung (Allerletzte Zeile):\nDie fettgedruckte Zusammenfassung beginnend mit '💡  **Einfach gesagt: <Text>**' (zwei Leerzeichen nach dem Emoji) und kurzen Status-Daten ( <Time> (Format: DD.MM.YYYY, HH:mm:ss Uhr)) MUSS zwingend und ausnahmslos als ALLERLETZTE Zeile ganz am Ende der Antwort stehen.\n\nBei rein technischen Zwischenmeldungen und reaktiven Task-Wakeups (z. B. während oder nach asynchronen Hintergrundbefehlen wie Builds/PM2) entfällt dieser Abschlussblock vollständig."),
+            ("Abschlussblock & Status (Auto-Reflexion, Freigabe, Fazit)", "Beende deine finale Antwort eines Turns verbindlich mit einem einheitlichen Abschlussblock in exakt dieser Reihenfolge (entfällt bei rein technischen Zwischenmeldungen/Task-Wakeups):\n\n1. Trennlinie ('---'):\nGenau EINE horizontale Trennlinie ('---') ganz zu Beginn des Abschlussblocks (keine weiteren Trennstriche zwischen den Zeilen!).\n\n2. Auto-Reflexion:\nStandardmäßig DEAKTIVIERT (solange im Turn keine explizite '[AUFWAND-CHECK...]' / '[Prüfe deine letzte Arbeit...]' Direktive kam oder in dashboard_chat.json deaktiviert): '🔍 **Auto-Reflexion:** Deaktiviert'.\nNur wenn explizit aktiv:\n- Reine Fragen/Analyse/Doku ohne Codeänderung: '🔍 **Auto-Reflexion:** Übersprungen'\n- Geringer Aufwand (<= 2 Dateien, <= 80 Zeilen, UI/Bugfix, ohne Subagent): '🔍 **Auto-Reflexion:** Gering (0 Fehler)' (bzw. 'X Fehler behoben')\n- Mittlerer/hoher Aufwand (ab 3 Code-Dateien, > 80 Zeilen oder Concurrency -> 4-Augen-Subagent): '🔍 **Auto-Reflexion:** Freigabe (0 Blocker im 4-Augen-Audit)' (bzw. 'X Blocker behoben (<Kurzhinweis>)')\n\n3. Freigabe-Status (Ampel-Icon, kurz & einzeilig):\n- Bei geplanten/offenen Codeänderungen oder Variantenwahl: '🚦 **Freigabe-Status:** 🔴 **'go' erforderlich**'\n- Nach ausgeführtem 'go': '🚦 **Freigabe-Status:** 🟢 **'go' ausgeführt**'\n- Bei reinen Fragen/Abschluss ohne offene Codeänderung: '🚦 **Freigabe-Status:** 🟢 **Nicht erforderlich**'\n- Bei anstehenden Deployments: '🚦 **Freigabe-Status:** 🟡 **'deploy' erforderlich**'\n\n4. Modell-Empfehlung (eigene Zeile für Eco-Send-Button):\n- Sobald 'go' erforderlich ist oder eine nächste Aufgabe ansteht: '🎯 **Modell-Empfehlung:** <Modell>, <Effort>' (z. B. 'Gemini 3.8 Flash, High' oder 'Gemini 4 Argon, High'). Bei Drittanbieter-Modellen (Claude/GPT) IMMER mit Gemini-Alternative: '🎯 **Modell-Empfehlung:** Claude Sonnet 5.5, High (Alt: Gemini 4 Argon, High)'.\n- Wenn alles erledigt ist und keine Folgeaufgabe ansteht: '🎯 **Modell-Empfehlung:** Standardmodell beibehalten'\n\n5. Zusammenfassung (Allerletzte Zeile):\n'💡  **Einfach gesagt: <Text>** <DD.MM.YYYY, HH:mm:ss Uhr>' (zwei Leerzeichen nach dem Emoji)."),
             ("Git-Commit vor Änderung", "Bevor du Code schreibst oder Dateien erstellst, stelle zwingend sicher, dass alle aktuellen Änderungen im Repository in einem Git-Commit gesichert sind (z. B. vorab durch einen commit), um einen sauberen Ausgangspunkt zu haben. Git-Operationen zur Arbeitsstandssicherung (z. B. git add, git commit) dürfen und sollen immer automatisch ohne gesondertes 'go' ausgeführt werden."),
             ("Protokoll-Führung", "Immer wenn der Agent Code-, Dokumentations- oder Konfigurationsänderungen am Projekt vornimmt, muss er am Ende seines Arbeitszyklus (vor der finalen Antwort) automatisch und ohne vorheriges 'go' einen Eintrag in docs/protocol.md im Shorthand-Format hinzufügen."),
             ("Wissens-Sicherung", $"Prüfe am Ende jedes Arbeitszyklus (vor der finalen Antwort) eigenständig, ob im Gesprächsverlauf neue Erkenntnisse über die in diesem Chat verwendete Programmiersprache, Frameworks oder Bibliotheken entstanden sind. Falls ja, sichere dieses Wissen immer direkt und vollautomatisch (ohne vorheriges 'go') in der lokalen Wissensdatenbank docs/knowledge.md ."),
@@ -643,7 +643,7 @@ public sealed partial class MainWindow : Window
         {
 
             string defKey = NormalizeRuleKey(def.Name);
-            bool alreadyExists = data.custom_global_injections.Any(x =>
+            var existingMatch = data.custom_global_injections.FirstOrDefault(x =>
             {
                 if (x == null || string.IsNullOrWhiteSpace(x.Name)) return false;
                 if (string.Equals(x.Name, def.Name, StringComparison.OrdinalIgnoreCase)) return true;
@@ -659,7 +659,15 @@ public sealed partial class MainWindow : Window
                 return false;
             });
 
-            if (!alreadyExists)
+            if (existingMatch != null)
+            {
+                if (defKey.StartsWith("abschlussblock", StringComparison.OrdinalIgnoreCase) &&
+                    (existingMatch.Content == null || !existingMatch.Content.Contains("🎯 **Modell-Empfehlung:**", StringComparison.Ordinal)))
+                {
+                    existingMatch.Content = def.Content;
+                }
+            }
+            else
             {
                 data.custom_global_injections.Add(new CustomInjectionItem
                 {
@@ -728,14 +736,7 @@ public sealed partial class MainWindow : Window
                 string rootGeminiMdPath = Path.Combine(projPath, "GEMINI.md");
                 string legacyGeminiMdPath = Path.Combine(projPath, ".gemini", "GEMINI.md");
 
-                string todoCheckPath = Path.Combine(projPath, "TODO.md");
-                if (!File.Exists(todoCheckPath) && File.Exists(Path.Combine(projPath, "todo.md")))
-                {
-                    todoCheckPath = Path.Combine(projPath, "todo.md");
-                }
-                bool hasTodo = File.Exists(todoCheckPath) && !string.IsNullOrWhiteSpace(File.ReadAllText(todoCheckPath));
-
-                if ((activeProjRules != null && activeProjRules.Count > 0) || hasTodo)
+                if (activeProjRules != null && activeProjRules.Count > 0)
                 {
                     var sbProj = new StringBuilder();
                     sbProj.AppendLine($"# Projekt-Regeln ({projName})");
@@ -908,6 +909,16 @@ public sealed partial class MainWindow : Window
             }
 
             WriteAllTextAtomic(geminiMdPath, finalContent);
+
+            int byteCount = Encoding.UTF8.GetByteCount(finalContent);
+            if (byteCount > 23600)
+            {
+                ShowNotice("Regeldatei über 24 KB", $"Globale GEMINI.md ({byteCount:N0} Bytes) überschreitet das CLI-Limit (~23.600 Bytes)! Das Dateiende wird im Chat abgeschnitten.", InfoBarSeverity.Error);
+            }
+            else if (byteCount > 20000)
+            {
+                ShowNotice("Regeldatei fast voll", $"Globale GEMINI.md nähert sich dem 24-KB-Limit ({byteCount:N0} / 23.600 Bytes). Bitte Regeln kompakt halten.", InfoBarSeverity.Warning);
+            }
         }
         catch (Exception ex)
         {
@@ -954,6 +965,16 @@ public sealed partial class MainWindow : Window
             }
 
             WriteAllTextAtomic(rootGeminiMdPath, finalContent);
+
+            int byteCount = Encoding.UTF8.GetByteCount(finalContent);
+            if (byteCount > 23600)
+            {
+                ShowNotice("Projektregeln über 24 KB", $"GEMINI.md ({projName}: {byteCount:N0} Bytes) überschreitet das CLI-Limit (~23.600 Bytes)! Das Dateiende wird im Chat abgeschnitten.", InfoBarSeverity.Error);
+            }
+            else if (byteCount > 20000)
+            {
+                ShowNotice("Projektregeln fast voll", $"GEMINI.md ({projName}) nähert sich dem 24-KB-Limit ({byteCount:N0} / 23.600 Bytes). Bitte Regeln kompakt halten.", InfoBarSeverity.Warning);
+            }
         }
         catch (Exception ex)
         {

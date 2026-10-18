@@ -2768,6 +2768,10 @@ public sealed partial class MainWindow : Window
         if (e.Key == VirtualKey.Escape)
         {
             e.Handled = true;
+            if (!string.IsNullOrEmpty(_currentRecommendedModelSlug))
+            {
+                HideOneClickGoBar();
+            }
             return;
         }
 
@@ -2815,7 +2819,9 @@ public sealed partial class MainWindow : Window
 
                 bool isLongPress = elapsedMs >= 600 || _isLongPressThresholdReached;
                 StopLongPressTimer();
-                SendPromptToTerminal(isLongPress);
+                string? ecoSlug = _currentRecommendedModelSlug;
+                HideOneClickGoBar();
+                SendPromptToTerminal(isLongPress, oneShotModelId: ecoSlug);
             }
         }
     }
@@ -3153,6 +3159,7 @@ public sealed partial class MainWindow : Window
 
         bool isLongPress = elapsedMs >= 600 || _isLongPressThresholdReached;
         StopLongPressTimer();
+        HideOneClickGoBar();
         SendPromptToTerminal(isLongPress);
     }
 

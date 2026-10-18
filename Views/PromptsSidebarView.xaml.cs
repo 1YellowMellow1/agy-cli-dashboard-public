@@ -24,6 +24,8 @@ public sealed partial class PromptsSidebarView : UserControl
     private int _templatesCount = 0;
     private string _currentProjectBadge = "Projekt";
 
+    public StackPanel CustomPromptCardsPanel => PnlCustomPromptCardsList;
+    public StackPanel RareAuditCardsPanel => PnlRareAuditCardsList;
     public StackPanel CustomCardsHost => PnlCustomPromptCardsList;
     public StackPanel AuditCardsHost => PnlRareAuditCardsList;
     public bool IsTemplatesMode => PnlTemplatesView?.Visibility == Visibility.Visible;

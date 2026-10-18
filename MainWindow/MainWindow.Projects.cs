@@ -154,6 +154,7 @@ public sealed partial class MainWindow : Window
                 break;
             case "prompts":
                 UpdatePromptsTab();
+                SyncCustomPromptEditorPanel(force: true);
                 break;
             case "files":
                 UpdateFilesTab(isGlobal, projectPath, selectedProject);

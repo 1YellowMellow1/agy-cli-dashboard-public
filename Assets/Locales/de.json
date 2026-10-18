@@ -89,8 +89,11 @@
     },
     "Prompts": {
       "Header": "PROMPT-VORLAGEN",
+      "HistoryHeader": "CHAT-PROMPTS",
+      "TemplatesTab": "Vorlagen",
+      "HistoryTab": "Verlauf",
       "SearchPlaceholder": "Prompts durchsuchen...",
-      "RefreshTooltip": "Prompts neu laden"
+      "RefreshTooltip": "Ansicht neu laden"
     },
     "Git": {
       "Header": "GIT REPOSITORY & HISTORIE",
