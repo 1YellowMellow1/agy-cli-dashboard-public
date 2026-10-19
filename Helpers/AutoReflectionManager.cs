@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -61,7 +61,7 @@ public static class AutoReflectionManager
     /// </summary>
     public static string[] ReadTailLinesShared(string path, int maxBytes = 512 * 1024)
     {
-        return AgyCliDashboard.Services.DatabaseService.ReadTailLinesShared(path, maxBytes).ToArray();
+        return AgyCliDashboard.Services.DatabaseService.ReadTailLinesShared(path, maxBytes, includeFirstHeaderLine: false).ToArray();
     }
 
     private static readonly Regex s_concurrencyRiskRegex = new(

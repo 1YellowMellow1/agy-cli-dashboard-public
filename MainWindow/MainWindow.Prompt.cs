@@ -498,19 +498,6 @@ public sealed partial class MainWindow : Window
                 oneShotModelId = _pendingAuditOneShotSlug;
             }
         }
-        _pendingAuditOneShotSlug = null;
-
-        // One-Shot-Modellausführung (z. B. Rechtsklick auf Senden oder Google-Chat-Autonomie -> /model gemini-4-argon-high <prompt>):
-        // Führt exakt diesen einen Turn mit dem angegebenen Modell aus und stellt danach automatisch das vorherige Session-Modell wieder her.
-        if (!string.IsNullOrWhiteSpace(oneShotModelId) &&
-            !string.IsNullOrWhiteSpace(text) &&
-            !isVoicePending &&
-            activeSession?.AgentType != "clawcode" &&
-            !text.StartsWith("/model ", StringComparison.OrdinalIgnoreCase))
-        {
-            text = $"/model {oneShotModelId} {text}";
-            TelemetryLogger.Log($"[SendPromptToTerminal] One-shot model prefix applied: /model {oneShotModelId}");
-        }
 
         var targetControl = activeSession?.Control ?? ActiveTerminal;
         bool isFreshSessionBooting = isFirstDispatch && activeSession != null && (DateTime.UtcNow - activeSession.CreatedAt).TotalMilliseconds < 3500;
@@ -638,6 +625,14 @@ public sealed partial class MainWindow : Window
                     return;
                 }
             }
+            else
+            {
+                await ApplyOneShotOrRevertModelOnPtyAsync(activeSession, targetControl, oneShotModelId);
+                if ((activeSession != null && !_terminalSessions.Contains(activeSession)) || targetControl.ConPTYTerm == null)
+                {
+                    return;
+                }
+            }
 
             // Bracketed Paste Mode mit Vorbereitung & Bereinigung typografischer Sonderzeichen
             string payloadText = isVoicePending && !text.StartsWith(" ") ? " " + text : text;
@@ -760,6 +755,128 @@ public sealed partial class MainWindow : Window
         "- Gibt es aufgeblähte Codeteile, die durch vorherige Lösungsversuche\n" +
         "  entstanden sind und jetzt sauber aufgeräumt werden können?";
 
+    private void PreselectOneShotModelInTerminal(string? oneShotModelId)
+    {
+        if (string.IsNullOrWhiteSpace(oneShotModelId)) return;
+
+        var activeSession = _terminalSessions.FirstOrDefault(t => t.Id == _activeTerminalId);
+        if (activeSession?.AgentType == "clawcode") return;
+
+        string rawCurrent = !string.IsNullOrWhiteSpace(_currentModelId) ? _currentModelId : LoadAgyModelFromSettings();
+        string currentCliSlug = string.IsNullOrWhiteSpace(rawCurrent)
+            ? "gemini-3.8-flash-high"
+            : MapOpenRouterToAgyCliModelId(rawCurrent, rawCurrent);
+        string targetSlug = MapOpenRouterToAgyCliModelId(oneShotModelId, oneShotModelId);
+
+        if (activeSession != null)
+        {
+            if (string.IsNullOrWhiteSpace(activeSession.PendingRevertModelId) &&
+                !string.Equals(currentCliSlug, targetSlug, StringComparison.OrdinalIgnoreCase))
+            {
+                activeSession.PendingRevertModelId = currentCliSlug;
+            }
+            activeSession.PreselectedOneShotModelId = targetSlug;
+        }
+
+        CurrentModelId = targetSlug;
+
+        try
+        {
+            var pty = (activeSession?.Control ?? ActiveTerminal)?.ConPTYTerm;
+            if (pty != null)
+            {
+                pty.WriteToTerm($"/model {targetSlug}\r");
+                TelemetryLogger.Log($"[PreselectOneShotModel] Pre-switched model via standalone command: /model {targetSlug}");
+            }
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[PreselectOneShotModel] Error: {ex.Message}");
+        }
+    }
+
+    private async Task ApplyOneShotOrRevertModelOnPtyAsync(
+        TerminalTabSession? session,
+        EasyWindowsTerminalControl.EasyTerminalControl? targetControl,
+        string? oneShotModelId)
+    {
+        var pty = targetControl?.ConPTYTerm;
+        if (pty == null || session?.AgentType == "clawcode") return;
+
+        string rawCurrent = !string.IsNullOrWhiteSpace(_currentModelId) ? _currentModelId : LoadAgyModelFromSettings();
+        string currentCliSlug = string.IsNullOrWhiteSpace(rawCurrent)
+            ? "gemini-3.8-flash-high"
+            : MapOpenRouterToAgyCliModelId(rawCurrent, rawCurrent);
+
+        if (!string.IsNullOrWhiteSpace(oneShotModelId))
+        {
+            string targetSlug = MapOpenRouterToAgyCliModelId(oneShotModelId, oneShotModelId);
+            if (session != null &&
+                string.IsNullOrWhiteSpace(session.PendingRevertModelId) &&
+                !string.Equals(currentCliSlug, targetSlug, StringComparison.OrdinalIgnoreCase))
+            {
+                session.PendingRevertModelId = currentCliSlug;
+                TelemetryLogger.Log($"[OneShotModel] Saved revert target '{currentCliSlug}' for session {session.Id}.");
+            }
+
+            CurrentModelId = targetSlug;
+
+            bool alreadyPreselected = session != null &&
+                string.Equals(session.PreselectedOneShotModelId, targetSlug, StringComparison.OrdinalIgnoreCase);
+            if (session != null)
+            {
+                session.PreselectedOneShotModelId = null;
+            }
+
+            if (!alreadyPreselected)
+            {
+                pty.WriteToTerm($"/model {targetSlug}\r");
+                TelemetryLogger.Log($"[OneShotModel] Dispatched standalone model switch before prompt: /model {targetSlug}");
+                await Task.Delay(300);
+            }
+        }
+        else if (session != null)
+        {
+            session.PreselectedOneShotModelId = null;
+            if (!string.IsNullOrWhiteSpace(session.PendingRevertModelId))
+            {
+                string revertSlug = session.PendingRevertModelId;
+                session.PendingRevertModelId = null;
+                CurrentModelId = revertSlug;
+                pty.WriteToTerm($"/model {revertSlug}\r");
+                TelemetryLogger.Log($"[OneShotModel] Reverted session {session.Id} to '{revertSlug}' before regular prompt.");
+                await Task.Delay(300);
+            }
+        }
+    }
+
+    private async Task DispatchDirectCommandPayloadAsync(
+        TerminalTabSession? activeSession,
+        EasyWindowsTerminalControl.EasyTerminalControl targetControl,
+        string text,
+        string? oneShotModelId)
+    {
+        try
+        {
+            await ApplyOneShotOrRevertModelOnPtyAsync(activeSession, targetControl, oneShotModelId);
+            if ((activeSession != null && !_terminalSessions.Contains(activeSession)) || targetControl.ConPTYTerm == null)
+            {
+                return;
+            }
+
+            targetControl.ConPTYTerm.WriteToTerm(PrepareConPtyPayload(text));
+            if (activeSession != null)
+            {
+                MarkTerminalPromptDispatched(activeSession);
+            }
+            _lastPromptSendTime = DateTime.Now;
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[DispatchDirectCommandPayloadAsync] Error: {ex.Message}");
+        }
+    }
+
     private bool PrepareAndDispatchDirectCommand(string text, string? maintenanceKey = null, string? tabTitle = null, string? oneShotModelId = null)
     {
         if (ActiveTerminal?.ConPTYTerm == null)
@@ -787,19 +904,9 @@ public sealed partial class MainWindow : Window
             RecordProjectMaintenanceTimestamp(GetCurrentTargetProjectForMaintenance(), maintenanceKey);
         }
 
-        if (!string.IsNullOrWhiteSpace(oneShotModelId) &&
-            !string.IsNullOrWhiteSpace(text) &&
-            activeSession?.AgentType != "clawcode" &&
-            !text.StartsWith("/model ", StringComparison.OrdinalIgnoreCase))
-        {
-            text = $"/model {oneShotModelId} {text}";
-            TelemetryLogger.Log($"[PrepareAndDispatchDirectCommand] One-shot model prefix applied: /model {oneShotModelId}");
-        }
-
         try
         {
-            ActiveTerminal.ConPTYTerm.WriteToTerm(PrepareConPtyPayload(text));
-
+            var targetControl = activeSession?.Control ?? ActiveTerminal;
             _initialTerminalId = null;
             if (activeSession != null)
             {
@@ -811,6 +918,7 @@ public sealed partial class MainWindow : Window
                 MarkTerminalPromptDispatched(activeSession);
             }
             _lastPromptSendTime = DateTime.Now;
+            _ = DispatchDirectCommandPayloadAsync(activeSession, targetControl, text, oneShotModelId);
             return true;
         }
         catch (Exception ex)
@@ -1746,6 +1854,7 @@ public sealed partial class MainWindow : Window
     {
         TelemetryLogger.Log($"[Click Trace] {nameof(BtnSimplify_Click)} triggered.");
         HandleDualModeButtonAction(ref _isSimplifyModeEnabled, SendDirectSimplify);
+        if (_isSimplifyModeEnabled) PreselectOneShotModelInTerminal("gemini-4-argon-high");
     }
 
     private void BtnSimplify_RightTapped(object sender, RightTappedRoutedEventArgs e)
@@ -1759,6 +1868,7 @@ public sealed partial class MainWindow : Window
     {
         TelemetryLogger.Log($"[Click Trace] {nameof(BtnZeroBug_Click)} triggered.");
         HandleDualModeButtonAction(ref _isZeroBugModeEnabled, SendDirectZeroBug);
+        if (_isZeroBugModeEnabled) PreselectOneShotModelInTerminal("gemini-4-argon-high");
     }
 
     private void BtnZeroBug_RightTapped(object sender, RightTappedRoutedEventArgs e)
@@ -1772,6 +1882,7 @@ public sealed partial class MainWindow : Window
     {
         TelemetryLogger.Log($"[Click Trace] {nameof(BtnDauTest_Click)} triggered.");
         HandleDualModeButtonAction(ref _isDauTestModeEnabled, SendDirectDauTest);
+        if (_isDauTestModeEnabled) PreselectOneShotModelInTerminal("gemini-3.8-flash-high");
     }
 
     private void BtnDauTest_RightTapped(object sender, RightTappedRoutedEventArgs e)
@@ -2054,7 +2165,12 @@ public sealed partial class MainWindow : Window
     private void TxtChatInput_TextChanged(object sender, TextChangedEventArgs e)
     {
         string text = TxtChatInput?.Text ?? string.Empty;
-        UpdateChatInputPulse(string.IsNullOrWhiteSpace(text));
+        bool isEmpty = string.IsNullOrWhiteSpace(text);
+        if (isEmpty)
+        {
+            _pendingAuditOneShotSlug = null;
+        }
+        UpdateChatInputPulse(isEmpty);
         UpdateTokenPeakMeter(false);
     }
 

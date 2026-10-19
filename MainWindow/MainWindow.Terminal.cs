@@ -1,4 +1,4 @@
-using Microsoft.UI.Input;
+﻿using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -792,7 +792,7 @@ public sealed partial class MainWindow : Window
                                            completedStepIdx > session.LastSeenCompletedStepIdx;
 
                 bool noStepExecutedSinceDispatch = completedStepIdx >= 0 &&
-                                                   session.DispatchedAtStepIdx > 0 &&
+                                                   session.DispatchedAtStepIdx >= 0 &&
                                                    completedStepIdx <= session.DispatchedAtStepIdx &&
                                                    (DateTime.UtcNow - session.LastPromptDispatchedUtc).TotalSeconds < 15;
 
@@ -822,6 +822,11 @@ public sealed partial class MainWindow : Window
                 {
                     session.HasUnreadCompletion = true;
                 }
+
+                if (turnJustCompleted && !string.IsNullOrWhiteSpace(session.PendingRevertModelId))
+                {
+                    SchedulePostTurnModelRevert(session);
+                }
             }
         }
 
@@ -840,6 +845,40 @@ public sealed partial class MainWindow : Window
             {
                 UpdateRecommendationBanner(session.ConversationId);
             }
+        }
+    }
+
+    private async void SchedulePostTurnModelRevert(TerminalTabSession session)
+    {
+        try
+        {
+            await Task.Delay(450);
+            if (!_terminalSessions.Contains(session) || session.IsWorking || string.IsNullOrWhiteSpace(session.PendingRevertModelId))
+            {
+                return;
+            }
+
+            var pty = session.Control?.ConPTYTerm;
+            if (pty == null || !Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(pty))
+            {
+                return;
+            }
+
+            string revertSlug = session.PendingRevertModelId;
+            session.PendingRevertModelId = null;
+            session.PreselectedOneShotModelId = null;
+
+            if (session.Id == _activeTerminalId)
+            {
+                CurrentModelId = revertSlug;
+            }
+
+            pty.WriteToTerm($"/model {revertSlug}\r");
+            TelemetryLogger.Log($"[OneShotModel] Auto-reverted session {session.Id} to '{revertSlug}' after turn completion.");
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[OneShotModel] Auto-revert error: {ex.Message}");
         }
     }
 

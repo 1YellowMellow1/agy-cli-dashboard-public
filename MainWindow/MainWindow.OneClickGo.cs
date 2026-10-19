@@ -149,6 +149,8 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        HideOneClickGoBar();
+
         Task.Run(async () =>
         {
             try

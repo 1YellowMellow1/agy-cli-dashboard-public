@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using System;
 using System.Collections.Generic;
@@ -40,6 +40,8 @@ public class TerminalTabSession
     public DateTime LastWorkingStateChangedUtc { get; set; } = DateTime.MinValue;
     public DateTime LastPromptDispatchedUtc { get; set; } = DateTime.MinValue;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public string? PendingRevertModelId { get; set; }
+    public string? PreselectedOneShotModelId { get; set; }
 }
 
 public class StagedAttachment

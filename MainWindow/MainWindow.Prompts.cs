@@ -327,7 +327,8 @@ public sealed partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
 
         string cleaned = raw;
-        // Entferne System- und Modus-Injektionen
+        // Entferne System- und Modus-Injektionen sowie eventuelle /model-Präfixe
+        cleaned = Regex.Replace(cleaned, @"^\s*/model\s+\S+\s+", "", RegexOptions.IgnoreCase);
         cleaned = Regex.Replace(cleaned, @"\[Recherchiere zu diesem Thema im Internet[^\]]*\]", "", RegexOptions.IgnoreCase);
         cleaned = Regex.Replace(cleaned, @"\[Führe vorab eine intensive Internet-Recherche[^\]]*\]", "", RegexOptions.IgnoreCase);
         cleaned = Regex.Replace(cleaned, @"\[Der Benutzer bezieht sich auf[^\]]*\]", "", RegexOptions.IgnoreCase);

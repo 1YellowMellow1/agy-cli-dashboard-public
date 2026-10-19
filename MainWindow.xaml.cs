@@ -1,4 +1,4 @@
-using Microsoft.UI;
+﻿using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -773,6 +773,8 @@ public sealed partial class MainWindow : Window
                 _globalKnowledgeWatcher.EnableRaisingEvents = false;
                 _globalKnowledgeWatcher.Changed -= OnFileSystemEventTriggered;
                 _globalKnowledgeWatcher.Created -= OnFileSystemEventTriggered;
+                _globalKnowledgeWatcher.Deleted -= OnFileSystemEventTriggered;
+                _globalKnowledgeWatcher.Renamed -= OnFileSystemEventTriggered;
                 _globalKnowledgeWatcher.Dispose();
             }
             catch { }

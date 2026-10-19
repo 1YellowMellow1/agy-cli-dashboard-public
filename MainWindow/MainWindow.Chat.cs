@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using System;
@@ -912,9 +912,14 @@ public sealed partial class MainWindow : Window
         CurrentModelId = targetSlug;
 
         var activeTermSession = GetActiveTerminalSession();
-        if (activeTermSession != null && !string.IsNullOrEmpty(activeTermSession.ConversationId))
+        if (activeTermSession != null)
         {
-            SaveChatModel(activeTermSession.ConversationId, targetSlug);
+            activeTermSession.PendingRevertModelId = null;
+            activeTermSession.PreselectedOneShotModelId = null;
+            if (!string.IsNullOrEmpty(activeTermSession.ConversationId))
+            {
+                SaveChatModel(activeTermSession.ConversationId, targetSlug);
+            }
         }
 
         bool sentToPty = false;
@@ -987,7 +992,10 @@ public sealed partial class MainWindow : Window
         var listPanel = UcPromptEditor?.PnlOneShotModelList;
         if (listPanel == null) return;
 
-        string effectiveModel = !string.IsNullOrWhiteSpace(_currentModelId) ? _currentModelId : LoadAgyModelFromSettings();
+        var activeTermSession = GetActiveTerminalSession();
+        string effectiveModel = !string.IsNullOrWhiteSpace(activeTermSession?.PendingRevertModelId)
+            ? activeTermSession!.PendingRevertModelId!
+            : (!string.IsNullOrWhiteSpace(_currentModelId) ? _currentModelId : LoadAgyModelFromSettings());
         if (string.IsNullOrWhiteSpace(effectiveModel))
         {
             effectiveModel = "gemini-3.8-flash-high";
@@ -1133,9 +1141,14 @@ public sealed partial class MainWindow : Window
 
         CurrentModelId = targetModelId;
 
-        if (activeTermSession != null && !string.IsNullOrEmpty(activeTermSession.ConversationId))
+        if (activeTermSession != null)
         {
-            SaveChatModel(activeTermSession.ConversationId, targetModelId);
+            activeTermSession.PendingRevertModelId = null;
+            activeTermSession.PreselectedOneShotModelId = null;
+            if (!string.IsNullOrEmpty(activeTermSession.ConversationId))
+            {
+                SaveChatModel(activeTermSession.ConversationId, targetModelId);
+            }
         }
 
         WriteModelToClawSettings(modelId);

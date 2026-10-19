@@ -158,15 +158,46 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task DeleteChatFolderAsync(string convId)
+    private async Task<int> DeleteChatFolderAsync(string convId)
     {
-        await DeleteChatsAsync([convId]);
+        return await DeleteChatsAsync([convId]);
     }
 
-    private async Task DeleteChatsAsync(IEnumerable<string> convIds)
+    private async Task<int> DeleteChatsAsync(IEnumerable<string> convIds)
     {
+        var targetIdSet = new HashSet<string>(convIds.Where(id => !string.IsNullOrWhiteSpace(id)), StringComparer.OrdinalIgnoreCase);
+        if (targetIdSet.Count == 0) return 0;
+
+        try
+        {
+            var preMatchingSessions = _terminalSessions
+                .Where(s => !string.IsNullOrEmpty(s.ConversationId) && targetIdSet.Contains(s.ConversationId))
+                .ToList();
+
+            foreach (var sess in preMatchingSessions)
+            {
+                TelemetryLogger.Log($"[DeleteChat] Closing active terminal tab session {sess.Id} before deleting conv {sess.ConversationId}");
+                DisposeTerminalSession(sess);
+                TerminalContainer?.Children.Remove(sess.Control);
+                _terminalSessions.Remove(sess);
+                if (_activeTerminalId == sess.Id)
+                {
+                    _activeTerminalId = string.Empty;
+                }
+            }
+            if (preMatchingSessions.Count > 0)
+            {
+                RenderWorkspaceTabs();
+                await Task.Delay(80);
+            }
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[DeleteChat Pre-Cleanup Error] {ex.Message}");
+        }
+
         var allDeletedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var id in convIds)
+        foreach (var id in targetIdSet)
         {
             var deleted = await _databaseService.DeleteChatSessionAsync(id);
             foreach (var d in deleted) allDeletedIds.Add(d);
@@ -213,6 +244,7 @@ public sealed partial class MainWindow : Window
         }
         SavePinnedChatIds();
         FilterChatsBySelectedProject();
+        return allDeletedIds.Count;
     }
 
     // [WARNUNG] VERBOT FÜR KI-AGENTEN (Antigravity, Claude, GPT, Gemini, etc.):
@@ -305,7 +337,7 @@ public sealed partial class MainWindow : Window
                     {
                         workspacePath = Services.DatabaseService.NormalizePath(boundSession.ProjectPath);
                     }
-                    else if (!string.IsNullOrEmpty(activeSession?.ProjectPath) && Directory.Exists(activeSession.ProjectPath) && !string.Equals(Services.DatabaseService.NormalizePath(activeSession.ProjectPath), baseFolder, StringComparison.OrdinalIgnoreCase))
+                    else if (boundSession == null && string.IsNullOrEmpty(activeSession?.ConversationId) && !string.IsNullOrEmpty(activeSession?.ProjectPath) && Directory.Exists(activeSession.ProjectPath) && !string.Equals(Services.DatabaseService.NormalizePath(activeSession.ProjectPath), baseFolder, StringComparison.OrdinalIgnoreCase))
                     {
                         workspacePath = Services.DatabaseService.NormalizePath(activeSession.ProjectPath);
                     }

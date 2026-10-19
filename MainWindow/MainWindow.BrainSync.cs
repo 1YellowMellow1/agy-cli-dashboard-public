@@ -86,6 +86,7 @@ public sealed partial class MainWindow : Window
                         if (!string.IsNullOrEmpty(parentConvId))
                         {
                             string rootConvId = Services.DatabaseService.ResolveRootConversationId(parentConvId);
+                            long subSeq = _conversationEvalSeq.AddOrUpdate(rootConvId, 1, (_, prev) => prev + 1);
                             var parentNative = Services.DatabaseService.GetNativeConversationWorkingState(rootConvId);
                             if (parentNative.SchemaError != null)
                             {
@@ -95,6 +96,7 @@ public sealed partial class MainWindow : Window
                             {
                                 DispatcherQueue?.TryEnqueue(() =>
                                 {
+                                    if (_conversationEvalSeq.TryGetValue(rootConvId, out var latestSubSeq) && subSeq < latestSubSeq) return;
                                     SetTerminalWorkingState(rootConvId, parentNative.IsWorking, parentNative.CompletedStepIdx);
                                 });
                             }
@@ -245,6 +247,7 @@ public sealed partial class MainWindow : Window
                         }
 
                         TelemetryLogger.Log($"[BrainSync] Dynamically linked tab session {unlinkedSession.Id} (prevConvId: {oldConvId ?? "none"}, Project: {unlinkedSession.ProjectPath}) to convId {convId}");
+                        EnsureChatSummaryInDb(convId, changedFilePath);
                         SaveUiStates();
 
                         // Prüfen, ob in _allMasterChats bereits ein echter Titel vorliegt
@@ -443,14 +446,18 @@ public sealed partial class MainWindow : Window
         if (_isWatchersDisposed || DispatcherQueue == null) return;
         try
         {
-            _jetboxDebounceTimer ??= new Timer(_ =>
+            lock (_syncLockBrainTimer)
             {
-                DispatcherQueue?.TryEnqueue(() =>
+                if (_isWatchersDisposed) return;
+                _jetboxDebounceTimer ??= new Timer(_ =>
                 {
-                    _ = LoadChatsAsync();
+                    DispatcherQueue?.TryEnqueue(() =>
+                    {
+                        _ = LoadChatsAsync();
+                    });
                 });
-            });
-            _jetboxDebounceTimer.Change(250, Timeout.Infinite);
+                _jetboxDebounceTimer.Change(250, Timeout.Infinite);
+            }
         }
         catch (Exception ex)
         {

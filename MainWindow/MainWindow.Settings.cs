@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using System;
 using System.Collections.Generic;
@@ -544,37 +544,42 @@ public sealed partial class MainWindow : Window
         return result;
     }
 
+    private readonly object _rulesSyncLock = new();
+
     private RuleControlData LoadRuleControlData()
     {
-        RuleControlData data = new RuleControlData();
-        try
+        lock (_rulesSyncLock)
         {
-            var loaded = Services.FileTimestampCache.GetOrLoadSync(_ruleControlPath, filePath =>
+            RuleControlData data = new RuleControlData();
+            try
             {
-                if (File.Exists(filePath))
+                var loaded = Services.FileTimestampCache.GetOrLoadSync(_ruleControlPath, filePath =>
                 {
-                    string json = File.ReadAllText(filePath);
-                    return JsonSerializer.Deserialize<RuleControlData>(json, _jsonOptions);
-                }
-                return null;
-            });
-            if (loaded != null) data = loaded;
-        }
-        catch { }
+                    if (File.Exists(filePath))
+                    {
+                        string json = File.ReadAllText(filePath);
+                        return JsonSerializer.Deserialize<RuleControlData>(json, _jsonOptions);
+                    }
+                    return null;
+                });
+                if (loaded != null) data = loaded;
+            }
+            catch { }
 
-        if (data.custom_global_injections != null)
-        {
-            foreach (var item in data.custom_global_injections)
+            if (data.custom_global_injections != null)
             {
-                if (item.Content != null && item.Content.StartsWith("HINWEIS:", StringComparison.OrdinalIgnoreCase))
+                foreach (var item in data.custom_global_injections)
                 {
-                    item.Content = item.Content.Substring(8).Trim();
+                    if (item.Content != null && item.Content.StartsWith("HINWEIS:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        item.Content = item.Content.Substring(8).Trim();
+                    }
                 }
             }
-        }
 
-        EnsureDefaultGlobalRules(data);
-        return data;
+            EnsureDefaultGlobalRules(data);
+            return data;
+        }
     }
 
     private static string NormalizeRuleKey(string? name)
@@ -683,19 +688,22 @@ public sealed partial class MainWindow : Window
 
     private void SaveRuleControlData(RuleControlData data)
     {
-        try
+        lock (_rulesSyncLock)
         {
-            string? dir = Path.GetDirectoryName(_ruleControlPath);
-            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+            try
             {
-                Directory.CreateDirectory(dir);
+                string? dir = Path.GetDirectoryName(_ruleControlPath);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+                string json = JsonSerializer.Serialize(data, _jsonOptions);
+                WriteAllTextAtomic(_ruleControlPath, json);
             }
-            string json = JsonSerializer.Serialize(data, _jsonOptions);
-            WriteAllTextAtomic(_ruleControlPath, json);
-        }
-        catch { }
+            catch { }
 
-        SyncRulesToGeminiMd();
+            SyncRulesToGeminiMd();
+        }
     }
 
     private void SaveProjectRulesData(Dictionary<string, List<CustomInjectionItem>> data, string? targetProjectName = null)
@@ -858,71 +866,74 @@ public sealed partial class MainWindow : Window
 
     private void SyncRulesToGeminiMd()
     {
-        try
+        lock (_rulesSyncLock)
         {
-            string userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            string geminiDir = Path.Combine(userHome, ".gemini");
-            if (!Directory.Exists(geminiDir))
+            try
             {
-                Directory.CreateDirectory(geminiDir);
-            }
-            string geminiMdPath = Path.Combine(geminiDir, "GEMINI.md");
-
-            var activeGlobalRules = new List<(string Name, string Content)>();
-
-            var ruleData = LoadRuleControlData();
-            if (ruleData.custom_global_injections != null)
-            {
-                foreach (var item in ruleData.custom_global_injections)
+                string userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                string geminiDir = Path.Combine(userHome, ".gemini");
+                if (!Directory.Exists(geminiDir))
                 {
-                    if (item != null && item.IsEnabled && !string.IsNullOrWhiteSpace(item.Content))
+                    Directory.CreateDirectory(geminiDir);
+                }
+                string geminiMdPath = Path.Combine(geminiDir, "GEMINI.md");
+
+                var activeGlobalRules = new List<(string Name, string Content)>();
+
+                var ruleData = LoadRuleControlData();
+                if (ruleData.custom_global_injections != null)
+                {
+                    foreach (var item in ruleData.custom_global_injections)
                     {
-                        activeGlobalRules.Add((item.Name ?? "Regel", item.Content.Trim()));
+                        if (item != null && item.IsEnabled && !string.IsNullOrWhiteSpace(item.Content))
+                        {
+                            activeGlobalRules.Add((item.Name ?? "Regel", item.Content.Trim()));
+                        }
                     }
                 }
-            }
 
-            var rulesBlock = new StringBuilder();
-            rulesBlock.AppendLine("<rules>");
-            foreach (var rule in activeGlobalRules)
-            {
-                string safeName = System.Security.SecurityElement.Escape(rule.Name);
-                rulesBlock.AppendLine($"  <rule name=\"{safeName}\">");
-                rulesBlock.AppendLine($"    {rule.Content}");
-                rulesBlock.AppendLine("  </rule>");
-            }
-            rulesBlock.Append("</rules>");
+                var rulesBlock = new StringBuilder();
+                rulesBlock.AppendLine("<rules>");
+                foreach (var rule in activeGlobalRules)
+                {
+                    string safeName = System.Security.SecurityElement.Escape(rule.Name);
+                    rulesBlock.AppendLine($"  <rule name=\"{safeName}\">");
+                    rulesBlock.AppendLine($"    {rule.Content}");
+                    rulesBlock.AppendLine("  </rule>");
+                }
+                rulesBlock.Append("</rules>");
 
-            string finalContent;
-            if (File.Exists(geminiMdPath))
-            {
-                string existing = File.ReadAllText(geminiMdPath);
-                finalContent = UpsertOrRemoveXmlRulesBlock(existing, rulesBlock.ToString());
-            }
-            else
-            {
-                var sb = new StringBuilder();
-                sb.AppendLine("Der User bevorzugt robuste und einfache Codelösungen.");
-                sb.AppendLine();
-                sb.AppendLine(rulesBlock.ToString());
-                finalContent = sb.ToString();
-            }
+                string finalContent;
+                if (File.Exists(geminiMdPath))
+                {
+                    string existing = File.ReadAllText(geminiMdPath);
+                    finalContent = UpsertOrRemoveXmlRulesBlock(existing, rulesBlock.ToString());
+                }
+                else
+                {
+                    var sb = new StringBuilder();
+                    sb.AppendLine("Der User bevorzugt robuste und einfache Codelösungen.");
+                    sb.AppendLine();
+                    sb.AppendLine(rulesBlock.ToString());
+                    finalContent = sb.ToString();
+                }
 
-            WriteAllTextAtomic(geminiMdPath, finalContent);
+                WriteAllTextAtomic(geminiMdPath, finalContent);
 
-            int byteCount = Encoding.UTF8.GetByteCount(finalContent);
-            if (byteCount > 23600)
-            {
-                ShowNotice("Regeldatei über 24 KB", $"Globale GEMINI.md ({byteCount:N0} Bytes) überschreitet das CLI-Limit (~23.600 Bytes)! Das Dateiende wird im Chat abgeschnitten.", InfoBarSeverity.Error);
+                int byteCount = Encoding.UTF8.GetByteCount(finalContent);
+                if (byteCount > 23600)
+                {
+                    ShowNotice("Regeldatei über 24 KB", $"Globale GEMINI.md ({byteCount:N0} Bytes) überschreitet das CLI-Limit (~23.600 Bytes)! Das Dateiende wird im Chat abgeschnitten.", InfoBarSeverity.Error);
+                }
+                else if (byteCount > 20000)
+                {
+                    ShowNotice("Regeldatei fast voll", $"Globale GEMINI.md nähert sich dem 24-KB-Limit ({byteCount:N0} / 23.600 Bytes). Bitte Regeln kompakt halten.", InfoBarSeverity.Warning);
+                }
             }
-            else if (byteCount > 20000)
+            catch (Exception ex)
             {
-                ShowNotice("Regeldatei fast voll", $"Globale GEMINI.md nähert sich dem 24-KB-Limit ({byteCount:N0} / 23.600 Bytes). Bitte Regeln kompakt halten.", InfoBarSeverity.Warning);
+                TelemetryLogger.Log($"SyncRulesToGeminiMd ERROR: {ex.Message}");
             }
-        }
-        catch (Exception ex)
-        {
-            TelemetryLogger.Log($"SyncRulesToGeminiMd ERROR: {ex.Message}");
         }
     }
 

@@ -121,14 +121,28 @@ public sealed partial class MainWindow : Window
 
     private async void UcChatSidebar_SingleChatDeleted(object? sender, string targetId)
     {
-        await DeleteChatFolderAsync(targetId);
-        ShowNotice("Chat gelöscht", "Der ausgewählte Chat wurde erfolgreich gelöscht.", InfoBarSeverity.Informational);
+        int deleted = await DeleteChatFolderAsync(targetId);
+        if (deleted > 0)
+        {
+            ShowNotice("Chat gelöscht", "Der ausgewählte Chat wurde erfolgreich gelöscht.", InfoBarSeverity.Informational);
+        }
+        else
+        {
+            ShowNotice("Chat gesperrt", "Der Chat wird noch von einem laufenden CLI-Prozess verwendet und konnte nicht gelöscht werden.", InfoBarSeverity.Warning);
+        }
     }
 
     private async void UcChatSidebar_MultiChatsDeleted(object? sender, List<string> targetIds)
     {
-        await DeleteChatsAsync(targetIds);
-        ShowNotice("Chats gelöscht", $"{targetIds.Count} Chats wurden erfolgreich gelöscht.", InfoBarSeverity.Informational);
+        int deleted = await DeleteChatsAsync(targetIds);
+        if (deleted > 0)
+        {
+            ShowNotice("Chats gelöscht", $"{deleted} Chats wurden erfolgreich gelöscht.", InfoBarSeverity.Informational);
+        }
+        else
+        {
+            ShowNotice("Chats gesperrt", "Die ausgewählten Chats sind aktuell gesperrt und konnten nicht gelöscht werden.", InfoBarSeverity.Warning);
+        }
     }
 
     private void UcChatSidebar_MultiSelectChanged(object? sender, bool isMultiSelect)
@@ -226,12 +240,17 @@ public sealed partial class MainWindow : Window
                     try
                     {
                         string wsUnescaped = Uri.UnescapeDataString(chat.Workspace);
+                        if (wsUnescaped.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
+                        {
+                            wsUnescaped = wsUnescaped.Substring(8);
+                        }
                         string wsClean = wsUnescaped.Replace('/', '\\').TrimEnd('\\');
                         string wsName = Path.GetFileName(wsClean);
+                        string targetClean = targetProjectPath.Replace('/', '\\').TrimEnd('\\');
 
                         if (wsName.Equals(selectedProject, StringComparison.OrdinalIgnoreCase) ||
-                            wsClean.IndexOf(selectedProject, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                            wsUnescaped.IndexOf(selectedProject, StringComparison.OrdinalIgnoreCase) >= 0)
+                            wsClean.Equals(targetClean, StringComparison.OrdinalIgnoreCase) ||
+                            wsClean.StartsWith(targetClean + "\\", StringComparison.OrdinalIgnoreCase))
                         {
                             filtered.Add((chat, isPinned, isMulti, null));
                         }
@@ -243,9 +262,11 @@ public sealed partial class MainWindow : Window
                 }
                 else
                 {
-                    bool belongsToCurrentTerminal = _terminalSessions.Any(t => string.Equals(t.ConversationId, chat.Id, StringComparison.OrdinalIgnoreCase));
-                    bool recentlyCreated = (DateTime.Now - chat.CreatedAt).TotalMinutes < 30;
-                    if (belongsToCurrentTerminal || recentlyCreated)
+                    bool belongsToCurrentTerminal = _terminalSessions.Any(t =>
+                        string.Equals(t.ConversationId, chat.Id, StringComparison.OrdinalIgnoreCase) &&
+                        (string.Equals(t.ProjectName, selectedProject, StringComparison.OrdinalIgnoreCase) ||
+                         string.Equals(t.ProjectPath?.Replace('/', '\\').TrimEnd('\\'), targetProjectPath.Replace('/', '\\').TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)));
+                    if (belongsToCurrentTerminal)
                     {
                         filtered.Add((chat, isPinned, isMulti, targetProjectPath));
                     }

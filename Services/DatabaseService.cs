@@ -1178,7 +1178,7 @@ public class DatabaseService : IDatabaseService
         return text;
     }
 
-    public static List<string> ReadTailLinesShared(string filePath, int maxBytes = 524288)
+    public static List<string> ReadTailLinesShared(string filePath, int maxBytes = 524288, bool includeFirstHeaderLine = true)
     {
         var result = new List<string>();
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
@@ -1195,8 +1195,9 @@ public class DatabaseService : IDatabaseService
 
             if (jumpedToTail)
             {
-                using (var headerReader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 4096, leaveOpen: true))
+                if (includeFirstHeaderLine)
                 {
+                    using var headerReader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 4096, leaveOpen: true);
                     firstHeaderLine = headerReader.ReadLine();
                 }
                 fs.Seek(-maxBytes, SeekOrigin.End);
@@ -1212,7 +1213,7 @@ public class DatabaseService : IDatabaseService
             {
                 // Erste Zeile nach dem Seek(-maxBytes) ist mitten im Byte-Stream angeschnitten -> zwingend verwerfen!
                 _ = tailReader.ReadLine();
-                if (!string.IsNullOrWhiteSpace(firstHeaderLine))
+                if (includeFirstHeaderLine && !string.IsNullOrWhiteSpace(firstHeaderLine))
                 {
                     result.Add(firstHeaderLine);
                 }
@@ -1488,7 +1489,7 @@ public class DatabaseService : IDatabaseService
             try
             {
                 using var execCmd = conn.CreateCommand();
-                execCmd.CommandText = "SELECT substr(data, 1, 24) FROM executor_metadata ORDER BY idx DESC LIMIT 1;";
+                execCmd.CommandText = "SELECT substr(data, 1, 256) FROM executor_metadata ORDER BY idx DESC LIMIT 1;";
                 if (execCmd.ExecuteScalar() is byte[] execBytes && execBytes.Length > 0)
                 {
                     lastCompletedStepIdx = TryParseExecutorLastStepIdx(execBytes);
@@ -1870,11 +1871,21 @@ public class DatabaseService : IDatabaseService
                     return (int)val;
                 }
             }
+            else if (wireType == 1)
+            {
+                if (pos + 8 > buf.Length) break;
+                pos += 8;
+            }
             else if (wireType == 2)
             {
                 if (!TryReadProtobufVarint(buf, ref pos, out ulong len)) break;
                 if (len > (ulong)(buf.Length - pos)) break;
                 pos += (int)len;
+            }
+            else if (wireType == 5)
+            {
+                if (pos + 4 > buf.Length) break;
+                pos += 4;
             }
             else
             {

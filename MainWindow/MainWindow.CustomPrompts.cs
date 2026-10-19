@@ -249,39 +249,10 @@ public sealed partial class MainWindow : Window
 
         if (!text.StartsWith("[") || !text.EndsWith("]")) text = $"[{text.Trim('[', ']')}]";
 
-        var activeSession = GetActiveTerminalSession();
-        if (activeSession != null)
+        string promptTitle = Services.DatabaseService.CleanUserInputToTitle(text);
+        if (PrepareAndDispatchDirectCommand(text, null, promptTitle))
         {
-            activeSession.IsUsed = true;
-            activeSession.HasPromptBeenDispatched = true;
-            if (activeSession.Id == _initialTerminalId)
-            {
-                _initialTerminalId = null;
-            }
-
-            if (activeSession.Title == "Neuer Chat" || string.IsNullOrWhiteSpace(activeSession.Title))
-            {
-                string promptTitle = Services.DatabaseService.CleanUserInputToTitle(text);
-                if (!string.IsNullOrWhiteSpace(promptTitle))
-                {
-                    activeSession.Title = promptTitle;
-                    RenderWorkspaceTabs();
-                }
-            }
-        }
-
-        try
-        {
-            if (ActiveTerminal?.ConPTYTerm != null)
-            {
-                ActiveTerminal.ConPTYTerm.WriteToTerm(PrepareConPtyPayload(text));
-                _lastPromptSendTime = DateTime.Now;
-                TriggerPromptResumeSync();
-            }
-        }
-        catch (Exception ex)
-        {
-            System.Diagnostics.Debug.WriteLine($"Error sending custom prompt command: {ex.Message}");
+            TriggerPromptResumeSync();
         }
     }
 
@@ -294,8 +265,15 @@ public sealed partial class MainWindow : Window
         }
 
         string currentProject = GetEffectiveProjectName();
-        if (!force && string.Equals(_currentCustomPromptProject, currentProject, StringComparison.OrdinalIgnoreCase))
+        bool sameProject = string.Equals(_currentCustomPromptProject, currentProject, StringComparison.OrdinalIgnoreCase);
+        if (!force && sameProject)
         {
+            return;
+        }
+
+        if (sameProject && UcPromptsSidebar?.IsFormOpen == true && _currentEditingProjectData != null)
+        {
+            RenderCustomPromptCardsList();
             return;
         }
 
@@ -638,7 +616,7 @@ public sealed partial class MainWindow : Window
             CornerRadius = new CornerRadius(8),
             Padding = new Thickness(10, 8, 10, 8)
         };
-        ToolTipService.SetToolTip(cardBorder, $"{audit.Name} · Empfehlung: {audit.ModelRecommendation}\n{audit.Subtitle}\n(Klick: Sofort im Terminal starten oder an bestehenden Text im Eingabefeld anhängen)");
+        ToolTipService.SetToolTip(cardBorder, $"{audit.Name} · Empfehlung: {audit.ModelRecommendation}\n{audit.Subtitle}\n(Klick: Modell vorwählen & sofort im Terminal starten | Shift+Klick oder Text vorhanden: Modell vorwählen & ins Eingabefeld einfügen)");
 
         var cardGrid = new Grid();
         cardGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -736,7 +714,9 @@ public sealed partial class MainWindow : Window
     {
         if (string.IsNullOrWhiteSpace(promptText)) return;
 
-        if (string.IsNullOrWhiteSpace(TxtChatInput.Text))
+        bool isShiftPressed = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
+        if (string.IsNullOrWhiteSpace(TxtChatInput.Text) && !isShiftPressed)
         {
             if (PrepareAndDispatchDirectCommand(promptText, maintenanceKey, tabTitle, oneShotModelSlug))
             {
@@ -750,7 +730,11 @@ public sealed partial class MainWindow : Window
                 RecordProjectMaintenanceTimestamp(GetCurrentTargetProjectForMaintenance(), maintenanceKey);
             }
             _pendingAuditOneShotSlug = oneShotModelSlug;
-            ExecuteSpecificCustomPrompt(promptText);
+            if (!string.IsNullOrWhiteSpace(oneShotModelSlug))
+            {
+                PreselectOneShotModelInTerminal(oneShotModelSlug);
+            }
+            ExecuteSpecificCustomPrompt(promptText, forceInsertIntoInput: true);
         }
     }
 
@@ -764,14 +748,14 @@ public sealed partial class MainWindow : Window
         return null;
     }
 
-    private void ExecuteSpecificCustomPrompt(string promptText)
+    private void ExecuteSpecificCustomPrompt(string promptText, bool forceInsertIntoInput = false)
     {
         if (string.IsNullOrWhiteSpace(promptText)) return;
 
         string formatted = promptText.Trim();
         if (!formatted.StartsWith("[") || !formatted.EndsWith("]")) formatted = $"[{formatted.Trim('[', ']')}]";
 
-        if (string.IsNullOrWhiteSpace(TxtChatInput.Text))
+        if (!forceInsertIntoInput && string.IsNullOrWhiteSpace(TxtChatInput.Text))
         {
             string promptTitle = Services.DatabaseService.CleanUserInputToTitle(formatted);
             if (PrepareAndDispatchDirectCommand(formatted, null, promptTitle))
@@ -782,7 +766,11 @@ public sealed partial class MainWindow : Window
         else
         {
             string currentText = TxtChatInput.Text;
-            if (!currentText.EndsWith(" "))
+            if (string.IsNullOrWhiteSpace(currentText))
+            {
+                TxtChatInput.Text = formatted;
+            }
+            else if (!currentText.EndsWith(" "))
             {
                 TxtChatInput.Text = currentText + " " + formatted;
             }
@@ -881,7 +869,7 @@ public sealed partial class MainWindow : Window
 
     private void ExecuteSaveCustomPromptForm()
     {
-        string currentProject = GetEffectiveProjectName();
+        string currentProject = !string.IsNullOrWhiteSpace(_currentCustomPromptProject) ? _currentCustomPromptProject : GetEffectiveProjectName();
         string name = UcPromptsSidebar?.PromptNameInput?.Text.Trim() ?? "";
         string prompt = UcPromptsSidebar?.PromptContentInput?.Text.Trim() ?? "";
 
@@ -922,7 +910,7 @@ public sealed partial class MainWindow : Window
 
     private void DeleteSpecificCustomPrompt(int index)
     {
-        string currentProject = GetEffectiveProjectName();
+        string currentProject = !string.IsNullOrWhiteSpace(_currentCustomPromptProject) ? _currentCustomPromptProject : GetEffectiveProjectName();
         if (_currentEditingProjectData != null && index >= 0 && index < _currentEditingProjectData.Items.Count)
         {
             string deletedName = _currentEditingProjectData.Items[index].Name;

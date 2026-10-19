@@ -1,4 +1,4 @@
-using Microsoft.UI.Input;
+﻿using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -15,6 +15,7 @@ public sealed partial class MainWindow : Window
     private double _splitterStartX = 0;
     private double _splitterStartWidth = 0;
     private Window? _coBrowserPopOutWindow = null;
+    private Views.CoBrowserView? _coBrowserPopOutView = null;
 
     private void InitializeCoBrowser()
     {
@@ -68,6 +69,16 @@ public sealed partial class MainWindow : Window
 
     public async void ToggleCoBrowser(string? initialUrl = null)
     {
+        if (_coBrowserPopOutWindow != null && _coBrowserPopOutView != null)
+        {
+            _coBrowserPopOutWindow.Activate();
+            if (!string.IsNullOrWhiteSpace(initialUrl))
+            {
+                await _coBrowserPopOutView.EnsureInitializedAsync(initialUrl);
+            }
+            return;
+        }
+
         if (_isCoBrowserOpen)
         {
             CloseCoBrowser();
@@ -80,6 +91,17 @@ public sealed partial class MainWindow : Window
 
     public async Task OpenCoBrowserAsync(string? initialUrl = null, string? conversationId = null)
     {
+        if (_coBrowserPopOutWindow != null && _coBrowserPopOutView != null)
+        {
+            _coBrowserPopOutWindow.Activate();
+            if (!string.IsNullOrWhiteSpace(conversationId))
+            {
+                CoBrowser_SetAssociatedChatById(conversationId);
+            }
+            await _coBrowserPopOutView.EnsureInitializedAsync(initialUrl);
+            return;
+        }
+
         _isCoBrowserOpen = true;
 
         // 60% Browser / 40% Terminal
@@ -279,6 +301,7 @@ public sealed partial class MainWindow : Window
                 }
                 catch { }
                 _coBrowserPopOutWindow = null;
+                _coBrowserPopOutView = null;
 
                 // Nach Schließen des Pop-Outs Hintergrunddienste und Discovery-Datei wieder auf die Haupt-View ausrichten
                 if (UcCoBrowser?.IsInitialized == true)
@@ -321,6 +344,7 @@ public sealed partial class MainWindow : Window
             }
 
             _coBrowserPopOutWindow = popOutWin;
+            _coBrowserPopOutView = popOutView;
             popOutWin.Activate();
 
             // Eingebettete Hintergrunddienste (SignalWatcher + HTTP-Listener) pausieren, solange Pop-Out aktiv ist

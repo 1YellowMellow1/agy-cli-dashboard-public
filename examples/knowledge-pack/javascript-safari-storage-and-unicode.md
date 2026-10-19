@@ -634,3 +634,8 @@
 
 - **Echte Erwähnungen in Google-Chat-Nachrichten einer App:** Klartext wie @Name löst keine Benachrichtigung aus. Eine Erwähnung entsteht über die Syntax <users/NUTZERID> im Nachrichtentext; Google liefert sie danach als Annotation USER_MENTION zurück (zur Kontrolle auslesbar). Nutzer-IDs stehen im Feld sender.name (users/Zahl) vorheriger Nachrichten von Menschen und lassen sich in einem lokalen Verzeichnis pro Vorname speichern. Eine zentrale Umwandlung (@Vorname zu <users/ID>, mit Lookbehind gegen E-Mail-Adressen) in der Sendefunktion macht Erwähnungen für alle Meldungen automatisch.
 
+## 80. Node.js UTF-8 BOM Handling bei JSON-Dateien
+* **Problem**: Wenn JSON-Dateien unter Windows mit einem UTF-8 Byte Order Mark (`0xFEFF` / BOM) gespeichert sind (typisch bei Konfigurationsdateien oder durch PowerShell generierten Dateien), schlägt `JSON.parse()` in Node.js mit `SyntaxError: Unexpected token '﻿'` fehl.
+* **Lösung**:
+  * **BOM vor JSON.parse entfernen**: `if (raw.charCodeAt(0) === 0xFEFF) raw = raw.slice(1); const data = JSON.parse(raw);`
+  * **BOM bei Persistierung bewahren**: Verlangen Windows-Konsumenten (z. B. PowerShell, WinUI/C#) ein BOM, muss beim Schreiben `fs.writeFileSync(filePath, '\uFEFF' + jsonString, 'utf8')` verwendet werden.

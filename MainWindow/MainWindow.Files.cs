@@ -1452,12 +1452,16 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private int _openEditorFileSeq;
+
     private async void OpenFileInEditor(string filePath, string? preRenderedRtf = null)
     {
         try
         {
             var editor = UcEditor;
             if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath) || editor == null) return;
+
+            int openSeq = ++_openEditorFileSeq;
 
             // Vorherige Datei bei direktem Wechsel zwischen zwei Dateien nur bei echten Änderungen sichern
             if (!string.IsNullOrEmpty(_currentEditingFilePath) &&
@@ -1475,18 +1479,20 @@ public sealed partial class MainWindow : Window
                 }
                 else if (filePath.EndsWith(".rtf", StringComparison.OrdinalIgnoreCase))
                 {
-                    editor.SetEditorMode(isDocumentMode: true);
                     using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                     using var sr = new StreamReader(fs, System.Text.Encoding.UTF8);
                     string content = await sr.ReadToEndAsync();
+                    if (openSeq != _openEditorFileSeq) return;
+                    editor.SetEditorMode(isDocumentMode: true);
                     editor.SetRtf(content);
                 }
                 else
                 {
-                    editor.SetEditorMode(isDocumentMode: false);
                     using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
                     using var sr = new StreamReader(fs, System.Text.Encoding.UTF8);
                     string content = await sr.ReadToEndAsync();
+                    if (openSeq != _openEditorFileSeq) return;
+                    editor.SetEditorMode(isDocumentMode: false);
                     editor.SetText(content);
                 }
 
@@ -2793,6 +2799,7 @@ public sealed partial class MainWindow : Window
                 }
             }
 
+            RecalculateStagedAttachmentTokens();
             UpdateTokenPeakMeter(false);
             if (_lastFilesProjectPath != null)
             {

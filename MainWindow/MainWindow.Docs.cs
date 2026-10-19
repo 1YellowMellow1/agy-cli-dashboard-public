@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using System;
@@ -682,7 +682,7 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
                         pItem.IsEnabled = val;
                         SaveProjectRulesData(projectRulesData, targetProjKey);
                     }, onEdit: () => {
-                        StartEditingRule(pItem, isGlobalRule: false);
+                        StartEditingRule(pItem, isGlobalRule: false, targetProjKey);
                     }, onDelete: () => {
                         projList.Remove(pItem);
                         SaveProjectRulesData(projectRulesData, targetProjKey);
@@ -698,10 +698,13 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
         }
     }
 
-    private void StartEditingRule(CustomInjectionItem item, bool isGlobalRule)
+    private string? _editingInjectionProjectKey = null;
+
+    private void StartEditingRule(CustomInjectionItem item, bool isGlobalRule, string? projectKey = null)
     {
         _editingInjectionItem = item;
         _addingGlobalInjection = isGlobalRule;
+        _editingInjectionProjectKey = isGlobalRule ? null : projectKey;
         if (TxtAddInjectionTitle != null) TxtAddInjectionTitle.Text = isGlobalRule ? "GLOBALE REGEL BEARBEITEN" : "PROJEKT-REGEL BEARBEITEN";
         if (TxtNewInjectionName != null) TxtNewInjectionName.Text = item.Name ?? string.Empty;
         if (TxtNewInjectionContent != null) TxtNewInjectionContent.Text = item.Content ?? string.Empty;
@@ -1010,6 +1013,7 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
         TelemetryLogger.Log($"[Click Trace] {nameof(BtnAddGlobalInjection_Click)} triggered.");
         _editingInjectionItem = null;
         _addingGlobalInjection = true;
+        _editingInjectionProjectKey = null;
         if (TxtAddInjectionTitle != null) TxtAddInjectionTitle.Text = "NEUE GLOBALE REGEL HINZUFÜGEN";
         if (TxtNewInjectionName != null) TxtNewInjectionName.Text = string.Empty;
         if (TxtNewInjectionContent != null) TxtNewInjectionContent.Text = string.Empty;
@@ -1029,6 +1033,7 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
 
         _editingInjectionItem = null;
         _addingGlobalInjection = false;
+        _editingInjectionProjectKey = selectedProject;
         if (TxtAddInjectionTitle != null) TxtAddInjectionTitle.Text = $"NEUE PROJEKT-REGEL HINZUFÜGEN ({selectedProject})";
         if (TxtNewInjectionName != null) TxtNewInjectionName.Text = string.Empty;
         if (TxtNewInjectionContent != null) TxtNewInjectionContent.Text = string.Empty;
@@ -1041,6 +1046,7 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
     {
         TelemetryLogger.Log($"[Click Trace] {nameof(BtnCancelAddInjection_Click)} triggered.");
         _editingInjectionItem = null;
+        _editingInjectionProjectKey = null;
         if (PnlAddInjectionDialog != null) PnlAddInjectionDialog.Visibility = Visibility.Collapsed;
     }
 
@@ -1081,17 +1087,30 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
             else
             {
                 var projData = LoadProjectRulesData();
-                string? editedProjKey = null;
-                foreach (var kvp in projData)
+                string? editedProjKey = _editingInjectionProjectKey;
+                if (!string.IsNullOrEmpty(editedProjKey) && projData.TryGetValue(editedProjKey, out var explicitList))
                 {
-                    var targetInProj = kvp.Value.FirstOrDefault(x => (!string.IsNullOrEmpty(targetId) && x.Id == targetId) || x.Name == oldName || x == _editingInjectionItem);
+                    var targetInProj = explicitList.FirstOrDefault(x => (!string.IsNullOrEmpty(targetId) && x.Id == targetId) || x.Name == oldName || x == _editingInjectionItem);
                     if (targetInProj != null)
                     {
                         targetInProj.Name = name;
                         targetInProj.Content = content;
                         if (string.IsNullOrWhiteSpace(targetInProj.Id)) targetInProj.Id = targetId;
-                        editedProjKey = kvp.Key;
-                        break;
+                    }
+                }
+                else
+                {
+                    foreach (var kvp in projData)
+                    {
+                        var targetInProj = kvp.Value.FirstOrDefault(x => (!string.IsNullOrEmpty(targetId) && x.Id == targetId) || x.Name == oldName || x == _editingInjectionItem);
+                        if (targetInProj != null)
+                        {
+                            targetInProj.Name = name;
+                            targetInProj.Content = content;
+                            if (string.IsNullOrWhiteSpace(targetInProj.Id)) targetInProj.Id = targetId;
+                            editedProjKey = kvp.Key;
+                            break;
+                        }
                     }
                 }
                 SaveProjectRulesData(projData, editedProjKey);
@@ -1101,6 +1120,7 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
             _editingInjectionItem.Content = content;
 
             _editingInjectionItem = null;
+            _editingInjectionProjectKey = null;
             if (PnlAddInjectionDialog != null) PnlAddInjectionDialog.Visibility = Visibility.Collapsed;
             if (TxtNewInjectionName != null) TxtNewInjectionName.Text = string.Empty;
             if (TxtNewInjectionContent != null) TxtNewInjectionContent.Text = string.Empty;
@@ -1112,7 +1132,9 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
             return;
         }
 
-        string projectKey = GetSelectedProjectName();
+        string projectKey = !string.IsNullOrWhiteSpace(_editingInjectionProjectKey)
+            ? _editingInjectionProjectKey
+            : GetSelectedProjectName();
         if (string.IsNullOrWhiteSpace(projectKey) || projectKey.Contains("Global"))
         {
             projectKey = GetEffectiveProjectName(projectKey);
@@ -1154,6 +1176,7 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
         }
 
         _editingInjectionItem = null;
+        _editingInjectionProjectKey = null;
         if (PnlAddInjectionDialog != null) PnlAddInjectionDialog.Visibility = Visibility.Collapsed;
         if (TxtNewInjectionName != null) TxtNewInjectionName.Text = string.Empty;
         if (TxtNewInjectionContent != null) TxtNewInjectionContent.Text = string.Empty;

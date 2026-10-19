@@ -21,9 +21,6 @@ public sealed partial class MainWindow : Window
 
         UpdateProjectFocusBadgeUI();
 
-        UpdateActiveTabContent();
-        UpdateProjectFileWatcher();
-
         CloseInitialPlaceholderTab();
 
         if (_terminalSessions.Count < MaxTerminalTabs)
@@ -41,6 +38,9 @@ public sealed partial class MainWindow : Window
         {
             ShowNotice("Tab-Limit erreicht", $"Es können maximal {MaxTerminalTabs} Tabs gleichzeitig geöffnet sein.", InfoBarSeverity.Warning);
         }
+
+        UpdateActiveTabContent();
+        UpdateProjectFileWatcher();
     }
 
     private (string ProjectName, string ProjectPath) GetActiveTerminalProjectFocus()

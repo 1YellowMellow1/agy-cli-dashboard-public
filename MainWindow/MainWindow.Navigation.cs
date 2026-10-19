@@ -225,7 +225,6 @@ public sealed partial class MainWindow : Window
 
         if (tabTag == "prompts")
         {
-            SyncCustomPromptEditorPanel(force: true);
             if (UcPromptsSidebar?.IsTemplatesMode == false)
             {
                 UcPromptsSidebar?.ScrollToBottom();

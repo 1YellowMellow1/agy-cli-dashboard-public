@@ -1,4 +1,4 @@
-using Microsoft.UI.Dispatching;
+﻿using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Web.WebView2.Core;
 using System;
@@ -67,6 +67,22 @@ public sealed class NetworkRequestEntry
     public bool Failed { get; set; } = false;
     public string ErrorText { get; set; } = "";
     public string? ResponseBody { get; set; } = null;
+
+    public NetworkRequestEntry Clone() => new()
+    {
+        RequestId = RequestId,
+        Url = Url,
+        Method = Method,
+        ResourceType = ResourceType,
+        StatusCode = StatusCode,
+        StatusText = StatusText,
+        MimeType = MimeType,
+        Timestamp = Timestamp,
+        ContentLength = ContentLength,
+        Failed = Failed,
+        ErrorText = ErrorText,
+        ResponseBody = ResponseBody
+    };
 }
 
 /// <summary>
@@ -358,6 +374,7 @@ public sealed class CoBrowserHttpServer : IDisposable
                 }
             }
 
+            try { _cts?.Cancel(); _cts?.Dispose(); } catch { }
             _cts = new CancellationTokenSource();
             _listener = new HttpListener();
             _listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
@@ -366,7 +383,8 @@ public sealed class CoBrowserHttpServer : IDisposable
             // Port-Discovery Datei für CLI-Tools schreiben
             SaveEndpointDiscovery();
 
-            _ = Task.Run(() => ListenLoopAsync(_cts.Token));
+            var token = _cts.Token;
+            _ = Task.Run(() => ListenLoopAsync(token));
             System.Diagnostics.Debug.WriteLine($"[CoBrowserHttpServer] Läuft auf http://127.0.0.1:{Port}/");
         }
         catch (Exception ex)
@@ -383,11 +401,18 @@ public sealed class CoBrowserHttpServer : IDisposable
             CleanupNetworkInterception();
             DeleteEndpointDiscovery();
 
-            _cts?.Cancel();
-            if (_listener != null && _listener.IsListening)
+            try { _cts?.Cancel(); } catch { }
+            if (_listener != null)
             {
-                _listener.Stop();
-                _listener.Close();
+                try
+                {
+                    if (_listener.IsListening)
+                    {
+                        _listener.Stop();
+                    }
+                }
+                catch { }
+                try { _listener.Close(); } catch { }
             }
             _listener = null;
         }
@@ -3775,7 +3800,7 @@ function waitFor(sel, timeout) {
         List<NetworkRequestEntry> matchingEntries;
         lock (_networkLock)
         {
-            matchingEntries = new List<NetworkRequestEntry>(_networkEntries);
+            matchingEntries = _networkEntries.Select(e => e.Clone()).ToList();
         }
 
         var filtered = matchingEntries.Where(e =>
@@ -4109,11 +4134,14 @@ function waitFor(sel, timeout) {
         }
 
         string currentUrl = _currentSourceUrl;
-        if (string.IsNullOrEmpty(currentUrl) && _browserControl.CoreWebView2 != null)
+        if (string.IsNullOrEmpty(currentUrl))
         {
             try
             {
-                currentUrl = _browserControl.CoreWebView2.Source ?? "";
+                if (_dispatcherQueue.HasThreadAccess && _browserControl.CoreWebView2 != null)
+                {
+                    currentUrl = _browserControl.CoreWebView2.Source ?? "";
+                }
             }
             catch { }
         }

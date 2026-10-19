@@ -66,6 +66,11 @@ public sealed partial class MainWindow : Window
     {
         try
         {
+            if (_isNotesUserEditing && !string.IsNullOrEmpty(_currentNotesFilePath))
+            {
+                _notesDebounceTimer?.Stop();
+                SaveNotesAndSync();
+            }
             _notesDebounceTimer?.Stop();
             _isNotesUserEditing = false;
 
@@ -168,24 +173,6 @@ public sealed partial class MainWindow : Window
             if (File.Exists(_currentNotesFilePath))
             {
                 content = File.ReadAllText(_currentNotesFilePath, Encoding.UTF8);
-                if (AgyCliDashboard.Views.TerminalToDocConverter.IsTerminalOrMarkdownContent(content))
-                {
-                    string cleaned = AgyCliDashboard.Views.TerminalToDocConverter.ConvertToCleanDocText(content);
-                    if (!string.IsNullOrWhiteSpace(cleaned))
-                    {
-                        string newFileContent = cleaned + "\r\n";
-                        if (!string.Equals(content.Replace("\r\n", "\n").TrimEnd(), cleaned.Replace("\r\n", "\n").TrimEnd(), StringComparison.Ordinal))
-                        {
-                            content = newFileContent;
-                            _lastNotesInternalSaveUtc = DateTime.UtcNow;
-                            WriteAllTextAtomic(_currentNotesFilePath, content);
-                        }
-                        else
-                        {
-                            content = newFileContent;
-                        }
-                    }
-                }
             }
             else
             {

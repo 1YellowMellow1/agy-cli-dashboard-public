@@ -328,14 +328,11 @@ public sealed partial class MainWindow : Window
                                     continue;
                                 }
 
-                                if (!native.IsWorking && native.CompletedStepIdx >= 0 && native.CompletedStepIdx < ts.LastSeenCompletedStepIdx)
-                                {
-                                    ts.LastSeenCompletedStepIdx = native.CompletedStepIdx;
-                                }
+                                bool stepIdxRolledBack = !native.IsWorking && native.CompletedStepIdx >= 0 && native.CompletedStepIdx < ts.LastSeenCompletedStepIdx;
 
                                 bool hasNewCompletedStep = !native.IsWorking && native.CompletedStepIdx >= 0 &&
                                                            (ts.LastSeenCompletedStepIdx < 0 || native.CompletedStepIdx > ts.LastSeenCompletedStepIdx);
-                                if (ts.IsWorking != native.IsWorking || (!native.IsWorking && ts.HasPendingTurn) || hasNewCompletedStep)
+                                if (ts.IsWorking != native.IsWorking || (!native.IsWorking && ts.HasPendingTurn) || hasNewCompletedStep || stepIdxRolledBack)
                                 {
                                     stateUpdates.Add((ts.Id, native.IsWorking, native.CompletedStepIdx, false, $"[WorkingStateWatchdog] Native sync for session {ts.Id} ('{ts.Title}'): IsWorking -> {native.IsWorking} ({native.Details})"));
                                     if (native.IsWorking) anyChangedToWorking = true;
@@ -595,7 +592,7 @@ public sealed partial class MainWindow : Window
             }
 
             TurnLatencyInfo? turnInfo = GetLatestTurnLatencyInfo(activeConvId);
-            if (turnInfo != null && turnInfo.FirstTokenSeconds.HasValue)
+            if (turnInfo != null && !turnInfo.IsRunning && turnInfo.FirstTokenSeconds.HasValue)
             {
                 RecordInferenceSample(turnInfo.FirstTokenSeconds.Value, turnInfo.UtcTimestamp, "Chat");
             }

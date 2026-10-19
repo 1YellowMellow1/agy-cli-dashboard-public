@@ -152,71 +152,74 @@ public static class IgnoreRuleMatcher
         // Performance-Guard: 500ms TTL für Dateisystem-Checks, um während eines einzelnen Tree-Renders
         // hunderte redundante GetFileAttributesEx-Aufrufe zu vermeiden
         var nowUtc = DateTime.UtcNow;
-        if (nowUtc - entry.LastCheckedUtc > TimeSpan.FromMilliseconds(500))
+        lock (entry)
         {
-            entry.LastCheckedUtc = nowUtc;
-
-            // 1. .gitignore
-            string gitIgnoreFile = Path.Combine(projectRoot, ".gitignore");
-            if (File.Exists(gitIgnoreFile))
+            if (nowUtc - entry.LastCheckedUtc > TimeSpan.FromMilliseconds(500))
             {
-                var lastWrite = File.GetLastWriteTimeUtc(gitIgnoreFile);
-                if (lastWrite != entry.GitLastWrite)
+                entry.LastCheckedUtc = nowUtc;
+
+                // 1. .gitignore
+                string gitIgnoreFile = Path.Combine(projectRoot, ".gitignore");
+                if (File.Exists(gitIgnoreFile))
                 {
-                    var loaded = LoadRuleSet(gitIgnoreFile);
-                    if (loaded != null)
+                    var lastWrite = File.GetLastWriteTimeUtc(gitIgnoreFile);
+                    if (lastWrite != entry.GitLastWrite)
                     {
-                        entry.GitRules = loaded;
-                        entry.GitLastWrite = lastWrite;
+                        var loaded = LoadRuleSet(gitIgnoreFile);
+                        if (loaded != null)
+                        {
+                            entry.GitRules = loaded;
+                            entry.GitLastWrite = lastWrite;
+                        }
                     }
                 }
-            }
-            else if (entry.GitLastWrite != DateTime.MinValue)
-            {
-                entry.GitRules = IgnoreRuleSet.Empty;
-                entry.GitLastWrite = DateTime.MinValue;
-            }
-
-            // 2. .geminiignore
-            string geminiIgnoreFile = Path.Combine(projectRoot, ".geminiignore");
-            if (File.Exists(geminiIgnoreFile))
-            {
-                var lastWrite = File.GetLastWriteTimeUtc(geminiIgnoreFile);
-                if (lastWrite != entry.GeminiLastWrite)
+                else if (entry.GitLastWrite != DateTime.MinValue)
                 {
-                    var loaded = LoadRuleSet(geminiIgnoreFile);
-                    if (loaded != null)
+                    entry.GitRules = IgnoreRuleSet.Empty;
+                    entry.GitLastWrite = DateTime.MinValue;
+                }
+
+                // 2. .geminiignore
+                string geminiIgnoreFile = Path.Combine(projectRoot, ".geminiignore");
+                if (File.Exists(geminiIgnoreFile))
+                {
+                    var lastWrite = File.GetLastWriteTimeUtc(geminiIgnoreFile);
+                    if (lastWrite != entry.GeminiLastWrite)
                     {
-                        entry.GeminiRules = loaded;
-                        entry.GeminiLastWrite = lastWrite;
+                        var loaded = LoadRuleSet(geminiIgnoreFile);
+                        if (loaded != null)
+                        {
+                            entry.GeminiRules = loaded;
+                            entry.GeminiLastWrite = lastWrite;
+                        }
                     }
                 }
-            }
-            else if (entry.GeminiLastWrite != DateTime.MinValue)
-            {
-                entry.GeminiRules = IgnoreRuleSet.Empty;
-                entry.GeminiLastWrite = DateTime.MinValue;
-            }
-
-            // 3. .reflectionignore
-            string reflectionIgnoreFile = Path.Combine(projectRoot, ".reflectionignore");
-            if (File.Exists(reflectionIgnoreFile))
-            {
-                var lastWrite = File.GetLastWriteTimeUtc(reflectionIgnoreFile);
-                if (lastWrite != entry.ReflectionLastWrite)
+                else if (entry.GeminiLastWrite != DateTime.MinValue)
                 {
-                    var loaded = LoadRuleSet(reflectionIgnoreFile);
-                    if (loaded != null)
+                    entry.GeminiRules = IgnoreRuleSet.Empty;
+                    entry.GeminiLastWrite = DateTime.MinValue;
+                }
+
+                // 3. .reflectionignore
+                string reflectionIgnoreFile = Path.Combine(projectRoot, ".reflectionignore");
+                if (File.Exists(reflectionIgnoreFile))
+                {
+                    var lastWrite = File.GetLastWriteTimeUtc(reflectionIgnoreFile);
+                    if (lastWrite != entry.ReflectionLastWrite)
                     {
-                        entry.ReflectionRules = loaded;
-                        entry.ReflectionLastWrite = lastWrite;
+                        var loaded = LoadRuleSet(reflectionIgnoreFile);
+                        if (loaded != null)
+                        {
+                            entry.ReflectionRules = loaded;
+                            entry.ReflectionLastWrite = lastWrite;
+                        }
                     }
                 }
-            }
-            else if (entry.ReflectionLastWrite != DateTime.MinValue)
-            {
-                entry.ReflectionRules = IgnoreRuleSet.Empty;
-                entry.ReflectionLastWrite = DateTime.MinValue;
+                else if (entry.ReflectionLastWrite != DateTime.MinValue)
+                {
+                    entry.ReflectionRules = IgnoreRuleSet.Empty;
+                    entry.ReflectionLastWrite = DateTime.MinValue;
+                }
             }
         }
 
@@ -331,7 +334,14 @@ public static class IgnoreRuleMatcher
             {
                 string trimmed = line.Trim();
                 if (string.IsNullOrEmpty(trimmed) || trimmed.StartsWith('#')) continue;
-                rules.Add(new IgnoreRule(trimmed));
+                try
+                {
+                    rules.Add(new IgnoreRule(trimmed));
+                }
+                catch
+                {
+                    continue;
+                }
 
                 string normalized = trimmed.Replace('\\', '/');
                 if (normalized.StartsWith('!'))

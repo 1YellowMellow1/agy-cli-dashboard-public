@@ -829,6 +829,11 @@ public sealed partial class MainWindow : Window
 
             if (targetDocMode)
             {
+                if (!string.IsNullOrEmpty(_currentEditingFilePath))
+                {
+                    SaveActiveEditorFileIfDirty();
+                }
+
                 // Scroll-Anker aus aktuellem Terminal erfassen BEVOR das Control minimiert wird
                 string? terminalSnippet = GetCurrentTerminalSelectionOrVisibleText(activeSession.Control);
 

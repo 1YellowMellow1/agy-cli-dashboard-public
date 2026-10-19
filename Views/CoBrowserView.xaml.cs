@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -35,6 +35,7 @@ public sealed partial class CoBrowserView : UserControl, IDisposable
 
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private volatile bool _isDisposed = false;
+    private volatile bool _isSuspended = false;
     private volatile bool _isTakeoverActive = false;
     private bool _isInitialized = false;
     private string _defaultHomeUrl = "https://www.google.de";
@@ -311,7 +312,10 @@ public sealed partial class CoBrowserView : UserControl, IDisposable
             {
                 CdpPort = CdpPort
             };
-            _httpServer.Start();
+            if (!_isSuspended && !_isDisposed)
+            {
+                _httpServer.Start();
+            }
             _ = _httpServer.EnsureNetworkInterceptionAsync();
             _ = _httpServer.EnsureConsoleInterceptionAsync();
             UpdateChatBadgeTooltip();
@@ -868,15 +872,21 @@ public sealed partial class CoBrowserView : UserControl, IDisposable
 
     private void ProcessSignalFile(string path)
     {
+        if (_isDisposed || _isSuspended) return;
         lock (_signalLock)
         {
-            if (_signalWatcher == null) return;
+            if (_signalWatcher == null || !_signalWatcher.EnableRaisingEvents) return;
         }
 
         Task.Delay(50).ContinueWith(_ =>
         {
             try
             {
+                if (_isDisposed || _isSuspended) return;
+                lock (_signalLock)
+                {
+                    if (_signalWatcher == null || !_signalWatcher.EnableRaisingEvents) return;
+                }
                 if (!File.Exists(path)) return;
                 string json;
                 using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
@@ -897,6 +907,7 @@ public sealed partial class CoBrowserView : UserControl, IDisposable
 
                     DispatcherQueue?.TryEnqueue(() =>
                     {
+                        if (_isDisposed || _isSuspended) return;
                         if (action == "controlling")
                         {
                             SetAgentControlling(true, detail);
@@ -936,6 +947,7 @@ public sealed partial class CoBrowserView : UserControl, IDisposable
 
     public void SuspendBackgroundServices()
     {
+        _isSuspended = true;
         lock (_signalLock)
         {
             if (_signalWatcher != null)
@@ -949,6 +961,7 @@ public sealed partial class CoBrowserView : UserControl, IDisposable
     public void ResumeBackgroundServices()
     {
         if (_isDisposed) return;
+        _isSuspended = false;
         lock (_signalLock)
         {
             if (_signalWatcher != null)

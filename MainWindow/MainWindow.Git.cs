@@ -874,24 +874,28 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private bool _isSavingGitRemote = false;
+
     private async Task SaveGitRemoteFromInput()
     {
-        string projectPath = GetCurrentProjectPath();
-        if (string.IsNullOrWhiteSpace(projectPath) || !Directory.Exists(projectPath))
-        {
-            ShowNotice("Fehler beim Speichern", "Kein gültiger Projektpfad vorhanden.", InfoBarSeverity.Warning);
-            return;
-        }
-
-        string newUrl = TxtGitRemoteUrlInput?.Text?.Trim() ?? "";
-        if (string.IsNullOrWhiteSpace(newUrl))
-        {
-            ShowNotice("Eingabe erforderlich", "Bitte eine gültige Git Remote URL (z. B. https://github.com/benutzer/repo.git) eingeben.", InfoBarSeverity.Warning);
-            return;
-        }
-
+        if (_isSavingGitRemote) return;
+        _isSavingGitRemote = true;
         try
         {
+            string projectPath = GetCurrentProjectPath();
+            if (string.IsNullOrWhiteSpace(projectPath) || !Directory.Exists(projectPath))
+            {
+                ShowNotice("Fehler beim Speichern", "Kein gültiger Projektpfad vorhanden.", InfoBarSeverity.Warning);
+                return;
+            }
+
+            string newUrl = TxtGitRemoteUrlInput?.Text?.Trim() ?? "";
+            if (string.IsNullOrWhiteSpace(newUrl))
+            {
+                ShowNotice("Eingabe erforderlich", "Bitte eine gültige Git Remote URL (z. B. https://github.com/benutzer/repo.git) eingeben.", InfoBarSeverity.Warning);
+                return;
+            }
+
             var psiRemove = new ProcessStartInfo
             {
                 FileName = "git",
@@ -927,6 +931,10 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             ShowNotice("Fehler beim Speichern", ex.Message, InfoBarSeverity.Error);
+        }
+        finally
+        {
+            _isSavingGitRemote = false;
         }
     }
 

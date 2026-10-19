@@ -548,43 +548,46 @@ public sealed partial class MainWindow : Window
                 string newRuleContent = sbRule.ToString().Trim();
 
                 // 2. In rule_control.json einpflegen
-                var ruleData = LoadRuleControlData();
-                ruleData.custom_global_injections ??= new List<CustomInjectionItem>();
-
-                var existingItem = ruleData.custom_global_injections.FirstOrDefault(i =>
-                    string.Equals(i.Id, CuratedModelsRuleId, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(i.Name, CuratedModelsRuleName, StringComparison.OrdinalIgnoreCase));
-
-                bool ruleChanged = false;
-                if (existingItem == null)
+                lock (_rulesSyncLock)
                 {
-                    existingItem = new CustomInjectionItem
+                    var ruleData = LoadRuleControlData();
+                    ruleData.custom_global_injections ??= new List<CustomInjectionItem>();
+
+                    var existingItem = ruleData.custom_global_injections.FirstOrDefault(i =>
+                        string.Equals(i.Id, CuratedModelsRuleId, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(i.Name, CuratedModelsRuleName, StringComparison.OrdinalIgnoreCase));
+
+                    bool ruleChanged = false;
+                    if (existingItem == null)
                     {
-                        Id = CuratedModelsRuleId,
-                        Name = CuratedModelsRuleName,
-                        Content = newRuleContent,
-                        IsEnabled = true,
-                        IsGlobal = true
-                    };
-                    ruleData.custom_global_injections.Add(existingItem);
-                    ruleChanged = true;
-                }
-                else
-                {
-                    if (existingItem.Content != newRuleContent || !existingItem.IsEnabled || existingItem.Name != CuratedModelsRuleName)
-                    {
-                        existingItem.Id = CuratedModelsRuleId;
-                        existingItem.Name = CuratedModelsRuleName;
-                        existingItem.Content = newRuleContent;
-                        existingItem.IsEnabled = true;
-                        existingItem.IsGlobal = true;
+                        existingItem = new CustomInjectionItem
+                        {
+                            Id = CuratedModelsRuleId,
+                            Name = CuratedModelsRuleName,
+                            Content = newRuleContent,
+                            IsEnabled = true,
+                            IsGlobal = true
+                        };
+                        ruleData.custom_global_injections.Add(existingItem);
                         ruleChanged = true;
                     }
-                }
+                    else
+                    {
+                        if (existingItem.Content != newRuleContent || !existingItem.IsEnabled || existingItem.Name != CuratedModelsRuleName)
+                        {
+                            existingItem.Id = CuratedModelsRuleId;
+                            existingItem.Name = CuratedModelsRuleName;
+                            existingItem.Content = newRuleContent;
+                            existingItem.IsEnabled = true;
+                            existingItem.IsGlobal = true;
+                            ruleChanged = true;
+                        }
+                    }
 
-                if (ruleChanged)
-                {
-                    SaveRuleControlData(ruleData);
+                    if (ruleChanged)
+                    {
+                        SaveRuleControlData(ruleData);
+                    }
                 }
 
                 // 3. Ausführliche Custom-Knowledge Wissensdatei schreiben (ohne Markdown-Tabellen)

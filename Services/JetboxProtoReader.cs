@@ -148,14 +148,14 @@ public sealed class JetboxProtoReader
 
         while (offset < end)
         {
-            if (!TryReadVarint(data, ref offset, out ulong tag)) break;
+            if (!TryReadVarint(data, ref offset, end, out ulong tag)) break;
             int fNum = (int)(tag >> 3);
             int wType = (int)(tag & 0x07);
 
             if (wType == 2)
             {
-                if (!TryReadVarint(data, ref offset, out ulong subLen)) break;
-                if (subLen > (ulong)(end - offset)) break;
+                if (!TryReadVarint(data, ref offset, end, out ulong subLen)) break;
+                if (offset > end || subLen > (ulong)(end - offset) || subLen > int.MaxValue) break;
                 int len = (int)subLen;
 
                 if (fNum == 1)
@@ -195,20 +195,20 @@ public sealed class JetboxProtoReader
 
         while (offset < end)
         {
-            if (!TryReadVarint(data, ref offset, out ulong tag)) break;
+            if (!TryReadVarint(data, ref offset, end, out ulong tag)) break;
             int fNum = (int)(tag >> 3);
             int wType = (int)(tag & 0x07);
 
             if (wType == 0) // Varint
             {
-                if (!TryReadVarint(data, ref offset, out ulong val)) break;
+                if (!TryReadVarint(data, ref offset, end, out ulong val)) break;
                 if (fNum == 2) item.StepCount = (int)val;
                 else if (fNum == 23) item.HasActiveChildren = val == 1;
             }
             else if (wType == 2) // Length-delimited
             {
-                if (!TryReadVarint(data, ref offset, out ulong subLen)) break;
-                if (subLen > (ulong)(end - offset)) break;
+                if (!TryReadVarint(data, ref offset, end, out ulong subLen)) break;
+                if (offset > end || subLen > (ulong)(end - offset) || subLen > int.MaxValue) break;
                 int len = (int)subLen;
 
                 switch (fNum)
@@ -258,14 +258,14 @@ public sealed class JetboxProtoReader
 
         while (offset < end)
         {
-            if (!TryReadVarint(data, ref offset, out ulong tag)) break;
+            if (!TryReadVarint(data, ref offset, end, out ulong tag)) break;
             int fNum = (int)(tag >> 3);
             int wType = (int)(tag & 0x07);
 
             if (wType == 2)
             {
-                if (!TryReadVarint(data, ref offset, out ulong subLen)) break;
-                if (subLen > (ulong)(end - offset)) break;
+                if (!TryReadVarint(data, ref offset, end, out ulong subLen)) break;
+                if (offset > end || subLen > (ulong)(end - offset) || subLen > int.MaxValue) break;
                 int len = (int)subLen;
 
                 if (fNum == 1) // AI-generierter Titel
@@ -291,13 +291,13 @@ public sealed class JetboxProtoReader
 
         while (offset < end)
         {
-            if (!TryReadVarint(data, ref offset, out ulong tag)) break;
+            if (!TryReadVarint(data, ref offset, end, out ulong tag)) break;
             int fNum = (int)(tag >> 3);
             int wType = (int)(tag & 0x07);
 
             if (wType == 0)
             {
-                if (!TryReadVarint(data, ref offset, out ulong val)) break;
+                if (!TryReadVarint(data, ref offset, end, out ulong val)) break;
                 if (fNum == 1) seconds = (long)val;
             }
             else
@@ -324,14 +324,14 @@ public sealed class JetboxProtoReader
 
         while (offset < end)
         {
-            if (!TryReadVarint(data, ref offset, out ulong tag)) break;
+            if (!TryReadVarint(data, ref offset, end, out ulong tag)) break;
             int fNum = (int)(tag >> 3);
             int wType = (int)(tag & 0x07);
 
             if (wType == 2)
             {
-                if (!TryReadVarint(data, ref offset, out ulong subLen)) break;
-                if (subLen > (ulong)(end - offset)) break;
+                if (!TryReadVarint(data, ref offset, end, out ulong subLen)) break;
+                if (offset > end || subLen > (ulong)(end - offset) || subLen > int.MaxValue) break;
                 int len = (int)subLen;
 
                 if (fNum == 1 && string.IsNullOrEmpty(item.WorkspacePath)) // Workspace URI (primary)
@@ -368,13 +368,13 @@ public sealed class JetboxProtoReader
 
         while (offset < end)
         {
-            if (!TryReadVarint(data, ref offset, out ulong tag)) break;
+            if (!TryReadVarint(data, ref offset, end, out ulong tag)) break;
             int fNum = (int)(tag >> 3);
             int wType = (int)(tag & 0x07);
 
             if (wType == 0) // Varint
             {
-                if (!TryReadVarint(data, ref offset, out ulong val)) break;
+                if (!TryReadVarint(data, ref offset, end, out ulong val)) break;
                 if (fNum == 17 && val > 0) // Nesting depth > 0
                 {
                     item.IsSubagent = true;
@@ -382,8 +382,8 @@ public sealed class JetboxProtoReader
             }
             else if (wType == 2) // Length-delimited (String / Sub-message)
             {
-                if (!TryReadVarint(data, ref offset, out ulong subLen)) break;
-                if (subLen > (ulong)(end - offset)) break;
+                if (!TryReadVarint(data, ref offset, end, out ulong subLen)) break;
+                if (offset > end || subLen > (ulong)(end - offset) || subLen > int.MaxValue) break;
                 int len = (int)subLen;
 
                 if (fNum == 4 || fNum == 8) // Agent Type (4) or Agent Role (8)
@@ -416,11 +416,15 @@ public sealed class JetboxProtoReader
         }
     }
 
-    private static bool TryReadVarint(byte[] data, ref int offset, out ulong result)
+    private static bool TryReadVarint(byte[] data, ref int offset, out ulong result) =>
+        TryReadVarint(data, ref offset, data.Length, out result);
+
+    private static bool TryReadVarint(byte[] data, ref int offset, int end, out ulong result)
     {
         result = 0;
         int shift = 0;
-        while (offset < data.Length)
+        int limit = Math.Min(end, data.Length);
+        while (offset < limit)
         {
             byte b = data[offset++];
             result |= (ulong)(b & 0x7F) << shift;
@@ -436,14 +440,14 @@ public sealed class JetboxProtoReader
         switch (wireType)
         {
             case 0: // Varint
-                return TryReadVarint(data, ref offset, out _) && offset <= end;
+                return TryReadVarint(data, ref offset, end, out _) && offset <= end;
             case 1: // 64-bit
                 if (end - offset < 8) return false;
                 offset += 8;
                 return true;
             case 2: // Length-delimited
-                if (!TryReadVarint(data, ref offset, out ulong len)) return false;
-                if (len > (ulong)(end - offset)) return false;
+                if (!TryReadVarint(data, ref offset, end, out ulong len)) return false;
+                if (offset > end || len > (ulong)(end - offset) || len > int.MaxValue) return false;
                 offset += (int)len;
                 return true;
             case 5: // 32-bit

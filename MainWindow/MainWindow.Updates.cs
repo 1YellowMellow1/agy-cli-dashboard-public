@@ -381,8 +381,21 @@ public sealed partial class MainWindow : Window
                 TelemetryLogger.Log($"[CheckForCliUpdatesAsync] GitHub API Abfrage fehlgeschlagen: {ex.Message}");
             }
 
-            bool isUpdateAvailable = !string.IsNullOrEmpty(latestVersion) && !string.IsNullOrEmpty(localVersion) && IsVersionNewer(localVersion, latestVersion);
-            _latestCliVersion = !string.IsNullOrEmpty(latestVersion) ? latestVersion : localVersion;
+            bool checkFailed = string.IsNullOrEmpty(latestVersion);
+            if (checkFailed)
+            {
+                _lastCliUpdateCheckTime = DateTime.MinValue;
+            }
+            else
+            {
+                _latestCliVersion = latestVersion;
+            }
+            if (string.IsNullOrEmpty(_latestCliVersion))
+            {
+                _latestCliVersion = localVersion;
+            }
+
+            bool isUpdateAvailable = !string.IsNullOrEmpty(_latestCliVersion) && !string.IsNullOrEmpty(localVersion) && IsVersionNewer(localVersion, _latestCliVersion);
 
             DispatcherQueue.TryEnqueue(() =>
             {
@@ -408,8 +421,16 @@ public sealed partial class MainWindow : Window
                 }
                 else if (isUpdateAvailable)
                 {
-                    if (TxtCliStatus != null) TxtCliStatus.Text = $"Update ({latestVersion})";
-                    ShowNotice("CLI Update", $"CLI-Update verfügbar: v{latestVersion} (Klicke für Changelog)", InfoBarSeverity.Informational);
+                    if (TxtCliStatus != null) TxtCliStatus.Text = $"Update ({_latestCliVersion})";
+                    ShowNotice("CLI Update", $"CLI-Update verfügbar: v{_latestCliVersion} (Klicke für Changelog)", InfoBarSeverity.Informational);
+                }
+                else if (checkFailed)
+                {
+                    if (TxtCliStatus != null) TxtCliStatus.Text = $"v{localVersion}";
+                    if (showNoticeOnUpToDate)
+                    {
+                        ShowNotice("CLI Status", $"Update-Prüfung fehlgeschlagen (GitHub nicht erreichbar). Installiert: v{localVersion}.", InfoBarSeverity.Warning);
+                    }
                 }
                 else
                 {
