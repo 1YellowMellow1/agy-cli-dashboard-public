@@ -177,7 +177,10 @@ public sealed partial class MainWindow : Window
                     if (curActive == null || !string.Equals(curActive.ConversationId, convId, StringComparison.OrdinalIgnoreCase))
                         return;
 
-                    if (curActive.IsWorking)
+                    bool isAtIdlePrompt = curActive.Control?.ConPTYTerm != null &&
+                        Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(curActive.Control.ConPTYTerm);
+
+                    if (curActive.IsWorking && !isAtIdlePrompt)
                     {
                         HideOneClickGoBar();
                         return;

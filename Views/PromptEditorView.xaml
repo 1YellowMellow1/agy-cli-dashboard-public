@@ -385,7 +385,7 @@
                                         Visibility="Collapsed"
                                         Click="BtnEcoSendMessage_Click"
                                         RightTapped="BtnEcoSendMessage_RightTapped"
-                                        Height="34" Padding="11,0,12,0"
+                                        Height="34" Padding="12,0,12,0"
                                         Background="#10B981"
                                         BorderBrush="#34D399"
                                         BorderThickness="1"
@@ -403,7 +403,6 @@
                                         <SolidColorBrush x:Key="ButtonForegroundPressed" Color="#FFFFFF" />
                                     </Button.Resources>
                                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                        <TextBlock Text="⚡" FontSize="11.5" Foreground="White" VerticalAlignment="Center" Margin="0,-1,0,0" />
                                         <TextBlock x:Name="TxtEcoSendModelLabel" x:FieldModifier="public" Text="4 Argon · High" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="SemiBold" Foreground="White" VerticalAlignment="Center" />
                                         <ImageIcon Source="ms-appx:///Assets/Icons/send-white.svg" Width="14" Height="14" VerticalAlignment="Center" UseLayoutRounding="True" Margin="1,0,0,0" />
                                     </StackPanel>

@@ -1523,13 +1523,33 @@ public class DatabaseService : IDatabaseService
             if (isRecentStepActivity && status == 3)
             {
                 using var bgCmd = conn.CreateCommand();
-                bgCmd.CommandText = "SELECT idx, step_type FROM steps WHERE idx > @minIdx AND status = 2 ORDER BY idx DESC LIMIT 1;";
+                bgCmd.CommandText = "SELECT idx, step_type, metadata, task_details FROM steps WHERE idx > @minIdx AND status = 2 ORDER BY idx DESC;";
                 bgCmd.Parameters.AddWithValue("@minIdx", Math.Max(0, idx - 50));
                 using var bgReader = bgCmd.ExecuteReader();
-                if (bgReader.Read())
+                while (bgReader.Read())
                 {
                     int bgIdx = bgReader.IsDBNull(0) ? 0 : bgReader.GetInt32(0);
                     int bgType = bgReader.IsDBNull(1) ? 0 : bgReader.GetInt32(1);
+
+                    // Daemon-Tasks (IsDaemon=true, stehende Cron-Schedules oder Timer) sind langlebige Hintergrundprozesse,
+                    // die einen fertigen Vordergrund-Turn nicht als 'aktiv arbeitend' blockieren dürfen.
+                    bool isDaemonOrCron = false;
+                    if (!bgReader.IsDBNull(2) && bgReader[2] is byte[] metaBytes && metaBytes.Length > 0)
+                    {
+                        var span = metaBytes.AsSpan();
+                        isDaemonOrCron = span.IndexOf("IsDaemon"u8) >= 0 || span.IndexOf("CronExpression"u8) >= 0;
+                    }
+                    if (!isDaemonOrCron && !bgReader.IsDBNull(3) && bgReader[3] is byte[] taskBytes && taskBytes.Length > 0)
+                    {
+                        var span = taskBytes.AsSpan();
+                        isDaemonOrCron = span.IndexOf("Cron:"u8) >= 0 || span.IndexOf("IsDaemon"u8) >= 0;
+                    }
+
+                    if (isDaemonOrCron)
+                    {
+                        continue;
+                    }
+
                     isWorking = true;
                     details = $"bg_step={bgIdx}, type={bgType}, status=2 (running background task)";
                     return true;

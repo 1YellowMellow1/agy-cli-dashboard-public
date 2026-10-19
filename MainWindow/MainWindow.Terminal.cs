@@ -837,7 +837,10 @@ public sealed partial class MainWindow : Window
 
         if (session.Id == _activeTerminalId)
         {
-            if (session.IsWorking)
+            bool isAtIdlePrompt = session.Control?.ConPTYTerm != null &&
+                Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(session.Control.ConPTYTerm);
+
+            if (session.IsWorking && !isAtIdlePrompt)
             {
                 HideOneClickGoBar();
             }
