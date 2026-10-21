@@ -144,7 +144,16 @@ public static class MarkdownCloneHelper
 
             for (int i = 0; i < bytesRead; i++)
             {
-                if (buffer[i] == 0) return true;
+                if (buffer[i] == 0)
+                {
+                    // Explizite Text-/Wissenserweiterungen (.md, .txt etc.) nicht hart verwerfen,
+                    // sondern beim Text-Export bereinigen (z. B. bei fehlerhaften OCR-Ligaturen)
+                    if (TextExtensions.ContainsKey(ext) || KnowledgeBaseExtensions.Contains(ext))
+                    {
+                        return false;
+                    }
+                    return true;
+                }
             }
         }
         catch
@@ -260,6 +269,10 @@ public static class MarkdownCloneHelper
                 string ext = Path.GetExtension(file);
                 string lang = TextExtensions.TryGetValue(ext, out var l) ? l : "";
                 string content = File.ReadAllText(file, Encoding.UTF8);
+                if (content.Contains('\0'))
+                {
+                    content = content.Replace("\0", "");
+                }
                 int lineCount = content.Split('\n').Length;
                 int approxBytes = Encoding.UTF8.GetByteCount(content) + 250;
                 fileChunks.Add((relPath, ext, lang, lineCount, content, approxBytes));
@@ -427,6 +440,10 @@ public static class MarkdownCloneHelper
         string ext = Path.GetExtension(sourceFilePath);
         string lang = TextExtensions.TryGetValue(ext, out var l) ? l : "";
         string rawContent = File.ReadAllText(sourceFilePath, Encoding.UTF8);
+        if (rawContent.Contains('\0'))
+        {
+            rawContent = rawContent.Replace("\0", "");
+        }
 
         int maxPartSizeBytes = mode == MarkdownExportMode.KnowledgeBaseOnly ? 2_000_000 : 1_800_000;
         int rawByteCount = Encoding.UTF8.GetByteCount(rawContent);

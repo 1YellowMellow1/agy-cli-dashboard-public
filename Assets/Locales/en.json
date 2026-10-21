@@ -1,10 +1,12 @@
 {
   "Nav": {
     "ChatsTooltip": "Chats & Sessions (Ctrl+1 · New Chat, History & Subagents)",
-    "PromptsTooltip": "Prompt Templates (Ctrl+2 · Quick Commands & Automations)",
-    "FilesTooltip": "Project Files & Context (Ctrl+3 · Browse & Stage Files)",
-    "DocsTooltip": "Project Knowledge & MCP (Ctrl+4 · Rules, Skills & Docs)",
-    "GitTooltip": "Git Repository & Commits (Ctrl+5 · Diff Viewer & History)"
+    "HistoryTooltip": "Chat History (Ctrl+2 · Sent Prompts & AI Summaries)",
+    "PromptsTooltip": "Prompt Templates (Ctrl+3 · Quick Commands & Automations)",
+    "FilesTooltip": "Project Files & Context (Ctrl+4 · Browse & Stage Files)",
+    "DocsTooltip": "Project Knowledge & MCP (Ctrl+5 · Rules, Skills & Docs)",
+    "GitTooltip": "Git Repository & Commits (Ctrl+6 · Diff Viewer & History)",
+    "NotesTooltip": "Notes (Ctrl+7 · Project Notes & AI Context)"
   },
   "Chat": {
     "Placeholder": "Message Antigravity... (Enter to send, Shift+Enter for newline, drag files here)",
@@ -89,7 +91,7 @@
     },
     "Prompts": {
       "Header": "PROMPT TEMPLATES",
-      "HistoryHeader": "CHAT PROMPTS",
+      "HistoryHeader": "CHAT HISTORY",
       "TemplatesTab": "Templates",
       "HistoryTab": "History",
       "SearchPlaceholder": "Search prompts...",

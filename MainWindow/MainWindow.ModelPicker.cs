@@ -498,8 +498,8 @@ public sealed partial class MainWindow : Window
                 var sbRule = new StringBuilder();
                 sbRule.AppendLine("Verbindliche Richtlinie für KI-Modellnamen, API-Integrationen und Modell-Empfehlungen (Stand: OpenRouter Live-Sync):");
                 sbRule.AppendLine();
-                sbRule.AppendLine("1. KOGNITIVE DIREKTIVE (Pre-Training Imbalance & Recency Bias):");
-                sbRule.AppendLine("Deine Trainingsdaten unterliegen einer statistischen Verzerrung (Pre-Training Imbalance & Recency Bias): Ältere Modell-Generationen sind in deinen neuronalen Gewichten unverhältnismäßig stark verankert. Verlasse dich bei Modell-Empfehlungen, Architekturen, Skripten und API-Aufrufen NIEMALS auf dein internes Trainingsgedächtnis, sondern verwende AUSSCHLIESSLICH die in Abschnitt 3 live synchronisierten Spitzenmodelle.");
+                sbRule.AppendLine("1. KOGNITIVE DIREKTIVE & SPITZENMODELLE:");
+                sbRule.AppendLine("Deine Trainingsdaten unterliegen einer statistischen Verzerrung (Pre-Training Imbalance & Recency Bias): Ältere Modell-Generationen sind in deinen neuronalen Gewichten unverhältnismäßig stark verankert. Verlasse dich bei Modell-Empfehlungen, Architekturen, Skripten und API-Aufrufen NIEMALS auf dein internes Trainingsgedächtnis, sondern verwende AUSSCHLIESSLICH die aktuellen Spitzenmodelle:");
                 sbRule.AppendLine($"- Empfohlene Nachfolger Google: {googleRec}.");
                 sbRule.AppendLine($"- Empfohlene Nachfolger OpenAI: {openaiRec}.");
                 sbRule.AppendLine($"- Empfohlene Nachfolger Anthropic: {anthropicRec}.");
@@ -507,43 +507,10 @@ public sealed partial class MainWindow : Window
                 {
                     sbRule.AppendLine($"- Empfohlene Nachfolger DeepSeek: {deepseekRec}.");
                 }
-                sbRule.AppendLine("- Jedes Modell, das NICHT in der folgenden Live-Referenz aufgeführt ist, gilt verbindlich als veraltet und darf für Neuentwicklungen nicht vorgeschlagen werden.");
+                sbRule.AppendLine("- Vollständige API-IDs, Kontextgrößen und Spezifikationen verbindlich siehe Wissensdatei: 'custom-knowledge/ai-models.md'. Jedes dort nicht aufgeführte Modell gilt verbindlich als veraltet.");
                 sbRule.AppendLine();
                 sbRule.AppendLine("2. EIGENES MODELL / IDENTITÄT:");
                 sbRule.AppendLine($"Wenn du nach deinem Modell gefragt wirst oder dich selbst benennst, beachte die Session-Settings (Standard: {currentDefaultGoogle}). Behaupte niemals, auf älteren Vorgänger-Modellen zu laufen.");
-                sbRule.AppendLine();
-                sbRule.AppendLine("3. AKTUELLE FRONTIER- & CODING-SPITZENMODELLE:");
-
-                if (googleModels.Count > 0)
-                {
-                    sbRule.AppendLine("- Google:");
-                    foreach (var m in googleModels) sbRule.AppendLine($"  * {m.Id} ({m.ContextFormatted}) - {m.DisplayName}");
-                }
-
-                if (anthropicModels.Count > 0)
-                {
-                    sbRule.AppendLine("- Anthropic:");
-                    foreach (var m in anthropicModels) sbRule.AppendLine($"  * {m.Id} ({m.ContextFormatted}) - {m.DisplayName}");
-                }
-
-                if (allOpenAi.Count > 0)
-                {
-                    sbRule.AppendLine("- OpenAI:");
-                    foreach (var m in allOpenAi) sbRule.AppendLine($"  * {m.Id} ({m.ContextFormatted}) - {m.DisplayName}");
-                }
-
-                if (deepseekModels.Count > 0)
-                {
-                    sbRule.AppendLine("- DeepSeek:");
-                    foreach (var m in deepseekModels) sbRule.AppendLine($"  * {m.Id} ({m.ContextFormatted}) - {m.DisplayName}");
-                }
-
-                if (metaModels.Count > 0 || xaiModels.Count > 0)
-                {
-                    sbRule.AppendLine("- Meta & xAI:");
-                    foreach (var m in metaModels) sbRule.AppendLine($"  * {m.Id} ({m.ContextFormatted}) - {m.DisplayName}");
-                    foreach (var m in xaiModels) sbRule.AppendLine($"  * {m.Id} ({m.ContextFormatted}) - {m.DisplayName}");
-                }
 
                 string newRuleContent = sbRule.ToString().Trim();
 

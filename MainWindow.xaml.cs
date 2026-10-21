@@ -916,10 +916,12 @@ public sealed partial class MainWindow : Window
     public void ApplyLocalization()
     {
         if (TabChatsBtn != null) ToolTipService.SetToolTip(TabChatsBtn, Loc.Tr("Nav.ChatsTooltip"));
+        if (TabHistoryBtn != null) ToolTipService.SetToolTip(TabHistoryBtn, Loc.Tr("Nav.HistoryTooltip"));
         if (TabPromptsBtn != null) ToolTipService.SetToolTip(TabPromptsBtn, Loc.Tr("Nav.PromptsTooltip"));
         if (TabFilesBtn != null) ToolTipService.SetToolTip(TabFilesBtn, Loc.Tr("Nav.FilesTooltip"));
         if (TabDocsBtn != null) ToolTipService.SetToolTip(TabDocsBtn, Loc.Tr("Nav.DocsTooltip"));
         if (TabGitBtn != null) ToolTipService.SetToolTip(TabGitBtn, Loc.Tr("Nav.GitTooltip"));
+        if (TabNotesBtn != null) ToolTipService.SetToolTip(TabNotesBtn, Loc.Tr("Nav.NotesTooltip", "Notizen (Strg+7 · Projekt-Notizen & KI-Kontext)"));
 
         if (TxtProjectsHeader != null) TxtProjectsHeader.Text = Loc.Tr("Toolbar.ProjectsHeader", "PROJEKTE");
         if (BtnNewChat != null) ToolTipService.SetToolTip(BtnNewChat, Loc.Tr("Toolbar.NewChatTooltip", "Neuen Chat starten (/clear · Setzt das Gespräch zurück und leert den Prompt-Verlauf)"));

@@ -50,29 +50,6 @@ public sealed partial class PromptsSidebarView : UserControl
         PnlTemplatesView.Visibility = Visibility.Visible;
         PnlHistoryView.Visibility = Visibility.Collapsed;
 
-        if (BtnSegmentTemplates != null)
-        {
-            BtnSegmentTemplates.Background = (Brush)Application.Current.Resources["AgyCardBg"];
-            BtnSegmentTemplates.BorderBrush = (Brush)Application.Current.Resources["AgyBorderDefault"];
-            BtnSegmentTemplates.BorderThickness = new Thickness(1);
-        }
-        if (TxtSegmentTemplatesLabel != null)
-        {
-            TxtSegmentTemplatesLabel.Foreground = (Brush)Application.Current.Resources["AgyTextPrimary"];
-            TxtSegmentTemplatesLabel.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
-        }
-
-        if (BtnSegmentHistory != null)
-        {
-            BtnSegmentHistory.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            BtnSegmentHistory.BorderThickness = new Thickness(0);
-        }
-        if (TxtSegmentHistoryLabel != null)
-        {
-            TxtSegmentHistoryLabel.Foreground = (Brush)Application.Current.Resources["AgyTextMuted"];
-            TxtSegmentHistoryLabel.FontWeight = Microsoft.UI.Text.FontWeights.Normal;
-        }
-
         if (TxtPromptsHeader != null)
         {
             TxtPromptsHeader.Text = Helpers.Loc.Tr("Sidebars.Prompts.Header", "PROMPT-VORLAGEN");
@@ -87,32 +64,9 @@ public sealed partial class PromptsSidebarView : UserControl
         PnlTemplatesView.Visibility = Visibility.Collapsed;
         PnlHistoryView.Visibility = Visibility.Visible;
 
-        if (BtnSegmentHistory != null)
-        {
-            BtnSegmentHistory.Background = (Brush)Application.Current.Resources["AgyCardBg"];
-            BtnSegmentHistory.BorderBrush = (Brush)Application.Current.Resources["AgyBorderDefault"];
-            BtnSegmentHistory.BorderThickness = new Thickness(1);
-        }
-        if (TxtSegmentHistoryLabel != null)
-        {
-            TxtSegmentHistoryLabel.Foreground = (Brush)Application.Current.Resources["AgyTextPrimary"];
-            TxtSegmentHistoryLabel.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
-        }
-
-        if (BtnSegmentTemplates != null)
-        {
-            BtnSegmentTemplates.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-            BtnSegmentTemplates.BorderThickness = new Thickness(0);
-        }
-        if (TxtSegmentTemplatesLabel != null)
-        {
-            TxtSegmentTemplatesLabel.Foreground = (Brush)Application.Current.Resources["AgyTextMuted"];
-            TxtSegmentTemplatesLabel.FontWeight = Microsoft.UI.Text.FontWeights.Normal;
-        }
-
         if (TxtPromptsHeader != null)
         {
-            TxtPromptsHeader.Text = Helpers.Loc.Tr("Sidebars.Prompts.HistoryHeader", "CHAT-PROMPTS");
+            TxtPromptsHeader.Text = Helpers.Loc.Tr("Sidebars.Prompts.HistoryHeader", "CHAT-VERLAUF");
         }
         UpdateHeaderAndEmptyState();
         ScrollToBottom();
@@ -172,6 +126,10 @@ public sealed partial class PromptsSidebarView : UserControl
         {
             TxtChatTitle.Text = title;
         }
+
+        bool isGoogleChat = title.Contains("Google Chat", StringComparison.OrdinalIgnoreCase);
+        if (IconGoogleChat != null) IconGoogleChat.Visibility = isGoogleChat ? Visibility.Visible : Visibility.Collapsed;
+        if (IconDefaultChat != null) IconDefaultChat.Visibility = isGoogleChat ? Visibility.Collapsed : Visibility.Visible;
 
         var incomingList = prompts as IList<UserPromptItem> ?? prompts.ToList();
 
@@ -271,10 +229,6 @@ public sealed partial class PromptsSidebarView : UserControl
         {
             TxtPromptCount.Text = $"{_allPrompts.Count} Prompt{(_allPrompts.Count == 1 ? "" : "s")}";
         }
-        if (TxtSegmentHistoryLabel != null)
-        {
-            TxtSegmentHistoryLabel.Text = _allPrompts.Count > 0 ? $"Verlauf ({_allPrompts.Count})" : "Chat-Verlauf";
-        }
         if (PnlEmptyState != null)
         {
             PnlEmptyState.Visibility = DisplayedPrompts.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -300,16 +254,6 @@ public sealed partial class PromptsSidebarView : UserControl
         }
 
         UpdateHeaderAndEmptyState();
-    }
-
-    private void BtnSegmentTemplates_Click(object sender, RoutedEventArgs e)
-    {
-        SwitchToTemplatesMode();
-    }
-
-    private void BtnSegmentHistory_Click(object sender, RoutedEventArgs e)
-    {
-        SwitchToHistoryMode();
     }
 
     private void BtnAddCustomPrompt_Click(object sender, RoutedEventArgs e)
@@ -497,7 +441,7 @@ public sealed partial class PromptsSidebarView : UserControl
         {
             TxtPromptsHeader.Text = IsTemplatesMode
                 ? Helpers.Loc.Tr("Sidebars.Prompts.Header", "PROMPT-VORLAGEN")
-                : Helpers.Loc.Tr("Sidebars.Prompts.HistoryHeader", "CHAT-PROMPTS");
+                : Helpers.Loc.Tr("Sidebars.Prompts.HistoryHeader", "CHAT-VERLAUF");
         }
         if (BtnRefreshPrompts != null)
         {

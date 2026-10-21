@@ -11,15 +11,19 @@
 ---
 # .NET 10 & C# High-Performance Game Engine Patterns
 
-## 0. .NET SDK Default Item Inclusion & Archiv-Ausschluss (_archive/)
-- **Problem**: Im modernen .NET SDK (`Microsoft.NET.Sdk`) bindet der Compiler C#-Dateien standardmäßig rekursiv ein (`**/*.cs`). Werden historische Swarm-Runs, Test-Apps oder Prototypen nach `_archive/` verschoben, führt dies zu Compiler-Kollisionen (`CS0101`, `CS0579`).
-- **Best Practice**: In `.csproj` immer explizit ausschließen:
+## 0. .NET SDK Default Item Inclusion & Archiv-/Subprojekt-Ausschluss (_archive/, tests/)
+- **Problem**: Im modernen .NET SDK (`Microsoft.NET.Sdk`) bindet der Compiler C#-Dateien standardmäßig rekursiv ein (`**/*.cs`). Werden historische Swarm-Runs, Test-Apps oder Prototypen nach `_archive/` verschoben oder eigenständige Test-Runner in Unterordnern wie `tests/` abgelegt, führt dies zu Compiler-Kollisionen (`CS0101`, `CS0579` oder Multi-Entrypoint-Konflikten `CS0017` samt WinUI `MSB3073`).
+- **Best Practice**: In der übergeordneten Root-`.csproj` immer explizit ausschließen:
   ```xml
   <ItemGroup>
       <Compile Remove="_archive\**" />
       <EmbeddedResource Remove="_archive\**" />
       <None Remove="_archive\**" />
       <Page Remove="_archive\**" />
+      <Compile Remove="tests\**" />
+      <EmbeddedResource Remove="tests\**" />
+      <None Remove="tests\**" />
+      <Page Remove="tests\**" />
   </ItemGroup>
   ```
   Zudem vor der Archivierung temporäre `bin/`- und `obj/`-Ordner im Archivverzeichnis restlos löschen.

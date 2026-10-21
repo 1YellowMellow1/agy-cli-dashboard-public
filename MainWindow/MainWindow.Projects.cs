@@ -152,8 +152,10 @@ public sealed partial class MainWindow : Window
             case "chats":
                 FilterChatsBySelectedProject();
                 break;
-            case "prompts":
+            case "history":
                 UpdatePromptsTab();
+                break;
+            case "prompts":
                 SyncCustomPromptEditorPanel(force: true);
                 break;
             case "files":

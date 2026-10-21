@@ -628,18 +628,20 @@ public sealed partial class MainWindow : Window
 
     private static string MapOpenRouterToAgyCliModelId(string modelId, string? currentModelId)
     {
-        if (string.IsNullOrWhiteSpace(modelId)) return modelId;
+        if (string.IsNullOrWhiteSpace(modelId)) return "gemini-3.8-flash-high";
 
         string effort = ExtractEffortLevel(currentModelId);
         string baseKey = NormalizeModelBaseKey(modelId);
         return baseKey switch
         {
             "gemini-4-argon" => $"gemini-4-argon-{effort}",
-            "gemini-3-8-flash" => $"gemini-3.8-flash-{effort}",
+            "gemini-3-8-flash" or "gemini-3-7-flash" => $"gemini-3.8-flash-{effort}",
             "claude-opus-5-5" => $"claude-opus-5-5-{effort}",
             "claude-sonnet-5-5" => $"claude-sonnet-5-5-{effort}",
             "gpt-oss-120b" => "gpt-oss-120b-medium",
-            _ => modelId
+            _ => baseKey.Contains("argon", StringComparison.OrdinalIgnoreCase)
+                ? $"gemini-4-argon-{effort}"
+                : "gemini-3.8-flash-high"
         };
     }
 

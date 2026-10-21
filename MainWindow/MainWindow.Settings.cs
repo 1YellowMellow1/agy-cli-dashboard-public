@@ -52,6 +52,7 @@ public sealed partial class MainWindow : Window
             _projectSettings.AutoPushIntervalMinutes = 30;
         }
 
+        _projectSettings.EnabledAutoReflexionProjects ??= new List<string>();
         if (_projectSettings.DisabledAutoReflexionProjects == null)
         {
             _projectSettings.DisabledAutoReflexionProjects = new List<string>();
@@ -79,7 +80,7 @@ public sealed partial class MainWindow : Window
                 {
                     string dirName = Path.GetFileName(dir);
                     bool isHidden = _projectSettings.HiddenProjects.Contains(dirName, StringComparer.OrdinalIgnoreCase);
-                    bool isAutoReflexion = !(_projectSettings.DisabledAutoReflexionProjects?.Contains(dirName, StringComparer.OrdinalIgnoreCase) ?? false);
+                    bool isAutoReflexion = _projectSettings.EnabledAutoReflexionProjects?.Contains(dirName, StringComparer.OrdinalIgnoreCase) ?? false;
                     var item = new ProjectItemModel
                     {
                         Name = dirName,
@@ -135,22 +136,12 @@ public sealed partial class MainWindow : Window
             projectName = Path.GetFileName(projectName.TrimEnd('\\', '/'));
         }
 
-        if (_projectSettings?.DisabledAutoReflexionProjects != null)
+        if (!string.IsNullOrWhiteSpace(projectName) && _projectSettings?.EnabledAutoReflexionProjects != null)
         {
-            if (!string.IsNullOrWhiteSpace(projectName) &&
-                _projectSettings.DisabledAutoReflexionProjects.Contains(projectName, StringComparer.OrdinalIgnoreCase))
-            {
-                return false;
-            }
-
-            if ((string.IsNullOrWhiteSpace(projectName) || projectName.Contains("Global", StringComparison.OrdinalIgnoreCase)) &&
-                _projectSettings.DisabledAutoReflexionProjects.Contains(".agents", StringComparer.OrdinalIgnoreCase))
-            {
-                return false;
-            }
+            return _projectSettings.EnabledAutoReflexionProjects.Contains(projectName, StringComparer.OrdinalIgnoreCase);
         }
 
-        return true;
+        return false;
     }
 
     private void SaveProjectSettings(bool refreshUI = true)
@@ -162,6 +153,10 @@ public sealed partial class MainWindow : Window
                 : ProjectSettingsData.GetDefaultBaseFolder();
             _projectSettings.HiddenProjects = _allProjects
                 .Where(p => !p.IsVisible)
+                .Select(p => p.Name)
+                .ToList();
+            _projectSettings.EnabledAutoReflexionProjects = _allProjects
+                .Where(p => p.IsAutoReflexionEnabled)
                 .Select(p => p.Name)
                 .ToList();
             _projectSettings.DisabledAutoReflexionProjects = _allProjects
@@ -254,7 +249,8 @@ public sealed partial class MainWindow : Window
                                 ProjectName = s.ProjectName,
                                 ProjectPath = s.ProjectPath,
                                 IsActive = (s.Id == _activeTerminalId),
-                                IsAutoReflexionEnabled = s.IsAutoReflexionEnabled
+                                IsAutoReflexionEnabled = s.IsAutoReflexionEnabled,
+                                IsTicketSession = s.IsTicketSession
                             });
                         }
                     }
@@ -290,6 +286,7 @@ public sealed partial class MainWindow : Window
         string tabTag = _uiStates.LastActiveTab ?? "chats";
         Button? targetBtn = tabTag switch
         {
+            "history" => TabHistoryBtn,
             "prompts" => TabPromptsBtn,
             "files" => TabFilesBtn,
             "docs" => TabDocsBtn,
@@ -633,7 +630,7 @@ public sealed partial class MainWindow : Window
         {
             ("Deutsch erzwingen", "Kommuniziere mit dem Benutzer ausschließlich auf Deutsch (Deutsch)."),
             ("Freigabe-Pflicht ('go')", "Bevor du Quellcode schreibst, veränderst oder neue Programmdateien erstellst, warte AUSNAHMSLOS IMMER auf die ausdrückliche Freigabe ‚go‘ durch den Benutzer (Ausnahmen: autonomer Ziel-Modus via ‚/goal‘ oder Deployment via ‚deploy‘). Das gilt strikt auch für Bugfixes, kleine Korrekturen und Folgefehler an Quellcode-Dateien! Ausdrücklich ausgenommen von der Freigabe-Pflicht und immer automatisch erlaubt sind interne Wartungs- und Dokumentationsaufgaben: Git-Sicherungen (git commit, git add), das Führen von docs/protocol.md sowie die Wissens-Sicherung in docs/knowledge.md der globalen Wissensdatenbank und das Pflegen der TODO.md. Bevor du ein Schreib-Tool (write_to_file, replace_file_content etc.) für Quellcodedateien aufrufst, MUSST du in deinen internen Gedanken prüfen: ‚Hat der User in dieser Nachricht das Wort „go“ (bzw. „/goal“ oder bei Deployments „deploy“) geschrieben?‘ Nur dann darfst du Quellcode schreiben. Lese-, Analyse- und Suchwerkzeuge dürfen ohne Freigabe ausgeführt werden."),
-            ("Abschlussblock & Status (Auto-Reflexion, Freigabe, Fazit)", "Beende deine finale Antwort eines Turns verbindlich mit einem einheitlichen Abschlussblock in exakt dieser Reihenfolge (entfällt bei rein technischen Zwischenmeldungen/Task-Wakeups):\n\n1. Trennlinie ('---'):\nGenau EINE horizontale Trennlinie ('---') ganz zu Beginn des Abschlussblocks (keine weiteren Trennstriche zwischen den Zeilen!).\n\n2. Auto-Reflexion:\nStandardmäßig DEAKTIVIERT (solange im Turn keine explizite '[AUFWAND-CHECK...]' / '[Prüfe deine letzte Arbeit...]' Direktive kam oder in dashboard_chat.json deaktiviert): '🔍 **Auto-Reflexion:** Deaktiviert'.\nNur wenn explizit aktiv:\n- Reine Fragen/Analyse/Doku ohne Codeänderung: '🔍 **Auto-Reflexion:** Übersprungen'\n- Geringer Aufwand (<= 2 Dateien, <= 80 Zeilen, UI/Bugfix, ohne Subagent): '🔍 **Auto-Reflexion:** Gering (0 Fehler)' (bzw. 'X Fehler behoben')\n- Mittlerer/hoher Aufwand (ab 3 Code-Dateien, > 80 Zeilen oder Concurrency -> 4-Augen-Subagent): '🔍 **Auto-Reflexion:** Freigabe (0 Blocker im 4-Augen-Audit)' (bzw. 'X Blocker behoben (<Kurzhinweis>)')\n\n3. Freigabe-Status (Ampel-Icon, kurz & einzeilig):\n- Bei geplanten/offenen Codeänderungen oder Variantenwahl: '🚦 **Freigabe-Status:** 🔴 **'go' erforderlich**'\n- Nach ausgeführtem 'go': '🚦 **Freigabe-Status:** 🟢 **'go' ausgeführt**'\n- Bei reinen Fragen/Abschluss ohne offene Codeänderung: '🚦 **Freigabe-Status:** 🟢 **Nicht erforderlich**'\n- Bei anstehenden Deployments: '🚦 **Freigabe-Status:** 🟡 **'deploy' erforderlich**'\n\n4. Modell-Empfehlung (eigene Zeile für Eco-Send-Button):\n- Sobald 'go' erforderlich ist oder eine nächste Aufgabe ansteht: '🎯 **Modell-Empfehlung:** <Modell>, <Effort>' (z. B. 'Gemini 3.8 Flash, High' oder 'Gemini 4 Argon, High'). Bei Drittanbieter-Modellen (Claude/GPT) IMMER mit Gemini-Alternative: '🎯 **Modell-Empfehlung:** Claude Sonnet 5.5, High (Alt: Gemini 4 Argon, High)'.\n- Wenn alles erledigt ist und keine Folgeaufgabe ansteht: '🎯 **Modell-Empfehlung:** Standardmodell beibehalten'\n\n5. Zusammenfassung (Allerletzte Zeile):\n'💡  **Einfach gesagt: <Text>** <DD.MM.YYYY, HH:mm:ss Uhr>' (zwei Leerzeichen nach dem Emoji)."),
+            ("Abschlussblock & Status (Auto-Reflexion, Freigabe, Fazit)", "Beende deine finale Antwort eines Turns verbindlich mit einem einheitlichen Abschlussblock in exakter Reihenfolge (entfällt bei rein technischen Zwischenmeldungen/Task-Wakeups):\n\n1. Trennlinie ('---'):\nGenau EINE horizontale Trennlinie ('---') ganz zu Beginn des Abschlussblocks (keine weiteren Trennstriche zwischen den Zeilen!).\n\n2. Auto-Reflexion:\nStandardmäßig '🔍 **Auto-Reflexion:** Deaktiviert' (solange keine explizite '[AUFWAND-CHECK...]' Direktive vorliegt). Falls aktiv: 'Übersprungen' (Fragen/Doku), 'Gering (0 Fehler)' (<= 2 Dateien, <= 80 Zeilen) oder 'Freigabe (0 Blocker im 4-Augen-Audit)' (ab 3 Dateien, > 80 Zeilen oder Concurrency).\n\n3. Freigabe-Status (kurz & einzeilig):\n- Nächste Schritte / Lösungsvorschläge / Codeänderungen: '🚦 **Freigabe-Status:** 🔴 **'go' erforderlich**' (Wann immer eine Analyse in einen Vorschlag, ein Skript, einen Fix oder Folgeschritt mündet: Im Text immer direkt nach 'go' fragen und hier zwingend 'go' erforderlich setzen, damit der Dashboard-OneClickGo-Trigger aktiv wird!).\n- Nach ausgeführtem 'go': '🚦 **Freigabe-Status:** 🟢 **'go' ausgeführt**'\n- Reine Wissensfragen / Thema vollständig abgeschlossen: '🚦 **Freigabe-Status:** 🟢 **Nicht erforderlich**' (NUR wenn keinerlei Folgeaktion ansteht!).\n- Bei Deployments oder clasp push: '🚦 **Freigabe-Status:** 🟡 **'deploy' erforderlich**'\n\n4. Modell-Empfehlung:\n- Bei 'go' erforderlich oder anstehender Aufgabe/Vorschlag: '🎯 **Modell-Empfehlung:** <Gemini-Modell>, <Effort>' (ausschließlich EIN einzelnes Gemini-Modell ohne Klammerzusätze oder Alternativen, z. B. 'Gemini 3.8 Flash, High' oder 'Gemini 4 Argon, High').\n- Ausschließlich wenn alles komplett erledigt ist oder bei reinen Info-Fragen: '🎯 **Modell-Empfehlung:** Standardmodell beibehalten'\n\n5. Zusammenfassung (Allerletzte Zeile):\n'💡  **Einfach gesagt: <Text>** <DD.MM.YYYY, HH:mm:ss Uhr>' (zwei Leerzeichen nach dem Emoji)."),
             ("Git-Commit vor Änderung", "Bevor du Code schreibst oder Dateien erstellst, stelle zwingend sicher, dass alle aktuellen Änderungen im Repository in einem Git-Commit gesichert sind (z. B. vorab durch einen commit), um einen sauberen Ausgangspunkt zu haben. Git-Operationen zur Arbeitsstandssicherung (z. B. git add, git commit) dürfen und sollen immer automatisch ohne gesondertes 'go' ausgeführt werden."),
             ("Protokoll-Führung", "Immer wenn der Agent Code-, Dokumentations- oder Konfigurationsänderungen am Projekt vornimmt, muss er am Ende seines Arbeitszyklus (vor der finalen Antwort) automatisch und ohne vorheriges 'go' einen Eintrag in docs/protocol.md im Shorthand-Format hinzufügen."),
             ("Wissens-Sicherung", $"Prüfe am Ende jedes Arbeitszyklus (vor der finalen Antwort) eigenständig, ob im Gesprächsverlauf neue Erkenntnisse über die in diesem Chat verwendete Programmiersprache, Frameworks oder Bibliotheken entstanden sind. Falls ja, sichere dieses Wissen immer direkt und vollautomatisch (ohne vorheriges 'go') in der lokalen Wissensdatenbank docs/knowledge.md ."),
@@ -667,7 +664,9 @@ public sealed partial class MainWindow : Window
             if (existingMatch != null)
             {
                 if (defKey.StartsWith("abschlussblock", StringComparison.OrdinalIgnoreCase) &&
-                    (existingMatch.Content == null || !existingMatch.Content.Contains("🎯 **Modell-Empfehlung:**", StringComparison.Ordinal)))
+                    (existingMatch.Content == null ||
+                     !existingMatch.Content.Contains("🎯 **Modell-Empfehlung:**", StringComparison.Ordinal) ||
+                     existingMatch.Content.Contains("Gemini-Alternative", StringComparison.Ordinal)))
                 {
                     existingMatch.Content = def.Content;
                 }

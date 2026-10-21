@@ -530,6 +530,12 @@ public class DatabaseService : IDatabaseService
                                 }
                             }
 
+                            if (!string.IsNullOrEmpty(title) && (title.Contains("[AUTONOMER GOOGLE-CHAT-MODUS") || title.Contains("[EXECUTIVE CO-PILOT MODUS") || title.Contains("AKTIVES TICKET [") || title.StartsWith("💬 Google Chat") || title.StartsWith("💬 Chat:")))
+                            {
+                                DateTime dt = createdAt != DateTime.MinValue ? createdAt.ToLocalTime() : lastModified.ToLocalTime();
+                                title = $"Google Chat ({dt:dd.MM.yyyy, HH:mm})";
+                            }
+
                             chats.Add(new AgyChatSession
                             {
                                 Id = dirName,
@@ -1075,7 +1081,17 @@ public class DatabaseService : IDatabaseService
                         if (string.IsNullOrWhiteSpace(foundTitle) && root.TryGetProperty("content", out var contentProp))
                         {
                             string rawContent = contentProp.GetString() ?? "";
-                            string clean = CleanUserInputToTitle(rawContent);
+                            string clean;
+                            if (rawContent.Contains("[AUTONOMER GOOGLE-CHAT-MODUS") || rawContent.Contains("[EXECUTIVE CO-PILOT MODUS") || rawContent.Contains("AKTIVES TICKET [") || rawContent.Contains("programme\\chat.ps1"))
+                            {
+                                DateTime dt = foundCreatedAtUtc?.ToLocalTime() ?? DateTime.Now;
+                                foundTitle = $"Google Chat ({dt:dd.MM.yyyy, HH:mm})";
+                                clean = "";
+                            }
+                            else
+                            {
+                                clean = CleanUserInputToTitle(rawContent);
+                            }
                             if (!string.IsNullOrWhiteSpace(clean))
                             {
                                 foundTitle = clean;

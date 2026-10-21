@@ -1,10 +1,12 @@
 {
   "Nav": {
     "ChatsTooltip": "Chats & Sessions (Strg+1 · Neuer Chat, Verlauf & Subagenten)",
-    "PromptsTooltip": "Prompt-Vorlagen (Strg+2 · Schnelle Befehle & Automationen)",
-    "FilesTooltip": "Projekt-Dateien & Kontext (Strg+3 · Dateien durchsuchen & einbinden)",
-    "DocsTooltip": "Projekt-Wissen & MCP (Strg+4 · Regeln, Skills & Docs)",
-    "GitTooltip": "Git-Repository & Commits (Strg+5 · Diff-Viewer & History)"
+    "HistoryTooltip": "Chat-Verlauf & Historie (Strg+2 · Gesendete Prompts & KI-Fazits)",
+    "PromptsTooltip": "Prompt-Vorlagen (Strg+3 · Schnelle Befehle & Automationen)",
+    "FilesTooltip": "Projekt-Dateien & Kontext (Strg+4 · Dateien durchsuchen & einbinden)",
+    "DocsTooltip": "Projekt-Wissen & MCP (Strg+5 · Regeln, Skills & Docs)",
+    "GitTooltip": "Git-Repository & Commits (Strg+6 · Diff-Viewer & History)",
+    "NotesTooltip": "Notizen (Strg+7 · Projekt-Notizen & KI-Kontext)"
   },
   "Chat": {
     "Placeholder": "Nachricht an Antigravity eingeben... (Eingabe zum Senden, Umschalt+Eingabe für Zeilenumbruch, Dateien hierher ziehen)",
@@ -89,7 +91,7 @@
     },
     "Prompts": {
       "Header": "PROMPT-VORLAGEN",
-      "HistoryHeader": "CHAT-PROMPTS",
+      "HistoryHeader": "CHAT-VERLAUF",
       "TemplatesTab": "Vorlagen",
       "HistoryTab": "Verlauf",
       "SearchPlaceholder": "Prompts durchsuchen...",

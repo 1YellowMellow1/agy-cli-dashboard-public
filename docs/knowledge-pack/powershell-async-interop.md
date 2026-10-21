@@ -98,3 +98,15 @@
   * *Subprozess-Overhead*: Das Starten lokaler Helfer via `& powershell.exe -NoProfile -File ...` erzeugt auf Windows 600–800 ms Prozessinitialisierung. Lokale RPC-Endpunkte (z. B. HTTP Port 9223) sollten immer direkt per `HttpClient` angesprochen werden (~50 ms).
   * *Parallele Async-Tasks*: Web- und API-Requests parallel mit `Add-Type -AssemblyName System.Net.Http`, `HttpClient` und `[System.Threading.Tasks.Task]::WaitAll($tasks, timeoutMs)` abwickeln (10x Tempo-Steigerung).
   * *ETS Exception-Swallowing*: In PowerShell 5.1 fängt das Extended Type System Exceptions beim Getter `.Result` ab und liefert `$null`. Stattdessen immer `$task.GetAwaiter().GetResult()` nutzen, um echte Exceptions sauber in `catch`-Blöcken zu fangen.
+
+- **Win32 Layered Overlay (`WS_EX_LAYERED`) & `PrintWindow` Stutter over Vulkan/DX12 Swapchains**: Calling `SetWindowPos(HWND_TOPMOST)` at high frequency (< 500ms) on transparent layered windows or executing background `PrintWindow` GDI captures while an input overlay holds keyboard focus forces DWM composition sync spikes and noticeable frame stutter in underlying 3D engines. Always throttle topmost reassertion to >= 2.5s, pause background GDI/OCR polling while modal input bars are active, and gate expensive OCR menu checks lazily behind fast pixel/ROI heuristics (~0.2ms NumPy slice).
+
+
+## 4K UHD Screen-OCR Optimization via NumPy Glyph-Edge Band Cropping (`RapidOCR` `use_det=False`)
+- **Problem:** Running `RapidOCR` with full text detection (`use_det=True`, DBNet) on large 4K (3840x2160) window crops takes `1,400–1,600 ms` per CPU invocation, stalling real-time polling loops. Furthermore, simple color thresholds (`int16` channel casting) trigger false-positive OCR calls on bright background skies or UI textures.
+- **Solution:**
+  1. Keep color channel comparisons strictly in native `np.uint8` (`roi[:, :, c] > threshold`).
+  2. Compute horizontal glyph-stroke transitions via bitwise XOR on the binary color mask: `edges = text_mask[:, 1:] ^ text_mask[:, :-1]`.
+  3. Filter for scanlines with high edge density (`np.count_nonzero(edges, axis=1) >= 10`) and bounded pixel fill (`< 45%` of ROI width) to reject solid bright regions.
+  4. Group contiguous active scanlines (`np.diff(idx) > 6`) into tight single-line bounding boxes (`height <= 48 px`), downsample oversized bands by `crop[::2, ::2]`, and pass each line crop directly to the recognition model with `ocr_engine(crop, use_det=False, use_cls=False)`.
+- **Impact:** Reduces empty/background frame checks to `~4 ms` (`0 ms` OCR) and active text recognition from `~1,540 ms` to `~55 ms` per line (`~25x` speedup on 4K displays).

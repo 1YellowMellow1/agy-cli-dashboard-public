@@ -14,9 +14,6 @@ public sealed partial class MainWindow : Window
     private string? _currentRecommendedModelSlug = null;
     private string? _currentRecommendedDisplayLabel = null;
     private string? _currentRecommendedShortLabel = null;
-    private string? _currentAltModelSlug = null;
-    private string? _currentAltDisplayLabel = null;
-    private string? _currentAltShortLabel = null;
 
     private static readonly Regex s_recCategoryRegex = new(
         @"(?im)^\s*(?:[-*•]\s*)?(?:🎯|\ud83c\udfaf|🤖|\ud83e\udd16|⚡)?\s*\*{0,2}Modell-Empfehlung:?\*{0,2}:?\s*(.+)$",
@@ -34,18 +31,18 @@ public sealed partial class MainWindow : Window
         @"(?i)(?:Freigabe-Status:\*\*|Freigabe-Status:).*?(?:🟢|\ud83d\udfe2).*?(?:'go'\s*ausgeführt)",
         RegexOptions.Compiled);
 
-    private static readonly Regex s_altSplitRegex = new(
-        @"^(.*?)(?:\(\s*(?:Alt|Alternative|Gemini-Alternative)\s*:\s*([^\)]+)\)|\[\s*(?:Alt|Alternative|Gemini-Alternative)\s*:\s*([^\]]+)\]|(?:\s+/\s+|\s+\|\s+)(.+))$",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex s_geminiModelAndEffortRegex = new(
+        @"(?i)\b(?:google\s*:\s*)?(?:gemini[\s\-]+)?(4(?:[\.\-]0)?[\s\-]*argon|argon|3[\.\-][78][\s\-]*flash|flash)\b(?:[\s,·\-\(\[:]+(low|med|medium|high|niedrig|mittel|hoch)\b)?",
+        RegexOptions.Compiled);
 
-    private static readonly Regex s_effortTailRegex = new(
-        @"(?i)^(.+?)(?:[\s,·\-]+\(?\s*(low|med|medium|high|niedrig|mittel|hoch)\s*\)?|\s*\(\s*(low|med|medium|high|niedrig|mittel|hoch)\s*\))$",
+    private static readonly Regex s_fallbackModelAndEffortRegex = new(
+        @"(?i)\b(opus|sonnet|haiku|gpt[\s\-]*6|codex|gpt[\s\-]*oss)\b[^,\(\n]*?(?:[\s,·\-\(\[:]+(low|med|medium|high|niedrig|mittel|hoch)\b)?",
         RegexOptions.Compiled);
 
     private void BtnOneClickGo_Click(object sender, RoutedEventArgs e)
     {
         string? targetSlug = _currentRecommendedModelSlug;
-        TelemetryLogger.Log($"[EcoSend] Clicked. Executing with recommended model: {targetSlug}");
+        TelemetryLogger.Log($"[EcoSend] Clicked. Executing with recommended Gemini model: {targetSlug}");
         HideOneClickGoBar();
 
         if (!string.IsNullOrEmpty(targetSlug))
@@ -61,20 +58,7 @@ public sealed partial class MainWindow : Window
     private void BtnEcoSend_RightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         e.Handled = true;
-        if (!string.IsNullOrEmpty(_currentAltModelSlug) &&
-            !string.IsNullOrEmpty(_currentAltDisplayLabel) &&
-            !string.IsNullOrEmpty(_currentAltShortLabel))
-        {
-            (_currentRecommendedModelSlug, _currentAltModelSlug) = (_currentAltModelSlug, _currentRecommendedModelSlug);
-            (_currentRecommendedDisplayLabel, _currentAltDisplayLabel) = (_currentAltDisplayLabel, _currentRecommendedDisplayLabel);
-            (_currentRecommendedShortLabel, _currentAltShortLabel) = (_currentAltShortLabel, _currentRecommendedShortLabel);
-            ApplyEcoSendButtonVisuals();
-            TelemetryLogger.Log($"[EcoSend] Right-click toggled to alternative model: {_currentRecommendedDisplayLabel} ({_currentRecommendedModelSlug})");
-        }
-        else
-        {
-            ShowOneShotSendFlyout();
-        }
+        ShowOneShotSendFlyout();
     }
 
     private void BtnDismissOneClickGo_Click(object sender, RoutedEventArgs e)
@@ -87,9 +71,6 @@ public sealed partial class MainWindow : Window
         _currentRecommendedModelSlug = null;
         _currentRecommendedDisplayLabel = null;
         _currentRecommendedShortLabel = null;
-        _currentAltModelSlug = null;
-        _currentAltDisplayLabel = null;
-        _currentAltShortLabel = null;
 
         if (UcPromptEditor?.BdrOneClickGoBar != null)
         {
@@ -121,14 +102,12 @@ public sealed partial class MainWindow : Window
 
         if (UcPromptEditor.TxtEcoSendModelLabel != null)
         {
-            UcPromptEditor.TxtEcoSendModelLabel.Text = _currentRecommendedShortLabel ?? _currentRecommendedDisplayLabel ?? "Empfehlung";
+            UcPromptEditor.TxtEcoSendModelLabel.Text = _currentRecommendedShortLabel ?? _currentRecommendedDisplayLabel ?? "3.8 Flash · High";
         }
 
         if (UcPromptEditor.BtnEcoSendMessage != null)
         {
-            string tooltip = !string.IsNullOrEmpty(_currentAltDisplayLabel)
-                ? $"Mit Empfehlung senden ('go'): {_currentRecommendedDisplayLabel}\n• Linksklick oder [Eingabe]: Einmalig mit {_currentRecommendedDisplayLabel} ausführen\n• Rechtsklick: Umschalten auf Gemini-Alternative ({_currentAltDisplayLabel})\n• Blauer Senden-Button: Aktuelles Standardmodell nutzen · [Esc]: Empfehlung ausblenden"
-                : $"Mit Empfehlung senden ('go'): {_currentRecommendedDisplayLabel}\n• Linksklick oder [Eingabe]: Einmalig mit {_currentRecommendedDisplayLabel} ausführen\n• Blauer Senden-Button: Aktuelles Standardmodell nutzen · [Esc]: Empfehlung ausblenden";
+            string tooltip = $"Mit Gemini-Empfehlung senden ('go'): {_currentRecommendedDisplayLabel}\n• Linksklick oder [Eingabe]: Einmalig mit {_currentRecommendedDisplayLabel} ausführen\n• Rechtsklick: Einmalige Modell-Auswahl öffnen\n• Blauer Senden-Button: Aktuelles Standardmodell nutzen · [Esc]: Empfehlung ausblenden";
 
             ToolTipService.SetToolTip(UcPromptEditor.BtnEcoSendMessage, tooltip);
             UcPromptEditor.BtnEcoSendMessage.Visibility = Visibility.Visible;
@@ -177,6 +156,14 @@ public sealed partial class MainWindow : Window
                     if (curActive == null || !string.Equals(curActive.ConversationId, convId, StringComparison.OrdinalIgnoreCase))
                         return;
 
+                    // Flacker-Schutz: Wenn ein Prompt gerade abgesendet wird, ein Turn aussteht oder innerhalb der Dispatch-Grace-Period liegt,
+                    // darf die alte Empfehlung keinesfalls wieder eingeblendet werden!
+                    if (_isPromptDispatching || curActive.HasPendingTurn || ShouldIgnoreIdleDuringDispatchGrace(curActive))
+                    {
+                        HideOneClickGoBar();
+                        return;
+                    }
+
                     bool isAtIdlePrompt = curActive.Control?.ConPTYTerm != null &&
                         Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(curActive.Control.ConPTYTerm);
 
@@ -191,12 +178,9 @@ public sealed partial class MainWindow : Window
                         _currentRecommendedModelSlug = rec.RecommendedSlug;
                         _currentRecommendedDisplayLabel = rec.DisplayLabel;
                         _currentRecommendedShortLabel = rec.ShortLabel;
-                        _currentAltModelSlug = rec.AltSlug;
-                        _currentAltDisplayLabel = rec.AltDisplayLabel;
-                        _currentAltShortLabel = rec.AltShortLabel;
 
                         ApplyEcoSendButtonVisuals();
-                        TelemetryLogger.Log($"[EcoSend] Active for {convId}: {rec.DisplayLabel} ({rec.RecommendedSlug}), Alt: {rec.AltDisplayLabel ?? "none"}");
+                        TelemetryLogger.Log($"[EcoSend] Active for {convId}: {rec.DisplayLabel} ({rec.RecommendedSlug})");
                     }
                     else
                     {
@@ -215,10 +199,7 @@ public sealed partial class MainWindow : Window
         bool HasRecommendation,
         string? RecommendedSlug,
         string? DisplayLabel,
-        string? ShortLabel,
-        string? AltSlug = null,
-        string? AltDisplayLabel = null,
-        string? AltShortLabel = null);
+        string? ShortLabel);
 
     private static (string Slug, string DisplayLabel, string ShortLabel)? TryParseSingleModelAndEffort(string? rawSegment)
     {
@@ -237,32 +218,37 @@ public sealed partial class MainWindow : Window
             return null;
         }
 
-        string rawModel = cleaned;
+        bool isArgon;
         string rawEffort = "high";
 
-        var tailMatch = s_effortTailRegex.Match(cleaned);
-        if (tailMatch.Success)
+        // 1. Primär: Erstes explizit genanntes Gemini-Modell im String suchen (ignoriert Klammerzusätze wie "(oder Standardmodell...)" automatisch)
+        var geminiMatch = s_geminiModelAndEffortRegex.Match(cleaned);
+        if (geminiMatch.Success)
         {
-            rawModel = tailMatch.Groups[1].Value.Trim();
-            rawEffort = (tailMatch.Groups[2].Success ? tailMatch.Groups[2].Value : tailMatch.Groups[3].Value).Trim().ToLowerInvariant();
+            string modelToken = geminiMatch.Groups[1].Value;
+            isArgon = modelToken.Contains("argon", StringComparison.OrdinalIgnoreCase);
+            if (geminiMatch.Groups[2].Success)
+            {
+                rawEffort = geminiMatch.Groups[2].Value.Trim().ToLowerInvariant();
+            }
         }
-
-        string baseKey = NormalizeModelBaseKey(rawModel);
-        baseKey = baseKey switch
+        else
         {
-            "4-argon" or "argon" => "gemini-4-argon",
-            "3-8-flash" or "flash" => "gemini-3-8-flash",
-            "opus-5-5" or "opus" => "claude-opus-5-5",
-            "sonnet-5-5" or "sonnet" => "claude-sonnet-5-5",
-            _ => baseKey
-        };
+            // 2. Fallback: Falls ein Nicht-Gemini-Modell (Claude/GPT) ohne Gemini-Alternative genannt wurde, strikt auf das passende Gemini-Modell mappen
+            var fallbackMatch = s_fallbackModelAndEffortRegex.Match(cleaned);
+            if (!fallbackMatch.Success)
+            {
+                return null;
+            }
 
-        bool isKnownModel = baseKey is "gemini-4-argon" or "gemini-3-8-flash" or "claude-opus-5-5" or "claude-sonnet-5-5" or "gpt-oss-120b"
-            || baseKey.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase)
-            || baseKey.StartsWith("claude-", StringComparison.OrdinalIgnoreCase)
-            || baseKey.StartsWith("gpt-", StringComparison.OrdinalIgnoreCase);
-
-        if (!isKnownModel) return null;
+            string fallbackToken = fallbackMatch.Groups[1].Value;
+            isArgon = fallbackToken.Contains("opus", StringComparison.OrdinalIgnoreCase) ||
+                      fallbackToken.Contains("6", StringComparison.OrdinalIgnoreCase);
+            if (fallbackMatch.Groups[2].Success)
+            {
+                rawEffort = fallbackMatch.Groups[2].Value.Trim().ToLowerInvariant();
+            }
+        }
 
         string effort = rawEffort switch
         {
@@ -271,11 +257,6 @@ public sealed partial class MainWindow : Window
             _ => "high"
         };
 
-        if (string.Equals(baseKey, "gpt-oss-120b", StringComparison.OrdinalIgnoreCase))
-        {
-            effort = "medium";
-        }
-
         string effortShort = effort switch
         {
             "low" => "Low",
@@ -283,27 +264,13 @@ public sealed partial class MainWindow : Window
             _ => "High"
         };
 
-        string displayModel = baseKey switch
-        {
-            "gemini-4-argon" => "Gemini 4 Argon",
-            "gemini-3-8-flash" => "Gemini 3.8 Flash",
-            "claude-opus-5-5" => "Claude Opus 5.5",
-            "claude-sonnet-5-5" => "Claude Sonnet 5.5",
-            "gpt-oss-120b" => "GPT-OSS 120B",
-            _ => rawModel.Trim()
-        };
+        string targetSlug = isArgon
+            ? $"gemini-4-argon-{effort}"
+            : $"gemini-3.8-flash-{effort}";
 
-        string shortModel = baseKey switch
-        {
-            "gemini-4-argon" => $"4 Argon · {effortShort}",
-            "gemini-3-8-flash" => $"3.8 Flash · {effortShort}",
-            "claude-opus-5-5" => $"Opus 5.5 · {effortShort}",
-            "claude-sonnet-5-5" => $"Sonnet 5.5 · {effortShort}",
-            "gpt-oss-120b" => "GPT-OSS · Med",
-            _ => $"{displayModel} · {effortShort}"
-        };
+        string displayModel = isArgon ? "Gemini 4 Argon" : "Gemini 3.8 Flash";
+        string shortModel = isArgon ? $"4 Argon · {effortShort}" : $"3.8 Flash · {effortShort}";
 
-        string targetSlug = MapOpenRouterToAgyCliModelId(baseKey, $"dummy-{effort}");
         return (targetSlug, $"{displayModel} ({effortShort})", shortModel);
     }
 
@@ -360,36 +327,21 @@ public sealed partial class MainWindow : Window
                 return new(false, null, null, null);
             }
 
-            // 1. Neue dedizierte Abschlussblock-Kategorie: "🎯 **Modell-Empfehlung:** <Modell>, <Effort> (Alt: ...)"
+            // 1. Dedizierte Abschlussblock-Kategorie: "🎯 **Modell-Empfehlung:** <Gemini-Modell>, <Effort>"
             var catMatches = s_recCategoryRegex.Matches(lastPlannerContent);
             if (catMatches.Count > 0)
             {
                 string rawValue = catMatches[catMatches.Count - 1].Groups[1].Value.Trim();
-                string primaryPart = rawValue;
-                string? altPart = null;
-
-                var splitMatch = s_altSplitRegex.Match(rawValue);
-                if (splitMatch.Success)
+                var parsed = TryParseSingleModelAndEffort(rawValue);
+                if (parsed != null)
                 {
-                    primaryPart = splitMatch.Groups[1].Value.Trim();
-                    altPart = splitMatch.Groups[2].Success ? splitMatch.Groups[2].Value.Trim()
-                            : splitMatch.Groups[3].Success ? splitMatch.Groups[3].Value.Trim()
-                            : splitMatch.Groups[4].Value.Trim();
-                }
-
-                var primaryParsed = TryParseSingleModelAndEffort(primaryPart);
-                if (primaryParsed != null)
-                {
-                    var altParsed = TryParseSingleModelAndEffort(altPart);
                     return new(
                         true,
-                        primaryParsed.Value.Slug,
-                        primaryParsed.Value.DisplayLabel,
-                        primaryParsed.Value.ShortLabel,
-                        altParsed?.Slug,
-                        altParsed?.DisplayLabel,
-                        altParsed?.ShortLabel);
+                        parsed.Value.Slug,
+                        parsed.Value.DisplayLabel,
+                        parsed.Value.ShortLabel);
                 }
+                return new(false, null, null, null);
             }
 
             // 2. Fallback für ältere Transkripte: Inline "(Empfehlung: <Modell>, <Effort>)" bei "🔴 'go' erforderlich"

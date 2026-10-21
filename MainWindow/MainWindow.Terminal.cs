@@ -110,6 +110,7 @@ public sealed partial class MainWindow : Window
                     session.IsUsed = true;
                     session.HasPromptBeenDispatched = true;
                     session.IsAutoReflexionEnabled = savedState.IsAutoReflexionEnabled;
+                    session.IsTicketSession = savedState.IsTicketSession;
                     if (!string.IsNullOrEmpty(session.ConversationId))
                     {
                         SaveChatAutoReflexion(session.ConversationId, session.IsAutoReflexionEnabled);
@@ -668,13 +669,14 @@ public sealed partial class MainWindow : Window
         }
 
         if (PnlWorkspaceTabs == null) return;
+        if (_isTabDragging) return;
 
         var sb = new System.Text.StringBuilder();
         foreach (var ts in _terminalSessions)
         {
             bool isActive = IsTerminalSessionCurrentlyVisible(ts);
             bool isCloseable = _terminalSessions.Count > 1;
-            sb.Append($"term:{ts.Id}:{ts.Title}:{isActive}:{ts.IsDocumentViewActive}:{isCloseable}:{ts.IsWorking}:{ts.HasUnreadCompletion};");
+            sb.Append($"term:{ts.Id}:{ts.Title}:{isActive}:{ts.IsDocumentViewActive}:{isCloseable}:{ts.IsWorking}:{ts.HasUnreadCompletion}:{ts.IsTicketSession};");
         }
         foreach (var path in _openTabFilePaths)
         {
@@ -696,7 +698,7 @@ public sealed partial class MainWindow : Window
         {
             bool isTerminalActive = IsTerminalSessionCurrentlyVisible(ts);
             bool isCloseable = _terminalSessions.Count > 1;
-            var termBorder = CreateWorkspaceTabBorder(ts.Title, isTerminalActive, isCloseable, tag: "terminal:" + ts.Id, agentType: ts.AgentType, isDocActive: ts.IsDocumentViewActive && isTerminalActive, isWorking: ts.IsWorking, hasUnreadCompletion: ts.HasUnreadCompletion);
+            var termBorder = CreateWorkspaceTabBorder(ts.Title, isTerminalActive, isCloseable, tag: "terminal:" + ts.Id, agentType: ts.AgentType, isDocActive: ts.IsDocumentViewActive && isTerminalActive, isWorking: ts.IsWorking, hasUnreadCompletion: ts.HasUnreadCompletion, isTicketSession: ts.IsTicketSession);
             PnlWorkspaceTabs.Children.Add(termBorder);
             if (isTerminalActive) activeBorder = termBorder;
         }
@@ -840,7 +842,9 @@ public sealed partial class MainWindow : Window
             bool isAtIdlePrompt = session.Control?.ConPTYTerm != null &&
                 Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(session.Control.ConPTYTerm);
 
-            if (session.IsWorking && !isAtIdlePrompt)
+            bool isDispatchingOrPending = _isPromptDispatching || session.HasPendingTurn || ShouldIgnoreIdleDuringDispatchGrace(session);
+
+            if ((session.IsWorking && !isAtIdlePrompt) || isDispatchingOrPending)
             {
                 HideOneClickGoBar();
             }
@@ -885,7 +889,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private Border CreateWorkspaceTabBorder(string title, bool isActive, bool isCloseable, string tag, string agentType = "agy", bool isDocActive = false, bool isWorking = false, bool hasUnreadCompletion = false)
+    private Border CreateWorkspaceTabBorder(string title, bool isActive, bool isCloseable, string tag, string agentType = "agy", bool isDocActive = false, bool isWorking = false, bool hasUnreadCompletion = false, bool isTicketSession = false)
     {
         bool showUnreadHighlight = hasUnreadCompletion && !isActive && !isWorking;
 
@@ -918,7 +922,19 @@ public sealed partial class MainWindow : Window
 
         bool isTerminal = tag.StartsWith("terminal");
         FrameworkElement iconElement;
-        if (isTerminal && string.Equals(agentType, "clawcode", StringComparison.OrdinalIgnoreCase))
+        bool isGoogleChat = isTerminal && (isTicketSession || (!string.IsNullOrEmpty(title) && title.Contains("Google Chat", StringComparison.OrdinalIgnoreCase)));
+        if (isGoogleChat)
+        {
+            iconElement = new ImageIcon
+            {
+                Source = CreateHighResSvg("ms-appx:///Assets/Icons/google-chat.svg"),
+                Width = 14,
+                Height = 14,
+                Margin = new Thickness(0, 0, 6, 0),
+                Opacity = (isActive || showUnreadHighlight) ? 1.0 : 0.85
+            };
+        }
+        else if (isTerminal && string.Equals(agentType, "clawcode", StringComparison.OrdinalIgnoreCase))
         {
             iconElement = new TextBlock
             {
@@ -1066,26 +1082,34 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            if (tag.StartsWith("terminal:"))
+            if (ptrPt.Properties.IsLeftButtonPressed)
             {
-                string termId = tag.Substring("terminal:".Length);
-                SwitchToTerminalTab(termId);
-            }
-            else if (tag == "terminal")
-            {
-                SwitchToTerminalTab();
-            }
-            else
-            {
-                if (string.Equals(_currentEditingFilePath, tag, StringComparison.OrdinalIgnoreCase))
+                if (!StartTabDragTracking(border, tag, e))
                 {
-                    SwitchToTab(tag);
+                    ActivateWorkspaceTabByTag(tag);
                 }
-                else
-                {
-                    OpenFileInEditor(tag);
-                }
+                e.Handled = true;
             }
+        };
+
+        border.PointerMoved += (s, e) =>
+        {
+            OnWorkspaceTabPointerMoved(border, e);
+        };
+
+        border.PointerReleased += (s, e) =>
+        {
+            OnWorkspaceTabPointerReleased(border, e);
+        };
+
+        border.PointerCaptureLost += (s, e) =>
+        {
+            CancelTabDrag();
+        };
+
+        border.PointerCanceled += (s, e) =>
+        {
+            CancelTabDrag();
         };
 
         // Context Menu (Rechtsklick mit Shift) auf dem Tab
@@ -1248,6 +1272,374 @@ public sealed partial class MainWindow : Window
         return border;
     }
 
+    // ==========================================
+    // Tab Drag & Drop Reordering (Browser-Style)
+    // ==========================================
+    private Border? _draggedTabBorder = null;
+    private string? _draggedTabTag = null;
+    private Microsoft.UI.Xaml.Input.Pointer? _tabDragPointer = null;
+    private Windows.Foundation.Point _tabDragStartPos;
+    private bool _isTabDragging = false;
+    private int _tabDragStartIndex = -1;
+    private int _tabDragCurrentTargetIndex = -1;
+    private int _tabDragMinIndex = 0;
+    private int _tabDragMaxIndex = 0;
+    private double[] _tabSlotRestingLefts = Array.Empty<double>();
+    private double[] _tabSlotWidths = Array.Empty<double>();
+    private double[] _tabSlotCenters = Array.Empty<double>();
+
+    private bool StartTabDragTracking(Border border, string tag, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (PnlWorkspaceTabs == null) return false;
+
+        bool captured = false;
+        try
+        {
+            captured = border.CapturePointer(e.Pointer);
+        }
+        catch
+        {
+            captured = false;
+        }
+
+        if (captured)
+        {
+            _draggedTabBorder = border;
+            _draggedTabTag = tag;
+            _tabDragPointer = e.Pointer;
+            _tabDragStartPos = e.GetCurrentPoint(PnlWorkspaceTabs).Position;
+            _isTabDragging = false;
+            _tabDragStartIndex = -1;
+            _tabDragCurrentTargetIndex = -1;
+            return true;
+        }
+        return false;
+    }
+
+    private void OnWorkspaceTabPointerMoved(Border border, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (_draggedTabBorder != border || _draggedTabBorder == null || PnlWorkspaceTabs == null) return;
+
+        var currentPos = e.GetCurrentPoint(PnlWorkspaceTabs).Position;
+        double deltaX = currentPos.X - _tabDragStartPos.X;
+
+        if (!_isTabDragging)
+        {
+            if (Math.Abs(deltaX) > 6)
+            {
+                _isTabDragging = true;
+                if (!InitializeTabDragLayout(border))
+                {
+                    CancelTabDrag();
+                    return;
+                }
+            }
+        }
+
+        if (_isTabDragging)
+        {
+            UpdateTabDrag(border, deltaX);
+            e.Handled = true;
+        }
+    }
+
+    private bool InitializeTabDragLayout(Border border)
+    {
+        if (PnlWorkspaceTabs == null || _draggedTabTag == null) return false;
+
+        int totalCount = PnlWorkspaceTabs.Children.Count;
+        if (totalCount <= 1) return false;
+
+        int startIndex = PnlWorkspaceTabs.Children.IndexOf(border);
+        if (startIndex < 0) return false;
+
+        bool isTerminal = _draggedTabTag.StartsWith("terminal");
+        int termCount = _terminalSessions.Count;
+
+        if (isTerminal)
+        {
+            _tabDragMinIndex = 0;
+            _tabDragMaxIndex = Math.Min(termCount - 1, totalCount - 1);
+        }
+        else
+        {
+            _tabDragMinIndex = termCount;
+            _tabDragMaxIndex = totalCount - 1;
+        }
+
+        if (_tabDragMinIndex >= _tabDragMaxIndex || startIndex < _tabDragMinIndex || startIndex > _tabDragMaxIndex)
+        {
+            return false;
+        }
+
+        _tabDragStartIndex = startIndex;
+        _tabDragCurrentTargetIndex = startIndex;
+
+        _tabSlotRestingLefts = new double[totalCount];
+        _tabSlotWidths = new double[totalCount];
+        _tabSlotCenters = new double[totalCount];
+
+        for (int i = 0; i < totalCount; i++)
+        {
+            if (PnlWorkspaceTabs.Children[i] is FrameworkElement el)
+            {
+                try
+                {
+                    var pt = el.TransformToVisual(PnlWorkspaceTabs).TransformPoint(new Windows.Foundation.Point(0, 0));
+                    _tabSlotRestingLefts[i] = pt.X;
+                    _tabSlotWidths[i] = el.ActualWidth;
+                    _tabSlotCenters[i] = pt.X + (el.ActualWidth / 2.0);
+                }
+                catch
+                {
+                    return false;
+                }
+            }
+        }
+
+        Canvas.SetZIndex(border, 100);
+        border.Opacity = 0.90;
+        try
+        {
+            border.BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["AgyAccent"];
+        }
+        catch { }
+
+        return true;
+    }
+
+    private void UpdateTabDrag(Border border, double deltaX)
+    {
+        if (PnlWorkspaceTabs == null || _tabDragStartIndex < 0 || _tabSlotCenters.Length == 0) return;
+
+        border.RenderTransform = new Microsoft.UI.Xaml.Media.TranslateTransform { X = deltaX };
+
+        double draggedWidth = _tabSlotWidths[_tabDragStartIndex];
+        double initialCenter = _tabSlotCenters[_tabDragStartIndex];
+        double currentCenter = initialCenter + deltaX;
+
+        int newTargetIndex = _tabDragStartIndex;
+
+        if (deltaX > 0)
+        {
+            for (int k = _tabDragStartIndex + 1; k <= _tabDragMaxIndex; k++)
+            {
+                if (currentCenter > _tabSlotCenters[k])
+                {
+                    newTargetIndex = k;
+                }
+                else
+                {
+                    break;
+                }
+            }
+        }
+        else if (deltaX < 0)
+        {
+            for (int k = _tabDragStartIndex - 1; k >= _tabDragMinIndex; k--)
+            {
+                if (currentCenter < _tabSlotCenters[k])
+                {
+                    newTargetIndex = k;
+                }
+                else
+                {
+                    break;
+                }
+            }
+        }
+
+        _tabDragCurrentTargetIndex = Math.Clamp(newTargetIndex, _tabDragMinIndex, _tabDragMaxIndex);
+
+        double shiftDistance = draggedWidth + 4.0;
+
+        for (int i = _tabDragMinIndex; i <= _tabDragMaxIndex; i++)
+        {
+            if (i == _tabDragStartIndex) continue;
+
+            if (PnlWorkspaceTabs.Children[i] is UIElement el)
+            {
+                double targetShift = 0;
+
+                if (_tabDragCurrentTargetIndex > _tabDragStartIndex)
+                {
+                    if (i > _tabDragStartIndex && i <= _tabDragCurrentTargetIndex)
+                    {
+                        targetShift = -shiftDistance;
+                    }
+                }
+                else if (_tabDragCurrentTargetIndex < _tabDragStartIndex)
+                {
+                    if (i >= _tabDragCurrentTargetIndex && i < _tabDragStartIndex)
+                    {
+                        targetShift = shiftDistance;
+                    }
+                }
+
+                if (el.RenderTransform is Microsoft.UI.Xaml.Media.TranslateTransform tt)
+                {
+                    tt.X = targetShift;
+                }
+                else
+                {
+                    el.RenderTransform = new Microsoft.UI.Xaml.Media.TranslateTransform { X = targetShift };
+                }
+            }
+        }
+
+        CheckTabDragAutoScroll(border);
+    }
+
+    private void CheckTabDragAutoScroll(Border border)
+    {
+        if (SvWorkspaceTabs == null) return;
+        try
+        {
+            var pt = border.TransformToVisual(SvWorkspaceTabs).TransformPoint(new Windows.Foundation.Point(0, 0));
+            double left = pt.X;
+            double right = pt.X + border.ActualWidth;
+            double viewportWidth = SvWorkspaceTabs.ActualWidth;
+
+            if (left < 30 && SvWorkspaceTabs.HorizontalOffset > 0)
+            {
+                double target = Math.Max(0, SvWorkspaceTabs.HorizontalOffset - 12);
+                SvWorkspaceTabs.ChangeView(target, null, null, disableAnimation: true);
+            }
+            else if (right > viewportWidth - 30 && SvWorkspaceTabs.HorizontalOffset < SvWorkspaceTabs.ScrollableWidth)
+            {
+                double target = Math.Min(SvWorkspaceTabs.ScrollableWidth, SvWorkspaceTabs.HorizontalOffset + 12);
+                SvWorkspaceTabs.ChangeView(target, null, null, disableAnimation: true);
+            }
+        }
+        catch { }
+    }
+
+    private void OnWorkspaceTabPointerReleased(Border border, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (_draggedTabBorder != border) return;
+
+        bool wasDragging = _isTabDragging;
+        string? tag = _draggedTabTag;
+        int srcIdx = _tabDragStartIndex;
+        int dstIdx = _tabDragCurrentTargetIndex;
+
+        FinishTabDrag(commit: true);
+
+        if (!string.IsNullOrEmpty(tag))
+        {
+            ActivateWorkspaceTabByTag(tag);
+        }
+
+        e.Handled = true;
+    }
+
+    private void CancelTabDrag()
+    {
+        FinishTabDrag(commit: false);
+    }
+
+    private void FinishTabDrag(bool commit)
+    {
+        if (_draggedTabBorder == null) return;
+
+        var draggedBorder = _draggedTabBorder;
+        string? tag = _draggedTabTag;
+        var pointer = _tabDragPointer;
+        int srcIdx = _tabDragStartIndex;
+        int dstIdx = _tabDragCurrentTargetIndex;
+        bool wasDragging = _isTabDragging;
+
+        _draggedTabBorder = null;
+        _draggedTabTag = null;
+        _tabDragPointer = null;
+        _isTabDragging = false;
+        _tabDragStartIndex = -1;
+        _tabDragCurrentTargetIndex = -1;
+
+        if (pointer != null)
+        {
+            try { draggedBorder.ReleasePointerCapture(pointer); } catch { }
+        }
+
+        if (PnlWorkspaceTabs != null)
+        {
+            foreach (var child in PnlWorkspaceTabs.Children)
+            {
+                if (child is UIElement el)
+                {
+                    el.RenderTransform = null;
+                    el.Opacity = 1.0;
+                    Canvas.SetZIndex(el, 0);
+                }
+            }
+        }
+
+        if (commit && wasDragging && srcIdx >= 0 && dstIdx >= 0 && srcIdx != dstIdx && !string.IsNullOrEmpty(tag))
+        {
+            ApplyTabReorder(tag, srcIdx, dstIdx);
+        }
+    }
+
+    private void ApplyTabReorder(string tag, int srcIdx, int dstIdx)
+    {
+        try
+        {
+            if (tag.StartsWith("terminal"))
+            {
+                int termCount = _terminalSessions.Count;
+                if (srcIdx >= 0 && srcIdx < termCount && dstIdx >= 0 && dstIdx < termCount && srcIdx != dstIdx)
+                {
+                    _terminalSessions.Move(srcIdx, dstIdx);
+                    SaveUiStates();
+                    TelemetryLogger.Log($"[TabDrag] Reordered terminal session '{tag}' from index {srcIdx} to {dstIdx}");
+                }
+            }
+            else
+            {
+                int termCount = _terminalSessions.Count;
+                int fileSrc = srcIdx - termCount;
+                int fileDst = dstIdx - termCount;
+                if (fileSrc >= 0 && fileSrc < _openTabFilePaths.Count &&
+                    fileDst >= 0 && fileDst < _openTabFilePaths.Count &&
+                    fileSrc != fileDst)
+                {
+                    string path = _openTabFilePaths[fileSrc];
+                    _openTabFilePaths.RemoveAt(fileSrc);
+                    _openTabFilePaths.Insert(fileDst, path);
+                    TelemetryLogger.Log($"[TabDrag] Reordered file tab '{path}' from index {fileSrc} to {fileDst}");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[TabDrag] Error applying tab reorder: {ex.Message}");
+        }
+    }
+
+    private void ActivateWorkspaceTabByTag(string tag)
+    {
+        if (tag.StartsWith("terminal:"))
+        {
+            string termId = tag.Substring("terminal:".Length);
+            SwitchToTerminalTab(termId);
+        }
+        else if (tag == "terminal")
+        {
+            SwitchToTerminalTab();
+        }
+        else
+        {
+            if (string.Equals(_currentEditingFilePath, tag, StringComparison.OrdinalIgnoreCase))
+            {
+                SwitchToTab(tag);
+            }
+            else
+            {
+                OpenFileInEditor(tag);
+            }
+        }
+    }
+
     private void SvWorkspaceTabs_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
     {
         if (SvWorkspaceTabs == null) return;
@@ -1315,7 +1707,10 @@ public sealed partial class MainWindow : Window
             {
                 bool isActive = IsTerminalSessionCurrentlyVisible(ts);
                 bool hasUnread = ts.HasUnreadCompletion && !isActive && !ts.IsWorking;
-                string iconPath = string.Equals(ts.AgentType, "clawcode", StringComparison.OrdinalIgnoreCase)
+                bool isTicket = ts.IsTicketSession || (!string.IsNullOrEmpty(ts.Title) && ts.Title.Contains("Google Chat", StringComparison.OrdinalIgnoreCase));
+                string iconPath = isTicket
+                    ? "ms-appx:///Assets/Icons/google-chat.svg"
+                    : string.Equals(ts.AgentType, "clawcode", StringComparison.OrdinalIgnoreCase)
                     ? "ms-appx:///Assets/Icons/clawcode-logo.svg"
                     : "ms-appx:///Assets/Icons/antigravity-logo.svg";
 
@@ -1560,7 +1955,8 @@ public sealed partial class MainWindow : Window
         if (PnlSystemCheckPanel != null) PnlSystemCheckPanel.Visibility = Visibility.Collapsed;
 
         // Forciertes Live-Update für geöffnete Sidebar-Panels bei Tabwechsel
-        if (string.Equals(_uiStates.LastActiveTab, "prompts", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(_uiStates.LastActiveTab, "history", StringComparison.OrdinalIgnoreCase) ||
+            (string.Equals(_uiStates.LastActiveTab, "prompts", StringComparison.OrdinalIgnoreCase) && UcPromptsSidebar?.IsTemplatesMode == false))
         {
             UpdatePromptsTab(force: true);
         }

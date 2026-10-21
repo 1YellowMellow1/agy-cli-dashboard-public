@@ -30,7 +30,7 @@ public class TerminalTabSession
     public string ProjectPath { get; set; } = string.Empty;
     public bool IsUsed { get; set; } = false;
     public bool HasPromptBeenDispatched { get; set; } = false;
-    public bool IsAutoReflexionEnabled { get; set; } = true;
+    public bool IsAutoReflexionEnabled { get; set; } = false;
     public bool IsDocumentViewActive { get; set; } = false;
     public bool IsWorking { get; set; } = false;
     public bool HasUnreadCompletion { get; set; } = false;
@@ -42,6 +42,11 @@ public class TerminalTabSession
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public string? PendingRevertModelId { get; set; }
     public string? PreselectedOneShotModelId { get; set; }
+    public bool IsTicketSession { get; set; } = false;
+    public int TicketDispatchCount { get; set; } = 0;
+    public string? LastHandledTicketId { get; set; }
+    public string? LastHandledThreadName { get; set; }
+    public string? LastEnforcedModelSlug { get; set; }
 }
 
 public class StagedAttachment
@@ -91,7 +96,7 @@ public class AgyChatSession : INotifyPropertyChanged
     private bool _isSelected = false;
     private bool _isSelectionModeActive = false;
     private bool _isHovered = false;
-    private bool _isAutoReflexionEnabled = true;
+    private bool _isAutoReflexionEnabled = false;
     private string _title = string.Empty;
     private DateTime _lastModified;
     private int _stepCount = 0;
@@ -118,6 +123,9 @@ public class AgyChatSession : INotifyPropertyChanged
             {
                 _title = value;
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Title)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsGoogleChat)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(GoogleChatIconVisibility)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DefaultLogoVisibility)));
             }
         }
     }
@@ -137,6 +145,9 @@ public class AgyChatSession : INotifyPropertyChanged
         }
     }
     public string Workspace { get; set; } = string.Empty;
+    public bool IsGoogleChat => !string.IsNullOrEmpty(Title) && Title.Contains("Google Chat", StringComparison.OrdinalIgnoreCase);
+    public Visibility GoogleChatIconVisibility => IsGoogleChat ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility DefaultLogoVisibility => IsGoogleChat ? Visibility.Collapsed : Visibility.Visible;
     public int StepCount
     {
         get => _stepCount;
@@ -240,7 +251,7 @@ public class ProjectItemModel : INotifyPropertyChanged
             }
         }
     }
-    private bool _isAutoReflexionEnabled = true;
+    private bool _isAutoReflexionEnabled = false;
     public bool IsAutoReflexionEnabled
     {
         get => _isAutoReflexionEnabled;
@@ -294,7 +305,8 @@ public class SavedChatSessionState
     public string ProjectName { get; set; } = string.Empty;
     public string ProjectPath { get; set; } = string.Empty;
     public bool IsActive { get; set; } = false;
-    public bool IsAutoReflexionEnabled { get; set; } = true;
+    public bool IsTicketSession { get; set; } = false;
+    public bool IsAutoReflexionEnabled { get; set; } = false;
 }
 
 public class UiStatesData
@@ -333,6 +345,7 @@ public class ProjectSettingsData
 
     public string BaseFolder { get; set; } = GetDefaultBaseFolder();
     public List<string> HiddenProjects { get; set; } = new();
+    public List<string> EnabledAutoReflexionProjects { get; set; } = new();
     public List<string> DisabledAutoReflexionProjects { get; set; } = new();
     public string LastSelectedProject { get; set; } = string.Empty;
     public int TerminalFontSize { get; set; } = 16;

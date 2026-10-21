@@ -258,7 +258,7 @@ public sealed partial class MainWindow : Window
 
     public void SyncCustomPromptEditorPanel(bool force = false)
     {
-        bool isSidebarVisible = UcPromptsSidebar != null && UcPromptsSidebar.Visibility == Visibility.Visible;
+        bool isSidebarVisible = UcPromptsSidebar != null && UcPromptsSidebar.Visibility == Visibility.Visible && UcPromptsSidebar.IsTemplatesMode;
         if (!isSidebarVisible && !force)
         {
             return;

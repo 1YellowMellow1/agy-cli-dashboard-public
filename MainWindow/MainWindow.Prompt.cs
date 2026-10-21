@@ -319,6 +319,8 @@ public sealed partial class MainWindow : Window
             if (activeSession != null)
             {
                 activeSession.IsUsed = true;
+                activeSession.HasPendingTurn = true;
+                activeSession.LastPromptDispatchedUtc = DateTime.UtcNow;
                 if ((activeSession.Title == "Neuer Chat" || string.IsNullOrWhiteSpace(activeSession.Title)) && hasInputText && !text.Equals("go", StringComparison.OrdinalIgnoreCase))
                 {
                     string promptTitle = Services.DatabaseService.CleanUserInputToTitle(text);
@@ -2212,7 +2214,7 @@ public sealed partial class MainWindow : Window
         _cachedStagedAttachmentTokens = total;
     }
 
-    public void UpdateTokenPeakMeter(bool isSending = false)
+    public void UpdateTokenPeakMeter(bool isSending = false, bool forceFlyoutUpdate = false)
     {
         try
         {
@@ -2370,7 +2372,7 @@ public sealed partial class MainWindow : Window
             }
 
             // 6. Flyout Daten aktualisieren (Echtzeit-Daten aus Antigravity SQLite /context bzw. Fallback)
-            if (FlyoutTokenDetails?.IsOpen == true || isSending)
+            if (FlyoutTokenDetails?.IsOpen == true || isSending || forceFlyoutUpdate)
             {
                 string statusLevel = totalTokens switch
                 {
@@ -2760,7 +2762,7 @@ public sealed partial class MainWindow : Window
             if (FlyoutTokenDetails.IsOpen && isHover) return;
             if (TokenPeakMeterContainer.ContextFlyout?.IsOpen == true) return;
 
-            UpdateTokenPeakMeter(false);
+            UpdateTokenPeakMeter(isSending: false, forceFlyoutUpdate: true);
 
             FlyoutTokenDetails.ShouldConstrainToRootBounds = false;
 
@@ -2807,7 +2809,7 @@ public sealed partial class MainWindow : Window
                 string brainPath = ResolveActiveTranscriptPath(activeSession.ConversationId);
                 _transcriptTokensCache.TryRemove(brainPath, out _);
                 await RefreshTranscriptTokensAsync(brainPath);
-                UpdateTokenPeakMeter(false);
+                UpdateTokenPeakMeter(isSending: false, forceFlyoutUpdate: true);
             }
         }
         catch (Exception ex)

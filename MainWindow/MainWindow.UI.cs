@@ -424,15 +424,15 @@ public sealed partial class MainWindow : Window
 
                 if (BtnGitStatusBadge != null)
                 {
-                    ToolTipService.SetToolTip(BtnGitStatusBadge, gitTooltip);
+                    Helpers.TooltipHelper.SetToolTip(BtnGitStatusBadge, gitTooltip);
                 }
                 if (BtnProtocolBadge != null)
                 {
-                    ToolTipService.SetToolTip(BtnProtocolBadge, protocolTooltip);
+                    Helpers.TooltipHelper.SetToolTip(BtnProtocolBadge, protocolTooltip);
                 }
                 if (BtnKnowledgeBadge != null)
                 {
-                    ToolTipService.SetToolTip(BtnKnowledgeBadge, knowledgeTooltip);
+                    Helpers.TooltipHelper.SetToolTip(BtnKnowledgeBadge, knowledgeTooltip);
                 }
 
                 if (!_flashGitPending && !_flashProtocolPending && !_flashKnowledgePending)

@@ -1,4 +1,4 @@
-using Microsoft.UI.Xaml;
+﻿using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -31,6 +31,12 @@ public sealed partial class MainWindow : Window
 
 
     private static readonly SolidColorBrush HealthRedBrush = new(Windows.UI.Color.FromArgb(255, 239, 68, 68));
+    private static readonly SolidColorBrush HealthRedSubtleBrush = new(Windows.UI.Color.FromArgb(32, 239, 68, 68));
+    private static readonly SolidColorBrush HealthAmberSubtleBrush = new(Windows.UI.Color.FromArgb(32, 245, 158, 11));
+    private Brush? _defaultQuotaBorderBrush;
+    private Brush? _defaultQuotaBackgroundBrush;
+    private DateTime _lastQuotaCriticalNoticeUtc = DateTime.MinValue;
+    private QuotaAlertLevel _lastNotifiedAlertLevel = QuotaAlertLevel.Normal;
     private static readonly SolidColorBrush HealthSlateBrush = new(Windows.UI.Color.FromArgb(255, 100, 116, 139));
     private static readonly SolidColorBrush HealthGreenBrush = new(Windows.UI.Color.FromArgb(255, 16, 185, 129));
     private static readonly SolidColorBrush HealthAmberBrush = new(Windows.UI.Color.FromArgb(255, 245, 158, 11));
@@ -472,7 +478,7 @@ public sealed partial class MainWindow : Window
 
         if (DotApiLoadStatus != null) DotApiLoadStatus.Fill = dotBrush;
         if (TxtApiLoadStatus != null) TxtApiLoadStatus.Text = badgeText;
-        if (BdrApiLoadStatus != null) ToolTipService.SetToolTip(BdrApiLoadStatus, tooltipText);
+        if (BdrApiLoadStatus != null) Helpers.TooltipHelper.SetToolTip(BdrApiLoadStatus, tooltipText);
     }
 
     private void RefreshActiveTurnBadgeLive()
@@ -536,7 +542,7 @@ public sealed partial class MainWindow : Window
                 {
                     if (DotApiLoadStatus != null) DotApiLoadStatus.Fill = HealthSlateBrush;
                     if (TxtApiLoadStatus != null) TxtApiLoadStatus.Text = "Offline";
-                    if (BdrApiLoadStatus != null) ToolTipService.SetToolTip(BdrApiLoadStatus, "KI-Bedingungen: Offline\nKeine lokale Netzwerk- oder Internetverbindung verfügbar.");
+                    if (BdrApiLoadStatus != null) Helpers.TooltipHelper.SetToolTip(BdrApiLoadStatus, "KI-Bedingungen: Offline\nKeine lokale Netzwerk- oder Internetverbindung verfügbar.");
                 });
                 return;
             }
@@ -609,7 +615,7 @@ public sealed partial class MainWindow : Window
                     var (badgeText, tooltipText, dotBrush) = EvaluateWorkConditions(apiSuccess: true, statusCode, elapsedMs, _lastCanaryResult, turnInfo);
                     if (DotApiLoadStatus != null) DotApiLoadStatus.Fill = dotBrush;
                     if (TxtApiLoadStatus != null) TxtApiLoadStatus.Text = badgeText;
-                    if (BdrApiLoadStatus != null) ToolTipService.SetToolTip(BdrApiLoadStatus, tooltipText);
+                    if (BdrApiLoadStatus != null) Helpers.TooltipHelper.SetToolTip(BdrApiLoadStatus, tooltipText);
                 }
                 else
                 {
@@ -618,13 +624,13 @@ public sealed partial class MainWindow : Window
                     {
                         if (DotApiLoadStatus != null) DotApiLoadStatus.Fill = HealthRedBrush;
                         if (TxtApiLoadStatus != null) TxtApiLoadStatus.Text = "Keine API";
-                        if (BdrApiLoadStatus != null) ToolTipService.SetToolTip(BdrApiLoadStatus, "KI-Bedingungen: Stark eingeschränkt\nInternetverbindung besteht, aber das KI-API-Gateway antwortet nicht.\nTipp: API-Status / Service-Ausfall prüfen.");
+                        if (BdrApiLoadStatus != null) Helpers.TooltipHelper.SetToolTip(BdrApiLoadStatus, "KI-Bedingungen: Stark eingeschränkt\nInternetverbindung besteht, aber das KI-API-Gateway antwortet nicht.\nTipp: API-Status / Service-Ausfall prüfen.");
                     }
                     else
                     {
                         if (DotApiLoadStatus != null) DotApiLoadStatus.Fill = HealthSlateBrush;
                         if (TxtApiLoadStatus != null) TxtApiLoadStatus.Text = "Offline";
-                        if (BdrApiLoadStatus != null) ToolTipService.SetToolTip(BdrApiLoadStatus, "KI-Bedingungen: Offline\nKeine Verbindung zum Netzwerk oder Internet vorhanden.");
+                        if (BdrApiLoadStatus != null) Helpers.TooltipHelper.SetToolTip(BdrApiLoadStatus, "KI-Bedingungen: Offline\nKeine Verbindung zum Netzwerk oder Internet vorhanden.");
                     }
                 }
             });
@@ -1475,7 +1481,7 @@ public sealed partial class MainWindow : Window
                 if (TxtActiveProjectLastUpdate != null)
                 {
                     TxtActiveProjectLastUpdate.Text = $"Update: {lastUploadDate}";
-                    ToolTipService.SetToolTip(TxtActiveProjectLastUpdate, hasRemote 
+                    Helpers.TooltipHelper.SetToolTip(TxtActiveProjectLastUpdate, hasRemote 
                         ? $"Letzter GitHub/Remote-Upload: {lastUploadDate}" 
                         : "Kein Git-Remote konfiguriert");
                 }
@@ -1706,7 +1712,7 @@ public sealed partial class MainWindow : Window
             }
             if (BtnGeminiModelStatus != null)
             {
-                ToolTipService.SetToolTip(BtnGeminiModelStatus, tooltip);
+                Helpers.TooltipHelper.SetToolTip(BtnGeminiModelStatus, tooltip);
             }
         });
     }
@@ -1795,7 +1801,10 @@ public sealed partial class MainWindow : Window
                     }
                     if (BtnQuotaStatus != null)
                     {
-                        ToolTipService.SetToolTip(BtnQuotaStatus,
+                        if (_defaultQuotaBorderBrush != null) BtnQuotaStatus.BorderBrush = _defaultQuotaBorderBrush;
+                        BtnQuotaStatus.BorderThickness = new Thickness(1.0);
+                        if (_defaultQuotaBackgroundBrush != null) BtnQuotaStatus.Background = _defaultQuotaBackgroundBrush;
+                        Helpers.TooltipHelper.SetToolTip(BtnQuotaStatus,
                             $"⚡ Google Antigravity Kontingent (/usage)\nStatus: {quota.ErrorMessage ?? "Nicht verfügbar"}\n\nLinksklick: Erneut prüfen");
                     }
                 });
@@ -1831,6 +1840,25 @@ public sealed partial class MainWindow : Window
             ? HealthGreenBrush
             : (minPct >= 20.0 ? HealthAmberBrush : HealthRedBrush);
 
+        var burn = quota.BurnRateAnalysis;
+        var alertLevel = burn?.OverallAlertLevel ?? QuotaAlertLevel.Normal;
+
+        // Warn once on transition to Critical
+        if (alertLevel == QuotaAlertLevel.Critical &&
+            _lastNotifiedAlertLevel != QuotaAlertLevel.Critical &&
+            (DateTime.UtcNow - _lastQuotaCriticalNoticeUtc).TotalMinutes > 30)
+        {
+            _lastQuotaCriticalNoticeUtc = DateTime.UtcNow;
+            _lastNotifiedAlertLevel = QuotaAlertLevel.Critical;
+            ShowNotice("Kontingent Kollisionswarnung!",
+                $"{burn?.WarningHeadline}\n{burn?.WarningDetails}",
+                InfoBarSeverity.Error);
+        }
+        else if (alertLevel == QuotaAlertLevel.Normal)
+        {
+            _lastNotifiedAlertLevel = QuotaAlertLevel.Normal;
+        }
+
         DispatcherQueue?.TryEnqueue(() =>
         {
             if (SpinnerQuotaStatus != null)
@@ -1849,7 +1877,29 @@ public sealed partial class MainWindow : Window
             }
             if (BtnQuotaStatus != null)
             {
-                ToolTipService.SetToolTip(BtnQuotaStatus, tooltip);
+                _defaultQuotaBorderBrush ??= BtnQuotaStatus.BorderBrush;
+                _defaultQuotaBackgroundBrush ??= BtnQuotaStatus.Background;
+
+                switch (alertLevel)
+                {
+                    case QuotaAlertLevel.Critical:
+                        BtnQuotaStatus.BorderBrush = HealthRedBrush;
+                        BtnQuotaStatus.BorderThickness = new Thickness(2.0);
+                        BtnQuotaStatus.Background = HealthRedSubtleBrush;
+                        break;
+                    case QuotaAlertLevel.Warning:
+                        BtnQuotaStatus.BorderBrush = HealthAmberBrush;
+                        BtnQuotaStatus.BorderThickness = new Thickness(1.5);
+                        BtnQuotaStatus.Background = HealthAmberSubtleBrush;
+                        break;
+                    default:
+                        BtnQuotaStatus.BorderBrush = _defaultQuotaBorderBrush;
+                        BtnQuotaStatus.BorderThickness = new Thickness(1.0);
+                        BtnQuotaStatus.Background = _defaultQuotaBackgroundBrush;
+                        break;
+                }
+
+                Helpers.TooltipHelper.SetToolTip(BtnQuotaStatus, tooltip);
             }
         });
     }
@@ -1863,16 +1913,66 @@ public sealed partial class MainWindow : Window
             sb.AppendLine($"Account: {quota.AccountEmail}");
         }
 
+        var burn = quota.BurnRateAnalysis;
+        if (burn != null && burn.SampleCount >= 2)
+        {
+            sb.AppendLine();
+            if (burn.OverallAlertLevel == QuotaAlertLevel.Critical)
+            {
+                sb.AppendLine("🚨 BURN-RATE-WARNUNG: KOLLISIONSKURS!");
+                sb.AppendLine($"• {burn.WarningHeadline}");
+                sb.AppendLine($"• {burn.WarningDetails}");
+            }
+            else if (burn.OverallAlertLevel == QuotaAlertLevel.Warning)
+            {
+                sb.AppendLine("⚠️ BURN-RATE-HINWEIS: BUDGET WIRD KNAPP");
+                sb.AppendLine($"• {burn.WarningHeadline}");
+                sb.AppendLine($"• {burn.WarningDetails}");
+            }
+            else if (burn.IsHighWorkTolerated)
+            {
+                sb.AppendLine("🔥 HIGH-WORK-PHASE (KONTINGENT-PUFFER KOMFORTABEL)");
+                sb.AppendLine($"• {burn.WarningHeadline}");
+                sb.AppendLine($"• {burn.WarningDetails}");
+            }
+            else if (burn.HasActiveConsumption)
+            {
+                var w = burn.Weekly;
+                string wTempo = w != null && w.BurnRatePercentPerHour > 0.05 ? $"-{w.BurnRatePercentPerHour:0.0}%/h" : "stabil";
+                string runwayStr = w?.EstimatedRunway.HasValue == true ? $" · Reichweite: ~{AgyQuotaService.FormatTimeSpanHuman(w.EstimatedRunway.Value)}" : "";
+                string polsterStr = w != null && Math.Abs(w.BudgetBufferPercent) > 0.01 ? $" · Polster: +{w.BudgetBufferPercent:0.0}%" : "";
+                sb.AppendLine($"• Verbrauchstempo: {wTempo}{runwayStr}{polsterStr} · Nachhaltig bis Reset");
+            }
+            else
+            {
+                var w = burn.Weekly;
+                string polsterStr = w != null && Math.Abs(w.BudgetBufferPercent) > 0.01 ? $" · Polster: +{w.BudgetBufferPercent:0.0}%" : "";
+                sb.AppendLine($"• Verbrauchstempo: Inaktiv / Pause{polsterStr}");
+            }
+        }
+
         sb.AppendLine();
         sb.AppendLine("GEMINI MODELS (Gemini Flash, Gemini Pro / Argon)");
         if (quota.Gemini5h != null)
         {
             sb.AppendLine($"• 5-Stunden-Limit:  {quota.Gemini5h.FormatProgressBar()} {quota.Gemini5h.RemainingPercent:0.00}%");
+            var f = quota.BurnRateAnalysis?.FiveHour;
+            if (f != null && f.CycleElapsedPercent > 0)
+            {
+                string sign = f.BudgetBufferPercent >= 0 ? "+" : "";
+                sb.AppendLine($"  5h-Fenster: {f.CycleElapsedPercent:0.0}% vergangen · Soll: {f.LinearExpectedPercent:0.0}% · Polster: {sign}{f.BudgetBufferPercent:0.0}%");
+            }
             sb.AppendLine($"  {quota.Gemini5h.FormatRefreshInfo()}");
         }
         if (quota.GeminiWeekly != null)
         {
             sb.AppendLine($"• Wochen-Limit:     {quota.GeminiWeekly.FormatProgressBar()} {quota.GeminiWeekly.RemainingPercent:0.00}%");
+            var w = quota.BurnRateAnalysis?.Weekly;
+            if (w != null && w.CycleElapsedPercent > 0)
+            {
+                string sign = w.BudgetBufferPercent >= 0 ? "+" : "";
+                sb.AppendLine($"  Woche: {w.CycleElapsedPercent:0.0}% vergangen · Soll: {w.LinearExpectedPercent:0.0}% · Polster: {sign}{w.BudgetBufferPercent:0.0}%");
+            }
             sb.AppendLine($"  {quota.GeminiWeekly.FormatRefreshInfo()}");
         }
 
@@ -1908,7 +2008,30 @@ public sealed partial class MainWindow : Window
             string gw = _cachedUserQuota.GeminiWeekly != null
                 ? $"{_cachedUserQuota.GeminiWeekly.RemainingPercent:0.0}% ({_cachedUserQuota.GeminiWeekly.FormatRefreshInfo()})"
                 : "--";
-            ShowNotice("Kontingent (/usage)", $"Gemini 5h: {g5} · Woche: {gw}", InfoBarSeverity.Informational);
+
+            var burn = _cachedUserQuota.BurnRateAnalysis;
+            if (burn?.OverallAlertLevel == QuotaAlertLevel.Critical)
+            {
+                ShowNotice("Kontingent Kollisionswarnung!",
+                    $"{burn.WarningHeadline}\n{burn.WarningDetails}\nGemini 5h: {g5} · Woche: {gw}",
+                    InfoBarSeverity.Error);
+            }
+            else if (burn?.OverallAlertLevel == QuotaAlertLevel.Warning)
+            {
+                ShowNotice("Kontingent Warnung",
+                    $"{burn.WarningHeadline}\n{burn.WarningDetails}\nGemini 5h: {g5} · Woche: {gw}",
+                    InfoBarSeverity.Warning);
+            }
+            else if (burn?.IsHighWorkTolerated == true)
+            {
+                ShowNotice("Kontingent (High-Work aktiv)",
+                    $"{burn.WarningHeadline}\n{burn.WarningDetails}\nGemini 5h: {g5} · Woche: {gw}",
+                    InfoBarSeverity.Informational);
+            }
+            else
+            {
+                ShowNotice("Kontingent (/usage)", $"Gemini 5h: {g5} · Woche: {gw}", InfoBarSeverity.Informational);
+            }
         }
         else
         {

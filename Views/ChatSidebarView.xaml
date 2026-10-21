@@ -177,7 +177,8 @@
                                          <ColumnDefinition Width="Auto" />
                                          <ColumnDefinition Width="*" />
                                      </Grid.ColumnDefinitions>
-                                     <Viewbox Grid.Column="0" Width="13" Height="13" VerticalAlignment="Center">
+                                     <ImageIcon Grid.Column="0" Source="ms-appx:///Assets/Icons/google-chat.svg" Width="13" Height="13" VerticalAlignment="Center" Visibility="{x:Bind GoogleChatIconVisibility, Mode=OneWay}" UseLayoutRounding="True" />
+                                     <Viewbox Grid.Column="0" Width="13" Height="13" VerticalAlignment="Center" Visibility="{x:Bind DefaultLogoVisibility, Mode=OneWay}">
                                          <Path Data="M12 2C10.5 2 9 5 7.5 9C6 13 4 19 3 22H8C8.5 20 9.5 17 10.5 14C11 13 11.5 12.5 12 12.5C12.5 12.5 13 13 13.5 14C14.5 17 15.5 20 16 22H21C20 19 18 13 16.5 9C15 5 13.5 2 12 2Z"
                                                Fill="{StaticResource AgyLogoGradientBrush}" Stretch="Uniform" />
                                      </Viewbox>

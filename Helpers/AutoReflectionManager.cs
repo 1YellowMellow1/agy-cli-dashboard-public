@@ -19,6 +19,8 @@ public static class AutoReflectionManager
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
         ".gemini", "antigravity-cli", "hooks", "reflection_prompt.txt");
 
+    private static readonly Encoding s_utf8WithoutBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+
     private static string? _cachedPromptTemplate = null;
     private static DateTime _promptTemplateLastWrite = DateTime.MinValue;
     private static readonly System.Threading.Lock _templateLock = new();
@@ -662,7 +664,7 @@ public static class AutoReflectionManager
                 };
 
                 string json = JsonSerializer.Serialize(template, new JsonSerializerOptions { WriteIndented = true });
-                File.WriteAllText(GlobalIgnoreFilePath, json, Encoding.UTF8);
+                File.WriteAllText(GlobalIgnoreFilePath, json, s_utf8WithoutBom);
             }
 
             EnsureGlobalHookConfigured();
@@ -691,7 +693,7 @@ public static class AutoReflectionManager
                     "*.log\n" +
                     "*.lock\n" +
                     "*.tmp\n";
-                File.WriteAllText(ignoreFile, defaultContent, Encoding.UTF8);
+                File.WriteAllText(ignoreFile, defaultContent, s_utf8WithoutBom);
             }
         }
         catch (Exception ex)
@@ -969,7 +971,7 @@ public static class AutoReflectionManager
                     File.GetLastWriteTimeUtc(repoScriptPath) > File.GetLastWriteTimeUtc(GlobalHookScriptPath))
                 {
                     string scriptContent = File.ReadAllText(repoScriptPath, Encoding.UTF8);
-                    File.WriteAllText(GlobalHookScriptPath, scriptContent, new UTF8Encoding(true));
+                    File.WriteAllText(GlobalHookScriptPath, scriptContent, s_utf8WithoutBom);
                     TelemetryLogger.Log("[AutoReflectionManager] Global hook script updated from repository.");
                 }
             }
@@ -988,13 +990,14 @@ public static class AutoReflectionManager
                     File.GetLastWriteTimeUtc(repoTemplatePath) > File.GetLastWriteTimeUtc(GlobalPromptTemplatePath))
                 {
                     string templateContent = File.ReadAllText(repoTemplatePath, Encoding.UTF8);
-                    File.WriteAllText(GlobalPromptTemplatePath, templateContent, new UTF8Encoding(true));
+                    File.WriteAllText(GlobalPromptTemplatePath, templateContent, s_utf8WithoutBom);
                     TelemetryLogger.Log("[AutoReflectionManager] Global prompt template updated from repository.");
                 }
             }
 
             EnsureHookInConfigFile(GlobalHooksConfigPath);
             EnsureHookInConfigFile(AntigravityHooksConfigPath);
+            SanitizeAllKnownHooksFiles();
         }
         catch (Exception ex)
         {
@@ -1035,6 +1038,56 @@ public static class AutoReflectionManager
         return $"{shell} -NoProfile -ExecutionPolicy Bypass -File \"{cleanPath}\"";
     }
 
+    private static bool HasUtf8Bom(string filePath)
+    {
+        try
+        {
+            if (!File.Exists(filePath)) return false;
+            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            Span<byte> header = stackalloc byte[3];
+            int read = fs.Read(header);
+            return read == 3 && header[0] == 0xEF && header[1] == 0xBB && header[2] == 0xBF;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Entfernt die UTF-8 BOM (0xEF 0xBB 0xBF) aus allen globalen und projektlokalen hooks.json-Dateien,
+    /// da der Go-JSON-Parser in agy.exe an der BOM mit 'invalid character \ufeff' scheitert.
+    /// </summary>
+    public static void SanitizeAllKnownHooksFiles()
+    {
+        try
+        {
+            EnsureHookInConfigFile(GlobalHooksConfigPath);
+            EnsureHookInConfigFile(AntigravityHooksConfigPath);
+
+            string projectsRoot = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", ".."));
+            if (!Directory.Exists(projectsRoot))
+            {
+                projectsRoot = Directory.GetParent(Directory.GetCurrentDirectory())?.FullName ?? string.Empty;
+            }
+            if (Directory.Exists(projectsRoot))
+            {
+                foreach (var dir in Directory.EnumerateDirectories(projectsRoot))
+                {
+                    string hooksPath = Path.Combine(dir, ".agents", "hooks.json");
+                    if (File.Exists(hooksPath) && HasUtf8Bom(hooksPath))
+                    {
+                        EnsureHookInConfigFile(hooksPath);
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[AutoReflectionManager] SanitizeAllKnownHooksFiles error: {ex.Message}");
+        }
+    }
+
     private static void EnsureHookInConfigFile(string configFilePath, string? hookScriptPath = null)
     {
         try
@@ -1068,13 +1121,14 @@ public static class AutoReflectionManager
                 };
 
                 string json = JsonSerializer.Serialize(root, new JsonSerializerOptions { WriteIndented = true });
-                File.WriteAllText(configFilePath, json, Encoding.UTF8);
+                File.WriteAllText(configFilePath, json, s_utf8WithoutBom);
                 TelemetryLogger.Log($"[AutoReflectionManager] Created hooks config: {configFilePath}");
             }
             else
             {
                 string existing = File.ReadAllText(configFilePath);
                 bool needsUpdate = false;
+                if (HasUtf8Bom(configFilePath)) needsUpdate = true;
 
                 string escapedCmd = expectedCmd.Replace("\"", "\\\"");
 
@@ -1141,7 +1195,7 @@ public static class AutoReflectionManager
                         };
 
                         string mergedJson = JsonSerializer.Serialize(dict, new JsonSerializerOptions { WriteIndented = true });
-                        File.WriteAllText(configFilePath, mergedJson, Encoding.UTF8);
+                        File.WriteAllText(configFilePath, mergedJson, s_utf8WithoutBom);
                         TelemetryLogger.Log($"[AutoReflectionManager] Updated auto-reflection-gate in {configFilePath}");
                     }
                     catch (Exception ex)

@@ -14,7 +14,7 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Top Header & Segment Switcher -->
+        <!-- Top Header -->
         <StackPanel Grid.Row="0" Spacing="4" Margin="0,0,0,6">
             <!-- Header with Title, Count Badge and Refresh -->
             <Grid>
@@ -24,7 +24,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <TextBlock x:Name="TxtPromptsHeader" Grid.Column="0" Style="{StaticResource AgySidebarSectionHeaderStyle}" Text="CHAT-PROMPTS" />
+                <TextBlock x:Name="TxtPromptsHeader" Grid.Column="0" Style="{StaticResource AgySidebarSectionHeaderStyle}" Text="CHAT-VERLAUF" />
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <Border Background="{StaticResource AgyAccentSubtle}" CornerRadius="10" Padding="7,2" VerticalAlignment="Center">
@@ -35,40 +35,6 @@
                     </Button>
                 </StackPanel>
             </Grid>
-
-            <!-- Segmented View Switcher: Chat-Verlauf vs. Vorlagen -->
-            <Border Background="{StaticResource AgyMainBg}" BorderBrush="{StaticResource AgyBorderDefault}" BorderThickness="1" CornerRadius="{StaticResource AgyRadiusMd}" Padding="3" Margin="0,4,0,2">
-                <Grid ColumnSpacing="4">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-
-                    <!-- Segment 1: Chat-Verlauf (Position 0 = Links) -->
-                    <Button x:Name="BtnSegmentHistory" Grid.Column="0" Click="BtnSegmentHistory_Click"
-                            Height="28" Padding="6,0" CornerRadius="{StaticResource AgyRadiusSm}"
-                            Background="{StaticResource AgyCardBg}" BorderBrush="{StaticResource AgyBorderDefault}" BorderThickness="1"
-                            HorizontalAlignment="Stretch" ToolTipService.ToolTip="Bisherige Prompts des aktiven Chats anzeigen">
-                        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <ImageIcon Source="ms-appx:///Assets/Icons/history.svg" Width="12" Height="12" VerticalAlignment="Center" />
-                            <TextBlock x:Name="TxtSegmentHistoryLabel" Text="Chat-Verlauf" FontSize="{StaticResource AgyFontSizeSubtitle}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextPrimary}" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-
-                    <!-- Segment 2: Vorlagen & Audits (Position 1 = Rechts) -->
-                    <Button x:Name="BtnSegmentTemplates" Grid.Column="1" Click="BtnSegmentTemplates_Click"
-                            Height="28" Padding="6,0" CornerRadius="{StaticResource AgyRadiusSm}"
-                            Background="Transparent" BorderThickness="0"
-                            HorizontalAlignment="Stretch" ToolTipService.ToolTip="Projekt-Vorlagen &amp; Tiefen-Audits anzeigen">
-                        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Viewbox Width="12" Height="12">
-                                <Path Data="M13 2L3 14h9l-1 8 10-12h-9l1-8z" Fill="{StaticResource AgyAccent}" Stretch="Uniform" />
-                            </Viewbox>
-                            <TextBlock x:Name="TxtSegmentTemplatesLabel" Text="Vorlagen" FontSize="{StaticResource AgyFontSizeSubtitle}" FontWeight="Medium" Foreground="{StaticResource AgyTextMuted}" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-                </Grid>
-            </Border>
         </StackPanel>
 
         <!-- ==================== VIEW 1: VORLAGEN & AUDITS ==================== -->
@@ -229,7 +195,8 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Viewbox Grid.Column="0" Width="12" Height="12" VerticalAlignment="Center">
+                        <ImageIcon x:Name="IconGoogleChat" Grid.Column="0" Source="ms-appx:///Assets/Icons/google-chat.svg" Width="12" Height="12" VerticalAlignment="Center" Visibility="Collapsed" UseLayoutRounding="True" />
+                        <Viewbox x:Name="IconDefaultChat" Grid.Column="0" Width="12" Height="12" VerticalAlignment="Center">
                             <Path Data="M12 2C10.5 2 9 5 7.5 9C6 13 4 19 3 22H8C8.5 20 9.5 17 10.5 14C11 13 11.5 12.5 12 12.5C12.5 12.5 13 13 13.5 14C14.5 17 15.5 20 16 22H21C20 19 18 13 16.5 9C15 5 13.5 2 12 2Z"
                                   Fill="{StaticResource AgyLogoGradientBrush}" Stretch="Uniform" />
                         </Viewbox>

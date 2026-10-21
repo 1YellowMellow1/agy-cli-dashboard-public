@@ -295,10 +295,11 @@
                         </Border>
                     </StackPanel>
 
-                    <!-- Sidebar Tabs Bar (Chats, Prompts, Dateien, Wissen, Git) -->
+                    <!-- Sidebar Tabs Bar (Chats, Verlauf, Vorlagen, Dateien, Wissen, Git, Notizen) -->
                     <Border Grid.Row="1" Background="{StaticResource AgySurfaceBg}" BorderBrush="{StaticResource AgyBorderDefault}" BorderThickness="0,1,0,1" Padding="8,5">
-                        <Grid HorizontalAlignment="Stretch" ColumnSpacing="6">
+                        <Grid HorizontalAlignment="Stretch" ColumnSpacing="4">
                             <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
@@ -311,47 +312,55 @@
                             <Button Grid.Column="0" HorizontalAlignment="Stretch" AllowFocusOnInteraction="False" x:Name="TabChatsBtn" Click="TabNav_Click" PointerEntered="TabNav_PointerEntered" PointerExited="TabNav_PointerExited" Tag="chats" Height="32" Padding="0" Background="{StaticResource AgyAccentSubtle}" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusMd}" Style="{StaticResource AgyTabButtonStyle}" ToolTipService.ToolTip="Chats &amp; Sessions (Strg+1 · Neuer Chat, Verlauf &amp; Subagenten)">
                                 <Grid HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
                                     <ImageIcon Source="ms-appx:///Assets/Icons/message-square.svg" Width="16" Height="16" UseLayoutRounding="True" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,2" />
-                                    <Border x:Name="TabChatsIndicator" Height="2.5" Background="{StaticResource AgyAccentLight}" CornerRadius="1.25" VerticalAlignment="Bottom" Margin="6,0,6,1" Visibility="Visible" />
+                                    <Border x:Name="TabChatsIndicator" Height="2.5" Background="{StaticResource AgyAccentLight}" CornerRadius="1.25" VerticalAlignment="Bottom" Margin="4,0,4,1" Visibility="Visible" />
                                 </Grid>
                             </Button>
 
-                            <!-- Prompts Tab -->
-                            <Button Grid.Column="1" HorizontalAlignment="Stretch" AllowFocusOnInteraction="False" x:Name="TabPromptsBtn" Click="TabNav_Click" PointerEntered="TabNav_PointerEntered" PointerExited="TabNav_PointerExited" Tag="prompts" Height="32" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusMd}" Style="{StaticResource AgyTabButtonStyle}" ToolTipService.ToolTip="Prompt-Vorlagen (Strg+2 · Schnelle Befehle &amp; Automationen)">
+                            <!-- Chat-Verlauf Tab -->
+                            <Button Grid.Column="1" HorizontalAlignment="Stretch" AllowFocusOnInteraction="False" x:Name="TabHistoryBtn" Click="TabNav_Click" PointerEntered="TabNav_PointerEntered" PointerExited="TabNav_PointerExited" Tag="history" Height="32" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusMd}" Style="{StaticResource AgyTabButtonStyle}" ToolTipService.ToolTip="Chat-Verlauf &amp; Historie (Strg+2 · Gesendete Prompts &amp; KI-Fazits)">
+                                <Grid HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                                    <ImageIcon Source="ms-appx:///Assets/Icons/history.svg" Width="16" Height="16" UseLayoutRounding="True" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,2" />
+                                    <Border x:Name="TabHistoryIndicator" Height="2.5" Background="{StaticResource AgyAccentLight}" CornerRadius="1.25" VerticalAlignment="Bottom" Margin="4,0,4,1" Visibility="Collapsed" />
+                                </Grid>
+                            </Button>
+
+                            <!-- Vorlagen Tab -->
+                            <Button Grid.Column="2" HorizontalAlignment="Stretch" AllowFocusOnInteraction="False" x:Name="TabPromptsBtn" Click="TabNav_Click" PointerEntered="TabNav_PointerEntered" PointerExited="TabNav_PointerExited" Tag="prompts" Height="32" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusMd}" Style="{StaticResource AgyTabButtonStyle}" ToolTipService.ToolTip="Prompt-Vorlagen (Strg+3 · Schnelle Befehle &amp; Automationen)">
                                 <Grid HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
                                     <ImageIcon Source="ms-appx:///Assets/Icons/zap.svg" Width="16" Height="16" UseLayoutRounding="True" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,2" />
-                                    <Border x:Name="TabPromptsIndicator" Height="2.5" Background="{StaticResource AgyAccentLight}" CornerRadius="1.25" VerticalAlignment="Bottom" Margin="6,0,6,1" Visibility="Collapsed" />
+                                    <Border x:Name="TabPromptsIndicator" Height="2.5" Background="{StaticResource AgyAccentLight}" CornerRadius="1.25" VerticalAlignment="Bottom" Margin="4,0,4,1" Visibility="Collapsed" />
                                 </Grid>
                             </Button>
 
                             <!-- Dateien Tab -->
-                            <Button Grid.Column="2" HorizontalAlignment="Stretch" AllowFocusOnInteraction="False" x:Name="TabFilesBtn" Click="TabNav_Click" PointerEntered="TabNav_PointerEntered" PointerExited="TabNav_PointerExited" Tag="files" Height="32" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusMd}" Style="{StaticResource AgyTabButtonStyle}" ToolTipService.ToolTip="Projekt-Dateien &amp; Kontext (Strg+3 · Dateien durchsuchen &amp; einbinden)">
+                            <Button Grid.Column="3" HorizontalAlignment="Stretch" AllowFocusOnInteraction="False" x:Name="TabFilesBtn" Click="TabNav_Click" PointerEntered="TabNav_PointerEntered" PointerExited="TabNav_PointerExited" Tag="files" Height="32" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusMd}" Style="{StaticResource AgyTabButtonStyle}" ToolTipService.ToolTip="Projekt-Dateien &amp; Kontext (Strg+4 · Dateien durchsuchen &amp; einbinden)">
                                 <Grid HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
                                     <ImageIcon Source="ms-appx:///Assets/Icons/folder.svg" Width="16" Height="16" UseLayoutRounding="True" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,2" />
-                                    <Border x:Name="TabFilesIndicator" Height="2.5" Background="{StaticResource AgyAccentLight}" CornerRadius="1.25" VerticalAlignment="Bottom" Margin="6,0,6,1" Visibility="Collapsed" />
+                                    <Border x:Name="TabFilesIndicator" Height="2.5" Background="{StaticResource AgyAccentLight}" CornerRadius="1.25" VerticalAlignment="Bottom" Margin="4,0,4,1" Visibility="Collapsed" />
                                 </Grid>
                             </Button>
 
                             <!-- Wissen Tab -->
-                            <Button Grid.Column="3" HorizontalAlignment="Stretch" AllowFocusOnInteraction="False" x:Name="TabDocsBtn" Click="TabNav_Click" PointerEntered="TabNav_PointerEntered" PointerExited="TabNav_PointerExited" Tag="docs" Height="32" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusMd}" Style="{StaticResource AgyTabButtonStyle}" ToolTipService.ToolTip="Projekt-Wissen &amp; MCP (Strg+4 · Regeln, Skills &amp; Docs)">
+                            <Button Grid.Column="4" HorizontalAlignment="Stretch" AllowFocusOnInteraction="False" x:Name="TabDocsBtn" Click="TabNav_Click" PointerEntered="TabNav_PointerEntered" PointerExited="TabNav_PointerExited" Tag="docs" Height="32" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusMd}" Style="{StaticResource AgyTabButtonStyle}" ToolTipService.ToolTip="Projekt-Wissen &amp; MCP (Strg+5 · Regeln, Skills &amp; Docs)">
                                 <Grid HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
                                     <ImageIcon Source="ms-appx:///Assets/Icons/book-open.svg" Width="16" Height="16" UseLayoutRounding="True" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,2" />
-                                    <Border x:Name="TabDocsIndicator" Height="2.5" Background="{StaticResource AgyAccentLight}" CornerRadius="1.25" VerticalAlignment="Bottom" Margin="6,0,6,1" Visibility="Collapsed" />
+                                    <Border x:Name="TabDocsIndicator" Height="2.5" Background="{StaticResource AgyAccentLight}" CornerRadius="1.25" VerticalAlignment="Bottom" Margin="4,0,4,1" Visibility="Collapsed" />
                                 </Grid>
                             </Button>
 
                             <!-- Git Tab -->
-                            <Button Grid.Column="4" HorizontalAlignment="Stretch" AllowFocusOnInteraction="False" x:Name="TabGitBtn" Click="TabNav_Click" PointerEntered="TabNav_PointerEntered" PointerExited="TabNav_PointerExited" Tag="git" Height="32" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusMd}" Style="{StaticResource AgyTabButtonStyle}" ToolTipService.ToolTip="Git-Repository &amp; Commits (Strg+5 · Diff-Viewer &amp; History)">
+                            <Button Grid.Column="5" HorizontalAlignment="Stretch" AllowFocusOnInteraction="False" x:Name="TabGitBtn" Click="TabNav_Click" PointerEntered="TabNav_PointerEntered" PointerExited="TabNav_PointerExited" Tag="git" Height="32" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusMd}" Style="{StaticResource AgyTabButtonStyle}" ToolTipService.ToolTip="Git-Repository &amp; Commits (Strg+6 · Diff-Viewer &amp; History)">
                                 <Grid HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
                                     <ImageIcon Source="ms-appx:///Assets/Icons/git-branch.svg" Width="16" Height="16" UseLayoutRounding="True" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,2" />
-                                    <Border x:Name="TabGitIndicator" Height="2.5" Background="{StaticResource AgyAccentLight}" CornerRadius="1.25" VerticalAlignment="Bottom" Margin="6,0,6,1" Visibility="Collapsed" />
+                                    <Border x:Name="TabGitIndicator" Height="2.5" Background="{StaticResource AgyAccentLight}" CornerRadius="1.25" VerticalAlignment="Bottom" Margin="4,0,4,1" Visibility="Collapsed" />
                                 </Grid>
                             </Button>
 
                             <!-- Notes / Notizen Tab -->
-                            <Button Grid.Column="5" HorizontalAlignment="Stretch" AllowFocusOnInteraction="False" x:Name="TabNotesBtn" Click="TabNav_Click" PointerEntered="TabNav_PointerEntered" PointerExited="TabNav_PointerExited" Tag="notes" Height="32" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusMd}" Style="{StaticResource AgyTabButtonStyle}" ToolTipService.ToolTip="Notizen (Strg+6 · Projekt-Notizen &amp; KI-Kontext)">
+                            <Button Grid.Column="6" HorizontalAlignment="Stretch" AllowFocusOnInteraction="False" x:Name="TabNotesBtn" Click="TabNav_Click" PointerEntered="TabNav_PointerEntered" PointerExited="TabNav_PointerExited" Tag="notes" Height="32" Padding="0" Background="Transparent" BorderThickness="0" CornerRadius="{StaticResource AgyRadiusMd}" Style="{StaticResource AgyTabButtonStyle}" ToolTipService.ToolTip="Notizen (Strg+7 · Projekt-Notizen &amp; KI-Kontext)">
                                 <Grid HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
                                     <ImageIcon Source="ms-appx:///Assets/Icons/file-text.svg" Width="16" Height="16" UseLayoutRounding="True" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,2" />
-                                    <Border x:Name="TabNotesIndicator" Height="2.5" Background="{StaticResource AgyAccentLight}" CornerRadius="1.25" VerticalAlignment="Bottom" Margin="6,0,6,1" Visibility="Collapsed" />
+                                    <Border x:Name="TabNotesIndicator" Height="2.5" Background="{StaticResource AgyAccentLight}" CornerRadius="1.25" VerticalAlignment="Bottom" Margin="4,0,4,1" Visibility="Collapsed" />
                                 </Grid>
                             </Button>
                         </Grid>

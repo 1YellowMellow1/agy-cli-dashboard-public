@@ -88,6 +88,10 @@
         <Compile Remove="AgyLauncher\**" />
         <EmbeddedResource Remove="AgyLauncher\**" />
         <None Remove="AgyLauncher\**" />
+        <Compile Remove="tests\**" />
+        <EmbeddedResource Remove="tests\**" />
+        <None Remove="tests\**" />
+        <Page Remove="tests\**" />
         <Compile Remove="_archive\**" />
         <EmbeddedResource Remove="_archive\**" />
         <None Remove="_archive\**" />

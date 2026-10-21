@@ -182,6 +182,7 @@ public sealed partial class MainWindow : Window
         var tabs = new[]
         {
             (Btn: TabChatsBtn, Indicator: TabChatsIndicator, Tag: "chats"),
+            (Btn: TabHistoryBtn, Indicator: TabHistoryIndicator, Tag: "history"),
             (Btn: TabPromptsBtn, Indicator: TabPromptsIndicator, Tag: "prompts"),
             (Btn: TabFilesBtn, Indicator: TabFilesIndicator, Tag: "files"),
             (Btn: TabDocsBtn, Indicator: TabDocsIndicator, Tag: "docs"),
@@ -217,18 +218,20 @@ public sealed partial class MainWindow : Window
 
         // Toggle Panel Visibility
         UcChatSidebar.Visibility = tabTag == "chats" ? Visibility.Visible : Visibility.Collapsed;
-        UcPromptsSidebar.Visibility = tabTag == "prompts" ? Visibility.Visible : Visibility.Collapsed;
+        UcPromptsSidebar.Visibility = (tabTag == "history" || tabTag == "prompts") ? Visibility.Visible : Visibility.Collapsed;
         UcFilesSidebar.Visibility = tabTag == "files" ? Visibility.Visible : Visibility.Collapsed;
         UcDocsSidebar.Visibility = tabTag == "docs" ? Visibility.Visible : Visibility.Collapsed;
         UcGitSidebar.Visibility = tabTag == "git" ? Visibility.Visible : Visibility.Collapsed;
         UcNotesSidebar.Visibility = tabTag == "notes" ? Visibility.Visible : Visibility.Collapsed;
 
-        if (tabTag == "prompts")
+        if (tabTag == "history")
         {
-            if (UcPromptsSidebar?.IsTemplatesMode == false)
-            {
-                UcPromptsSidebar?.ScrollToBottom();
-            }
+            UcPromptsSidebar?.SwitchToHistoryMode();
+            UcPromptsSidebar?.ScrollToBottom();
+        }
+        else if (tabTag == "prompts")
+        {
+            UcPromptsSidebar?.SwitchToTemplatesMode();
         }
 
         // Auto-close fullscreen overlays on tab change

@@ -280,7 +280,7 @@ public sealed partial class MainWindow : Window
                 Content = tooltipContent,
                 MaxWidth = 1200
             };
-            ToolTipService.SetToolTip(BtnCheckUpdate, tt);
+            Helpers.TooltipHelper.SetToolTip(BtnCheckUpdate, tooltipText);
         });
     }
 

@@ -62,6 +62,61 @@ public sealed class QuotaBucketInfo
     }
 }
 
+public enum QuotaAlertLevel
+{
+    Normal,
+    Warning,
+    Critical
+}
+
+public sealed class QuotaSnapshot
+{
+    public DateTime TimestampUtc { get; init; } = DateTime.UtcNow;
+    public double Gemini5hRemainingPercent { get; init; }
+    public double GeminiWeeklyRemainingPercent { get; init; }
+    public DateTimeOffset? Gemini5hResetUtc { get; init; }
+    public DateTimeOffset? GeminiWeeklyResetUtc { get; init; }
+}
+
+public sealed class QuotaBurnRateBucketAnalysis
+{
+    public string BucketId { get; init; } = "";
+    public string DisplayName { get; init; } = "";
+    public double CurrentPercent { get; init; }
+    public double BurnRatePercentPerHour { get; init; }
+    public double ShortTermBurnRatePercentPerHour { get; init; }
+    public double SessionBurnRatePercentPerHour { get; init; }
+    public double CycleAvgBurnRatePercentPerHour { get; init; }
+    public double LinearExpectedPercent { get; init; }
+    public double BudgetBufferPercent { get; init; }
+    public double CycleElapsedPercent { get; init; }
+    public TimeSpan CycleTotalDuration { get; init; }
+    public TimeSpan CycleElapsedTime { get; init; }
+    public bool IsHighWorkTolerated { get; init; }
+    public string HighWorkStatusText { get; init; } = "";
+    public TimeSpan? EstimatedRunway { get; init; }
+    public DateTimeOffset? EstimatedExhaustionUtc { get; init; }
+    public TimeSpan? TimeToReset { get; init; }
+    public DateTimeOffset? ResetTimeUtc { get; init; }
+    public double BurnUpRatio { get; init; }
+    public QuotaAlertLevel AlertLevel { get; init; } = QuotaAlertLevel.Normal;
+    public TimeSpan? DeficitTime { get; init; }
+    public double ConsumedPercentInWindow { get; init; }
+}
+
+public sealed class QuotaBurnRateAnalysis
+{
+    public QuotaAlertLevel OverallAlertLevel { get; init; } = QuotaAlertLevel.Normal;
+    public QuotaBurnRateBucketAnalysis? Weekly { get; init; }
+    public QuotaBurnRateBucketAnalysis? FiveHour { get; init; }
+    public int SampleCount { get; init; }
+    public TimeSpan ObservationWindow { get; init; }
+    public bool HasActiveConsumption { get; init; }
+    public bool IsHighWorkTolerated { get; init; }
+    public string WarningHeadline { get; init; } = "";
+    public string WarningDetails { get; init; } = "";
+}
+
 public sealed class AgyQuotaSummaryResult
 {
     public bool IsSuccess { get; init; }
@@ -72,6 +127,7 @@ public sealed class AgyQuotaSummaryResult
     public QuotaBucketInfo? ThirdPartyWeekly { get; init; }
     public DateTime RetrievedAtLocal { get; init; } = DateTime.Now;
     public string? ErrorMessage { get; init; }
+    public QuotaBurnRateAnalysis? BurnRateAnalysis { get; set; }
 
     public string HeaderBadgeText
     {
@@ -221,14 +277,24 @@ public sealed class AgyQuotaService
             {
                 var parsed = ParseQuotaResponse(jsonBody, email);
                 if (parsed.IsSuccess)
+                {
+                    RecordSnapshot(parsed);
+                    parsed.BurnRateAnalysis = AnalyzeBurnRate(parsed);
                     return parsed;
+                }
             }
 
             // Fallback: Query general cloudcode-pa endpoint if daily endpoint failed or returned no Gemini buckets
             var (fbStatus, fbBody) = await PostRetrieveQuotaAsync(FallbackCloudCodeBaseUrl, accessToken, _cachedProject, ct).ConfigureAwait(false);
             if (fbStatus == HttpStatusCode.OK && !string.IsNullOrWhiteSpace(fbBody))
             {
-                return ParseQuotaResponse(fbBody, email);
+                var fbParsed = ParseQuotaResponse(fbBody, email);
+                if (fbParsed.IsSuccess)
+                {
+                    RecordSnapshot(fbParsed);
+                    fbParsed.BurnRateAnalysis = AnalyzeBurnRate(fbParsed);
+                    return fbParsed;
+                }
             }
 
             return new AgyQuotaSummaryResult
@@ -534,5 +600,449 @@ public sealed class AgyQuotaService
                 email = emEl.GetString();
         }
         catch { }
+    }
+
+    private readonly List<QuotaSnapshot> _snapshots = new();
+    private readonly object _snapshotLock = new();
+    private bool _snapshotsLoadedFromDisk = false;
+
+    public QuotaBurnRateAnalysis? LastBurnRateAnalysis { get; private set; }
+
+    public static string FormatTimeSpanHuman(TimeSpan ts)
+    {
+        if (ts <= TimeSpan.Zero) return "0m";
+        if (ts.TotalDays >= 1.0)
+        {
+            return $"{(int)ts.TotalDays}d {ts.Hours}h";
+        }
+        if (ts.TotalHours >= 1.0)
+        {
+            return $"{(int)ts.TotalHours}h {ts.Minutes}m";
+        }
+        return $"{Math.Max(1, (int)ts.TotalMinutes)}m";
+    }
+
+    private void EnsureSnapshotsLoaded()
+    {
+        if (_snapshotsLoadedFromDisk) return;
+        lock (_snapshotLock)
+        {
+            if (_snapshotsLoadedFromDisk) return;
+            _snapshotsLoadedFromDisk = true;
+            try
+            {
+                string cacheFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy-cli-dashboard", "quota_history.json");
+                if (File.Exists(cacheFile))
+                {
+                    string json = File.ReadAllText(cacheFile);
+                    var list = JsonSerializer.Deserialize<List<QuotaSnapshot>>(json);
+                    if (list != null && list.Count > 0)
+                    {
+                        DateTime cutoff = DateTime.UtcNow.AddDays(-7.5);
+                        _snapshots.AddRange(list.Where(s => s.TimestampUtc >= cutoff));
+                    }
+                }
+            }
+            catch { }
+        }
+    }
+
+    private void SaveSnapshotsToDisk()
+    {
+        try
+        {
+            string cacheDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy-cli-dashboard");
+            Directory.CreateDirectory(cacheDir);
+            string cacheFile = Path.Combine(cacheDir, "quota_history.json");
+
+            List<QuotaSnapshot> copy;
+            lock (_snapshotLock)
+            {
+                copy = _snapshots.ToList();
+            }
+
+            string json = JsonSerializer.Serialize(copy);
+            File.WriteAllText(cacheFile, json);
+        }
+        catch { }
+    }
+
+    private void RecordSnapshot(AgyQuotaSummaryResult result)
+    {
+        if (!result.IsSuccess) return;
+
+        EnsureSnapshotsLoaded();
+
+        double g5 = result.Gemini5h?.RemainingPercent ?? 100.0;
+        double gw = result.GeminiWeekly?.RemainingPercent ?? 100.0;
+        var g5Reset = result.Gemini5h?.ResetTimeUtc;
+        var gwReset = result.GeminiWeekly?.ResetTimeUtc;
+
+        bool savedNeeded = false;
+        lock (_snapshotLock)
+        {
+            DateTime now = DateTime.UtcNow;
+            _snapshots.RemoveAll(s => (now - s.TimestampUtc).TotalDays > 7.5);
+
+            if (_snapshots.Count > 0)
+            {
+                var last = _snapshots[^1];
+                if ((now - last.TimestampUtc).TotalSeconds < 5.0 &&
+                    Math.Abs(last.Gemini5hRemainingPercent - g5) < 0.001 &&
+                    Math.Abs(last.GeminiWeeklyRemainingPercent - gw) < 0.001)
+                {
+                    return;
+                }
+            }
+
+            _snapshots.Add(new QuotaSnapshot
+            {
+                TimestampUtc = now,
+                Gemini5hRemainingPercent = g5,
+                GeminiWeeklyRemainingPercent = gw,
+                Gemini5hResetUtc = g5Reset,
+                GeminiWeeklyResetUtc = gwReset
+            });
+
+            // Langzeit-Kompaktierung: Letzte 4 Stunden in voller Auflösung behalten,
+            // ältere Datenpunkte auf maximal 1 Snapshot alle 15 Minuten ausdünnen (<= 400 Snapshots für 7 Tage).
+            if (_snapshots.Count > 400)
+            {
+                DateTime highResCutoff = now.AddHours(-4);
+                var highRes = _snapshots.Where(s => s.TimestampUtc >= highResCutoff).ToList();
+                var older = _snapshots.Where(s => s.TimestampUtc < highResCutoff).OrderBy(s => s.TimestampUtc).ToList();
+                var prunedOlder = new List<QuotaSnapshot>();
+                DateTime lastKept = DateTime.MinValue;
+                foreach (var snap in older)
+                {
+                    if ((snap.TimestampUtc - lastKept).TotalMinutes >= 15.0)
+                    {
+                        prunedOlder.Add(snap);
+                        lastKept = snap.TimestampUtc;
+                    }
+                }
+                _snapshots.Clear();
+                _snapshots.AddRange(prunedOlder);
+                _snapshots.AddRange(highRes);
+            }
+            savedNeeded = true;
+        }
+
+        if (savedNeeded)
+        {
+            Task.Run(SaveSnapshotsToDisk);
+        }
+    }
+
+    public QuotaBurnRateAnalysis AnalyzeBurnRate(AgyQuotaSummaryResult currentResult, TimeSpan? preferredWindow = null)
+    {
+        EnsureSnapshotsLoaded();
+        DateTime now = DateTime.UtcNow;
+        List<QuotaSnapshot> history;
+
+        lock (_snapshotLock)
+        {
+            history = _snapshots.OrderBy(s => s.TimestampUtc).ToList();
+        }
+
+        if (history.Count < 2)
+        {
+            var analysis = new QuotaBurnRateAnalysis
+            {
+                OverallAlertLevel = QuotaAlertLevel.Normal,
+                SampleCount = history.Count,
+                ObservationWindow = TimeSpan.Zero
+            };
+            LastBurnRateAnalysis = analysis;
+            return analysis;
+        }
+
+        var oldest = history[0];
+        var newest = history[^1];
+        TimeSpan actualWindow = newest.TimestampUtc - oldest.TimestampUtc;
+
+        var weeklyAnalysis = AnalyzeBucket(
+            bucketId: "gemini-weekly",
+            displayName: "Wochen-Limit",
+            currentPercent: currentResult.GeminiWeekly?.RemainingPercent ?? newest.GeminiWeeklyRemainingPercent,
+            resetTimeUtc: currentResult.GeminiWeekly?.ResetTimeUtc ?? newest.GeminiWeeklyResetUtc,
+            totalCycleDuration: TimeSpan.FromDays(7),
+            history: history);
+
+        var fiveHourAnalysis = AnalyzeBucket(
+            bucketId: "gemini-5h",
+            displayName: "5-Stunden-Limit",
+            currentPercent: currentResult.Gemini5h?.RemainingPercent ?? newest.Gemini5hRemainingPercent,
+            resetTimeUtc: currentResult.Gemini5h?.ResetTimeUtc ?? newest.Gemini5hResetUtc,
+            totalCycleDuration: TimeSpan.FromHours(5),
+            history: history);
+
+        QuotaAlertLevel overall = QuotaAlertLevel.Normal;
+        if (weeklyAnalysis.AlertLevel == QuotaAlertLevel.Critical || fiveHourAnalysis.AlertLevel == QuotaAlertLevel.Critical)
+        {
+            overall = QuotaAlertLevel.Critical;
+        }
+        else if (weeklyAnalysis.AlertLevel == QuotaAlertLevel.Warning || fiveHourAnalysis.AlertLevel == QuotaAlertLevel.Warning)
+        {
+            overall = QuotaAlertLevel.Warning;
+        }
+
+        bool active = weeklyAnalysis.BurnRatePercentPerHour > 0.05 || fiveHourAnalysis.BurnRatePercentPerHour > 0.05;
+        bool highWorkTolerated = (weeklyAnalysis.IsHighWorkTolerated || fiveHourAnalysis.IsHighWorkTolerated) && overall == QuotaAlertLevel.Normal;
+
+        string headline = "";
+        string details = "";
+
+        if (overall == QuotaAlertLevel.Critical)
+        {
+            var worst = weeklyAnalysis.AlertLevel == QuotaAlertLevel.Critical ? weeklyAnalysis : fiveHourAnalysis;
+            headline = $"KOLLISIONSKURS: {worst.DisplayName} erschöpft vor Reset!";
+            string runwayStr = worst.EstimatedRunway.HasValue ? FormatTimeSpanHuman(worst.EstimatedRunway.Value) : "k. A.";
+            string deficitStr = worst.DeficitTime.HasValue ? FormatTimeSpanHuman(worst.DeficitTime.Value) : "k. A.";
+            details = $"Tempo: -{worst.BurnRatePercentPerHour:0.0}%/h · Reichweite: noch ~{runwayStr} · Kollaps {deficitStr} vor Reset!";
+        }
+        else if (overall == QuotaAlertLevel.Warning)
+        {
+            var worst = weeklyAnalysis.AlertLevel == QuotaAlertLevel.Warning ? weeklyAnalysis : fiveHourAnalysis;
+            headline = $"WARNUNG: {worst.DisplayName} läuft knapp bis zum Reset.";
+            string runwayStr = worst.EstimatedRunway.HasValue ? FormatTimeSpanHuman(worst.EstimatedRunway.Value) : "k. A.";
+            string reason = !string.IsNullOrEmpty(worst.HighWorkStatusText) ? $" · {worst.HighWorkStatusText}" : " (Puffer fast erschöpft)";
+            details = $"Tempo: -{worst.BurnRatePercentPerHour:0.0}%/h · Reichweite: noch ~{runwayStr}{reason}";
+        }
+        else if (highWorkTolerated)
+        {
+            var hw = weeklyAnalysis.IsHighWorkTolerated ? weeklyAnalysis : fiveHourAnalysis;
+            headline = "High-Work-Phase: Kontingent-Puffer komfortabel";
+            string wRunway = hw.EstimatedRunway.HasValue ? $" · Reichweite: ~{FormatTimeSpanHuman(hw.EstimatedRunway.Value)}" : "";
+            details = $"Sprint: -{hw.ShortTermBurnRatePercentPerHour:0.0}%/h · Session: -{hw.SessionBurnRatePercentPerHour:0.0}%/h · Polster: +{hw.BudgetBufferPercent:0.0}% (nachhaltig bis Reset){wRunway}";
+        }
+        else if (active)
+        {
+            var w = weeklyAnalysis.BurnRatePercentPerHour > 0.05 ? weeklyAnalysis : fiveHourAnalysis;
+            string runwayStr = w.EstimatedRunway.HasValue ? $" · Reichweite: ~{FormatTimeSpanHuman(w.EstimatedRunway.Value)}" : "";
+            details = $"Verbrauchstempo: -{w.BurnRatePercentPerHour:0.0}%/h{runwayStr} · Nachhaltig bis Reset (Polster: +{w.BudgetBufferPercent:0.0}%)";
+        }
+
+        var res = new QuotaBurnRateAnalysis
+        {
+            OverallAlertLevel = overall,
+            Weekly = weeklyAnalysis,
+            FiveHour = fiveHourAnalysis,
+            SampleCount = history.Count,
+            ObservationWindow = actualWindow,
+            HasActiveConsumption = active,
+            IsHighWorkTolerated = highWorkTolerated,
+            WarningHeadline = headline,
+            WarningDetails = details
+        };
+
+        LastBurnRateAnalysis = res;
+        return res;
+    }
+
+    private static QuotaBurnRateBucketAnalysis AnalyzeBucket(
+        string bucketId,
+        string displayName,
+        double currentPercent,
+        DateTimeOffset? resetTimeUtc,
+        TimeSpan totalCycleDuration,
+        List<QuotaSnapshot> history)
+    {
+        DateTime now = DateTime.UtcNow;
+        TimeSpan? timeToReset = null;
+        if (resetTimeUtc.HasValue)
+        {
+            var diff = resetTimeUtc.Value - DateTimeOffset.UtcNow;
+            timeToReset = diff > TimeSpan.Zero ? diff : TimeSpan.Zero;
+        }
+
+        // 1. Cycle & Glide-Path Calculations (Gesamter Zeitraum)
+        TimeSpan elapsed = TimeSpan.Zero;
+        double elapsedHours = 0.5;
+        double linearExpected = currentPercent;
+        double bufferDelta = 0.0;
+        double cycleElapsedPct = 0.0;
+
+        if (timeToReset.HasValue && totalCycleDuration.TotalHours > 0)
+        {
+            double remHours = Math.Clamp(timeToReset.Value.TotalHours, 0.0, totalCycleDuration.TotalHours);
+            elapsed = totalCycleDuration - TimeSpan.FromHours(remHours);
+            if (elapsed < TimeSpan.FromMinutes(15)) elapsed = TimeSpan.FromMinutes(15);
+            elapsedHours = elapsed.TotalHours;
+
+            cycleElapsedPct = Math.Clamp((elapsedHours / totalCycleDuration.TotalHours) * 100.0, 0.0, 100.0);
+            linearExpected = Math.Clamp((remHours / totalCycleDuration.TotalHours) * 100.0, 0.0, 100.0);
+            bufferDelta = currentPercent - linearExpected;
+        }
+
+        double totalCycleConsumed = Math.Max(0.0, 100.0 - currentPercent);
+        double cycleAvgBurnRate = elapsedHours > 0 ? totalCycleConsumed / elapsedHours : 0.0;
+
+        // 2. Short-term Sprint Rate (letzte 20-30 Min)
+        DateTime shortCutoff = now.AddMinutes(-25);
+        var shortSnapshots = history.Where(s => s.TimestampUtc >= shortCutoff).OrderBy(s => s.TimestampUtc).ToList();
+        double shortOldestPercent = currentPercent;
+        double shortWindowHours = 0.0;
+        if (shortSnapshots.Count > 0)
+        {
+            var sOld = shortSnapshots[0];
+            shortOldestPercent = (bucketId == "gemini-5h") ? sOld.Gemini5hRemainingPercent : sOld.GeminiWeeklyRemainingPercent;
+            shortWindowHours = (now - sOld.TimestampUtc).TotalHours;
+        }
+        double shortConsumed = Math.Max(0.0, shortOldestPercent - currentPercent);
+        double shortBurnRate = (shortConsumed > 0.02 && shortWindowHours > 0.05) ? shortConsumed / shortWindowHours : 0.0;
+
+        // 3. Session Rate (letzte 2-3 Stunden)
+        DateTime sessionCutoff = now.AddHours(-2.5);
+        var sessionSnapshots = history.Where(s => s.TimestampUtc >= sessionCutoff).OrderBy(s => s.TimestampUtc).ToList();
+        double sessionOldestPercent = shortOldestPercent;
+        double sessionWindowHours = shortWindowHours;
+        if (sessionSnapshots.Count > 0)
+        {
+            var sesOld = sessionSnapshots[0];
+            sessionOldestPercent = (bucketId == "gemini-5h") ? sesOld.Gemini5hRemainingPercent : sesOld.GeminiWeeklyRemainingPercent;
+            sessionWindowHours = (now - sesOld.TimestampUtc).TotalHours;
+        }
+        double sessionConsumed = Math.Max(0.0, sessionOldestPercent - currentPercent);
+        double sessionBurnRate = (sessionConsumed > 0.02 && sessionWindowHours > 0.2) ? sessionConsumed / sessionWindowHours : shortBurnRate;
+
+        // 4. Primary Burn Rate & Runway
+        double displayBurnRate = shortBurnRate > 0.05 ? shortBurnRate : sessionBurnRate;
+
+        TimeSpan? runway = null;
+        DateTimeOffset? exhaustionUtc = null;
+        TimeSpan? deficit = null;
+        double ratio = 0.0;
+        QuotaAlertLevel level = QuotaAlertLevel.Normal;
+        bool isHighWorkTolerated = false;
+        string highWorkStatus = "";
+
+        bool isWeekly = (bucketId == "gemini-weekly");
+
+        if (displayBurnRate > 0.05)
+        {
+            double runwayHours = currentPercent / displayBurnRate;
+            runway = TimeSpan.FromHours(runwayHours);
+            exhaustionUtc = DateTimeOffset.UtcNow + runway.Value;
+
+            if (timeToReset.HasValue && timeToReset.Value > TimeSpan.Zero && resetTimeUtc.HasValue)
+            {
+                ratio = timeToReset.Value.TotalHours / runwayHours;
+                if (exhaustionUtc < resetTimeUtc.Value)
+                {
+                    deficit = resetTimeUtc.Value - exhaustionUtc.Value;
+                }
+            }
+        }
+
+        // 5. Intelligent Multi-Tier Evaluation: High-Work Tolerance vs. True Collisions
+        if (isWeekly)
+        {
+            double hoursToExhaustBuffer = (shortBurnRate > 0.1 && bufferDelta > 0) ? (bufferDelta / shortBurnRate) : 999.0;
+
+            // Fall A: Komfortables Kontingent-Polster (deutlich vor linearem Soll-Pfad)
+            if (bufferDelta >= 5.0 && currentPercent >= 30.0)
+            {
+                if (hoursToExhaustBuffer >= 2.5 && sessionConsumed < 18.0)
+                {
+                    isHighWorkTolerated = true;
+                    level = QuotaAlertLevel.Normal;
+                    highWorkStatus = $"🔥 High-Work toleriert · Polster: +{bufferDelta:0.0}%";
+                }
+                else if (hoursToExhaustBuffer < 2.5)
+                {
+                    level = QuotaAlertLevel.Warning;
+                    highWorkStatus = $"⚠️ Puffer schmilzt rasch durch High-Work (~{hoursToExhaustBuffer:0.1}h bis Soll)";
+                }
+            }
+            else if (bufferDelta > 0.0 && bufferDelta < 5.0)
+            {
+                // Dünner Puffer: moderate Sprints erlaubt, scharfe Warnung bei Dauerfeuer
+                if (shortBurnRate > 1.8 || (ratio > 1.2 && currentPercent < 35.0))
+                {
+                    level = QuotaAlertLevel.Warning;
+                    highWorkStatus = "⚠️ Dünner Kontingent-Puffer bei aktiver Inferenz";
+                }
+            }
+            else // bufferDelta <= 0 (im Rückstand / negatives Polster)
+            {
+                double sustainableRate = timeToReset.HasValue && timeToReset.Value.TotalHours > 0 ? (currentPercent / timeToReset.Value.TotalHours) : 0.0;
+                if (displayBurnRate > sustainableRate * 1.15 && shortConsumed >= 0.5)
+                {
+                    if (ratio > 1.4 && currentPercent < 35.0)
+                    {
+                        level = QuotaAlertLevel.Critical;
+                    }
+                    else if (ratio > 1.05)
+                    {
+                        level = QuotaAlertLevel.Warning;
+                    }
+                }
+            }
+
+            // Sicherheits-Leitplanke bei absolut niedrigem Restbudget
+            if (currentPercent < 15.0 && displayBurnRate > 0.05 && ratio > 1.0)
+            {
+                level = QuotaAlertLevel.Critical;
+            }
+        }
+        else
+        {
+            // 5-STUNDEN-LIMIT (5h Kurzzyklus)
+            if (currentPercent >= 70.0 && timeToReset.HasValue && timeToReset.Value <= TimeSpan.FromHours(2.5))
+            {
+                isHighWorkTolerated = true;
+                level = QuotaAlertLevel.Normal;
+                highWorkStatus = "🔥 5h-Sprint toleriert (Reset steht bevor)";
+            }
+            else if (currentPercent >= 45.0 && timeToReset.HasValue && timeToReset.Value <= TimeSpan.FromHours(1.2))
+            {
+                isHighWorkTolerated = true;
+                level = QuotaAlertLevel.Normal;
+                highWorkStatus = "🔥 5h-Sprint toleriert (Reset < 1.2h)";
+            }
+            else if (displayBurnRate > 0.05 && ratio > 1.0)
+            {
+                if (currentPercent < 30.0 || (deficit.HasValue && deficit.Value > TimeSpan.FromMinutes(40)))
+                {
+                    level = QuotaAlertLevel.Critical;
+                }
+                else if (deficit.HasValue && deficit.Value > TimeSpan.FromMinutes(15))
+                {
+                    level = QuotaAlertLevel.Warning;
+                }
+            }
+
+            if (currentPercent < 15.0 && displayBurnRate > 0.05 && ratio > 1.0)
+            {
+                level = QuotaAlertLevel.Critical;
+            }
+        }
+
+        return new QuotaBurnRateBucketAnalysis
+        {
+            BucketId = bucketId,
+            DisplayName = displayName,
+            CurrentPercent = currentPercent,
+            BurnRatePercentPerHour = displayBurnRate,
+            ShortTermBurnRatePercentPerHour = shortBurnRate,
+            SessionBurnRatePercentPerHour = sessionBurnRate,
+            CycleAvgBurnRatePercentPerHour = cycleAvgBurnRate,
+            LinearExpectedPercent = linearExpected,
+            BudgetBufferPercent = bufferDelta,
+            CycleElapsedPercent = cycleElapsedPct,
+            CycleTotalDuration = totalCycleDuration,
+            CycleElapsedTime = elapsed,
+            IsHighWorkTolerated = isHighWorkTolerated,
+            HighWorkStatusText = highWorkStatus,
+            EstimatedRunway = runway,
+            EstimatedExhaustionUtc = exhaustionUtc,
+            TimeToReset = timeToReset,
+            ResetTimeUtc = resetTimeUtc,
+            BurnUpRatio = ratio,
+            AlertLevel = level,
+            DeficitTime = deficit,
+            ConsumedPercentInWindow = shortConsumed
+        };
     }
 }

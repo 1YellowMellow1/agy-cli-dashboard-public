@@ -150,7 +150,23 @@ public sealed partial class MainWindow : Window
                             }
                         }
 
-                        if (!string.IsNullOrEmpty(realTitle) && matchingSession.Title != realTitle)
+                        bool isGoogleChatSession = matchingSession.IsTicketSession || (!string.IsNullOrEmpty(matchingSession.Title) && matchingSession.Title.Contains("Google Chat", StringComparison.OrdinalIgnoreCase));
+                        if (isGoogleChatSession)
+                        {
+                            if (!matchingSession.Title.StartsWith("Google Chat"))
+                            {
+                                matchingSession.Title = $"Google Chat ({DateTime.Now:dd.MM.yyyy, HH:mm})";
+                            }
+                            lock (_allMasterChats)
+                            {
+                                var mc = _allMasterChats.FirstOrDefault(c => string.Equals(c.Id, convId, StringComparison.OrdinalIgnoreCase));
+                                if (mc != null && mc.Title != matchingSession.Title)
+                                {
+                                    mc.Title = matchingSession.Title;
+                                }
+                            }
+                        }
+                        else if (!string.IsNullOrEmpty(realTitle) && matchingSession.Title != realTitle)
                         {
                             matchingSession.Title = realTitle;
                             RenderWorkspaceTabs();
@@ -161,10 +177,11 @@ public sealed partial class MainWindow : Window
                             RenderWorkspaceTabs();
                         }
 
-                        if (string.Equals(_uiStates.LastActiveTab, "prompts", StringComparison.OrdinalIgnoreCase))
-                        {
-                            UpdatePromptsTab();
-                        }
+                        if (string.Equals(_uiStates.LastActiveTab, "history", StringComparison.OrdinalIgnoreCase) ||
+                        (string.Equals(_uiStates.LastActiveTab, "prompts", StringComparison.OrdinalIgnoreCase) && UcPromptsSidebar?.IsTemplatesMode == false))
+                    {
+                        UpdatePromptsTab();
+                    }
                         return;
                     }
 
@@ -263,7 +280,23 @@ public sealed partial class MainWindow : Window
                             }
                         }
 
-                        if (!string.IsNullOrEmpty(realTitle) && unlinkedSession.Title != realTitle)
+                        bool isGoogleChatSession = unlinkedSession.IsTicketSession || (!string.IsNullOrEmpty(unlinkedSession.Title) && unlinkedSession.Title.Contains("Google Chat", StringComparison.OrdinalIgnoreCase));
+                        if (isGoogleChatSession)
+                        {
+                            if (!unlinkedSession.Title.StartsWith("Google Chat"))
+                            {
+                                unlinkedSession.Title = $"Google Chat ({DateTime.Now:dd.MM.yyyy, HH:mm})";
+                            }
+                            lock (_allMasterChats)
+                            {
+                                var mc = _allMasterChats.FirstOrDefault(c => string.Equals(c.Id, convId, StringComparison.OrdinalIgnoreCase));
+                                if (mc != null && mc.Title != unlinkedSession.Title)
+                                {
+                                    mc.Title = unlinkedSession.Title;
+                                }
+                            }
+                        }
+                        else if (!string.IsNullOrEmpty(realTitle) && unlinkedSession.Title != realTitle)
                         {
                             unlinkedSession.Title = realTitle;
                         }
@@ -283,7 +316,8 @@ public sealed partial class MainWindow : Window
                         TelemetryLogger.Log($"[BrainSync] Notice: Transcript change for convId '{convId}' (Project: '{normChatProjDir}', CreatedAt: {transcriptTimeUtc:O}, Activity: {activityTimeUtc:O}) not linked to any tab (no matching unlinked session found).");
                     }
 
-                    if (string.Equals(_uiStates.LastActiveTab, "prompts", StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(_uiStates.LastActiveTab, "history", StringComparison.OrdinalIgnoreCase) ||
+                        (string.Equals(_uiStates.LastActiveTab, "prompts", StringComparison.OrdinalIgnoreCase) && UcPromptsSidebar?.IsTemplatesMode == false))
                     {
                         UpdatePromptsTab();
                     }
