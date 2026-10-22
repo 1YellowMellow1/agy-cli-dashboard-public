@@ -862,6 +862,7 @@ public sealed partial class MainWindow : Window
                 // Vollbild-Verwandlung: HWND-Terminal ausblenden, Editor auf volle 100% Breite
                 foreach (var ts in _terminalSessions)
                 {
+                    if (ts.Control == null) continue;
                     ts.Control.Visibility = Visibility.Collapsed;
                     ts.Control.Width = 0;
                     ts.Control.Height = 0;
@@ -923,6 +924,8 @@ public sealed partial class MainWindow : Window
                 {
                     if (ts.Id == activeSession.Id)
                     {
+                        EnsureTerminalControlInitialized(ts);
+                        if (ts.Control == null) continue;
                         ts.Control.Visibility = Visibility.Visible;
                         ts.Control.Width = double.NaN;
                         ts.Control.Height = double.NaN;
@@ -931,7 +934,8 @@ public sealed partial class MainWindow : Window
                     }
                     else
                     {
-                        ts.Control.Visibility = Visibility.Collapsed;
+                        if (ts.Control == null) continue;
+                    ts.Control.Visibility = Visibility.Collapsed;
                         ts.Control.Width = 0;
                         ts.Control.Height = 0;
                     }

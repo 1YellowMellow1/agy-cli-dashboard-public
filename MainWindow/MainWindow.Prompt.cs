@@ -2308,12 +2308,12 @@ public sealed partial class MainWindow : Window
             if (maxTokens <= 0) maxTokens = 1048576.0;
             double rawRatio = totalTokens / maxTokens;
             double ratio = (double.IsNaN(rawRatio) || double.IsInfinity(rawRatio)) ? 0.0 : Math.Clamp(rawRatio, 0.0, 1.0);
-            double barRatio = Helpers.TranscriptTokenEstimator.CalculateZoneCalibratedBarRatio(totalTokens, maxTokens, greenThreshold, yellowThreshold);
+
             
             double containerHeight = TokenPeakMeterContainer.ActualHeight;
             if (containerHeight <= 0) containerHeight = 600;
 
-            double targetHeight = Math.Max(4, barRatio * containerHeight);
+            double targetHeight = Math.Max(4, ratio * containerHeight);
             if (double.IsNaN(targetHeight) || double.IsInfinity(targetHeight)) targetHeight = 4;
             TokenPeakMeterActiveBar.Height = targetHeight;
 
@@ -2961,9 +2961,8 @@ public sealed partial class MainWindow : Window
 
                 bool isLongPress = elapsedMs >= 600 || _isLongPressThresholdReached;
                 StopLongPressTimer();
-                string? ecoSlug = _currentRecommendedModelSlug;
                 HideOneClickGoBar();
-                SendPromptToTerminal(isLongPress, oneShotModelId: ecoSlug);
+                SendPromptToTerminal(isLongPress);
             }
         }
     }

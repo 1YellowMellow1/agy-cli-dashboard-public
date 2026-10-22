@@ -43,6 +43,7 @@ public sealed partial class MainWindow : Window
         _isRestoringSessions = true;
         try
         {
+            var primarySavedSession = _uiStates.OpenSessions.FirstOrDefault(s => s.IsActive || (!string.IsNullOrEmpty(_uiStates.LastActiveConversationId) && string.Equals(s.ConversationId, _uiStates.LastActiveConversationId, StringComparison.OrdinalIgnoreCase))) ?? _uiStates.OpenSessions.FirstOrDefault();
             foreach (var savedState in _uiStates.OpenSessions)
             {
                 if (string.IsNullOrWhiteSpace(savedState.ConversationId)) continue;
@@ -104,7 +105,9 @@ public sealed partial class MainWindow : Window
                         title = $"\U0001F680 {title}";
                     }
 
-                    var session = CreateNewTerminalSession(title, savedState.ConversationId, customCmd, projectName: projName, projectPath: projPath);
+                    bool isTargetActive = (savedState == primarySavedSession);
+                    bool isLazy = !isTargetActive;
+                    var session = CreateNewTerminalSession(title, savedState.ConversationId, customCmd, projectName: projName, projectPath: projPath, isLazy: isLazy);
                     session.ConversationId = savedState.ConversationId;
                     session.AgentType = agentType;
                     session.IsUsed = true;
@@ -118,7 +121,7 @@ public sealed partial class MainWindow : Window
 
                     restoredCount++;
 
-                    if (savedState.IsActive || string.Equals(savedState.ConversationId, _uiStates.LastActiveConversationId, StringComparison.OrdinalIgnoreCase))
+                    if (isTargetActive)
                     {
                         activeSessionIdToFocus = session.Id;
                     }
@@ -151,12 +154,12 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private TerminalTabSession CreateNewTerminalSession(string title, string? conversationId = null, string? customStartupCommand = null, string? projectName = null, string? projectPath = null)
+    private TerminalTabSession CreateNewTerminalSession(string title, string? conversationId = null, string? customStartupCommand = null, string? projectName = null, string? projectPath = null, bool isLazy = false)
     {
-        return CreateTerminalSessionInternal(title, conversationId, customStartupCommand, projectName, projectPath);
+        return CreateTerminalSessionInternal(title, conversationId, customStartupCommand, projectName, projectPath, isLazy);
     }
 
-    private TerminalTabSession CreateTerminalSessionInternal(string title, string? conversationId, string? customStartupCommand, string? projectName, string? projectPath)
+    private TerminalTabSession CreateTerminalSessionInternal(string title, string? conversationId, string? customStartupCommand, string? projectName, string? projectPath, bool isLazy = false)
     {
         TelemetryLogger.Log($"[Terminal Trace] Creating terminal session: '{title}', ConvId: '{conversationId}', Custom: {customStartupCommand != null}");
 
@@ -282,10 +285,91 @@ public sealed partial class MainWindow : Window
             }
         }
 
-        // AGY CLI ConPTY Umgebungsvariablen setzen (Go erwartet "true" bzw. bei Inaktivität gar keine Variable/null)
+        bool autoReflexion = GetProjectAutoReflexionDefault(sessionProjName);
+        if (!string.IsNullOrEmpty(conversationId))
+        {
+            autoReflexion = LoadChatAutoReflexion(conversationId, sessionProjName);
+        }
+
+        var session = new TerminalTabSession
+        {
+            Id = sessionId,
+            Title = title,
+            Control = null,
+            StartupCommandLine = startupCmd,
+            CustomStartupCommand = customStartupCommand,
+            ConversationId = conversationId,
+            AgentType = customStartupCommand != null && customStartupCommand.Contains("claw") ? "clawcode" : "agy",
+            ProjectName = sessionProjName,
+            ProjectPath = sessionProjPath,
+            IsUsed = !string.IsNullOrEmpty(conversationId) || customStartupCommand != null,
+            HasPromptBeenDispatched = !string.IsNullOrEmpty(conversationId) || customStartupCommand != null,
+            IsAutoReflexionEnabled = autoReflexion,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        _terminalSessions.Add(session);
+
+        if (!isLazy)
+        {
+            InitializeTerminalControlForSession(session);
+        }
+        else
+        {
+            TelemetryLogger.Log($"[Terminal Lazy Restore] Tab placeholder created for session {sessionId} ('{title}', conv: '{conversationId}'). ConPTY process deferred until activated.");
+        }
+
+        _ = RefreshCliVersionDisplayAsync(forceRemoteCheck: false);
+
+        return session;
+    }
+
+    private void EnsureTerminalControlInitialized(TerminalTabSession? session)
+    {
+        if (session == null || session.Control != null) return;
+        InitializeTerminalControlForSession(session);
+    }
+
+    private void InitializeTerminalControlForSession(TerminalTabSession session)
+    {
+        if (session == null || session.Control != null) return;
+
+        string startupCmd = session.StartupCommandLine ?? string.Empty;
+        if (string.IsNullOrEmpty(startupCmd))
+        {
+            string baseFolder = !string.IsNullOrWhiteSpace(_projectSettings?.BaseFolder) ? _projectSettings.BaseFolder : ProjectSettingsData.GetDefaultBaseFolder();
+            bool isGlobalProj = string.IsNullOrWhiteSpace(session.ProjectName) || session.ProjectName.Contains("Global", StringComparison.OrdinalIgnoreCase) || session.ProjectName.Equals("all", StringComparison.OrdinalIgnoreCase) || session.ProjectName.Equals("Globaler Fokus", StringComparison.OrdinalIgnoreCase);
+
+            if (!string.IsNullOrEmpty(session.CustomStartupCommand))
+            {
+                startupCmd = session.CustomStartupCommand;
+            }
+            else
+            {
+                string agyCmd = string.IsNullOrEmpty(session.ConversationId) ? "agy" : $"agy --conversation {session.ConversationId}";
+                if (!isGlobalProj && !string.IsNullOrEmpty(session.ProjectPath) && Directory.Exists(session.ProjectPath))
+                {
+                    startupCmd = $"cmd.exe /k chcp 65001 >nul & cd /d \"{session.ProjectPath}\" & cls & {agyCmd}";
+                }
+                else
+                {
+                    if (Directory.Exists(baseFolder))
+                        startupCmd = $"cmd.exe /k chcp 65001 >nul & cd /d \"{baseFolder}\" & cls & {agyCmd}";
+                    else
+                        startupCmd = $"cmd.exe /k chcp 65001 >nul & cls & {agyCmd}";
+                }
+            }
+            session.StartupCommandLine = startupCmd;
+        }
+
+        TelemetryLogger.Log($"[Terminal Lazy Init] Spawning ConPTY process for session {session.Id} ('{session.Title}') - Cmd: {startupCmd}");
+
+        // AGY CLI ConPTY Umgebungsvariablen setzen (Go erwartet \"true\" bzw. bei Inaktivität gar keine Variable/null)
         Environment.SetEnvironmentVariable("AGY_CLI_DISABLE_LATEX", _projectSettings?.DisableCliLatexRendering == true ? "true" : null);
         Environment.SetEnvironmentVariable("AGY_CLI_HIDE_LOGO", _projectSettings?.HideCliLogo == true ? "true" : null);
         Environment.SetEnvironmentVariable("AGY_CLI_HIDE_ACCOUNT_INFO", _projectSettings?.HideCliAccountInfo == true ? "true" : null);
+
+        bool isCurrentlyActive = (session.Id == _activeTerminalId);
 
         var termControl = new EasyWindowsTerminalControl.EasyTerminalControl
         {
@@ -296,12 +380,10 @@ public sealed partial class MainWindow : Window
             LogConPTYOutput = true,
             FontSizeWhenSettingTheme = _fontSize,
             FontFamilyWhenSettingTheme = new FontFamily("Consolas"),
-            Visibility = Visibility.Visible,
-            Width = double.NaN,
-            Height = double.NaN
+            Visibility = isCurrentlyActive ? Visibility.Visible : Visibility.Collapsed,
+            Width = isCurrentlyActive ? double.NaN : 0,
+            Height = isCurrentlyActive ? double.NaN : 0
         };
-
-        TerminalTabSession? sessionRef = null;
 
         termControl.PreviewKeyDown += (s, e) =>
         {
@@ -317,10 +399,7 @@ public sealed partial class MainWindow : Window
 
             if (e.Key == VirtualKey.Escape)
             {
-                if (sessionRef != null)
-                {
-                    SetTerminalWorkingState(sessionRef.Id, false, forceReset: true);
-                }
+                SetTerminalWorkingState(session.Id, false, forceReset: true);
             }
             else if (isCtrlDown && (e.Key == VirtualKey.C || e.Key == VirtualKey.Insert))
             {
@@ -331,25 +410,19 @@ public sealed partial class MainWindow : Window
                 else
                 {
                     // Kein Text markiert -> STRG+C dient dem Abbruch des laufenden Vorgangs
-                    if (sessionRef != null)
-                    {
-                        SetTerminalWorkingState(sessionRef.Id, false, forceReset: true);
-                    }
+                    SetTerminalWorkingState(session.Id, false, forceReset: true);
                 }
             }
             else if (e.Key != VirtualKey.Control && e.Key != VirtualKey.Shift && e.Key != VirtualKey.Menu && e.Key != VirtualKey.CapitalLock)
             {
-                if (sessionRef != null)
+                session.IsUsed = true;
+                if (e.Key == VirtualKey.Enter)
                 {
-                    sessionRef.IsUsed = true;
-                    if (e.Key == VirtualKey.Enter)
-                    {
-                        MarkTerminalPromptDispatched(sessionRef);
-                    }
-                    if (sessionRef.Id == _initialTerminalId)
-                    {
-                        _initialTerminalId = null;
-                    }
+                    MarkTerminalPromptDispatched(session);
+                }
+                if (session.Id == _initialTerminalId)
+                {
+                    _initialTerminalId = null;
                 }
             }
         };
@@ -377,7 +450,7 @@ public sealed partial class MainWindow : Window
                     {
                         var targetObj = (object)innerTerminal;
                         var events = targetObj.GetType().GetEvents(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
-                        
+
                         TelemetryLogger.Log($"[Terminal Events] Found {events.Length} events on innerTerminal: {string.Join(", ", events.Select(ev => ev.Name))}");
 
                         foreach (var openUrlEvt in events.Where(ev => ev.Name.IndexOf("Url", StringComparison.OrdinalIgnoreCase) >= 0 || 
@@ -426,12 +499,12 @@ public sealed partial class MainWindow : Window
                                         var lambda = System.Linq.Expressions.Expression.Lambda(openUrlEvt.EventHandlerType, callExpr, paramExprs);
                                         var compiledLambda = lambda.Compile();
                                         openUrlEvt.AddEventHandler(targetObj, compiledLambda);
-                                        
-                                        if (!_terminalEventUnsubscribers.ContainsKey(sessionId))
+
+                                        if (!_terminalEventUnsubscribers.ContainsKey(session.Id))
                                         {
-                                            _terminalEventUnsubscribers[sessionId] = new List<Action>();
+                                            _terminalEventUnsubscribers[session.Id] = new List<Action>();
                                         }
-                                        _terminalEventUnsubscribers[sessionId].Add(() => openUrlEvt.RemoveEventHandler(targetObj, compiledLambda));
+                                        _terminalEventUnsubscribers[session.Id].Add(() => openUrlEvt.RemoveEventHandler(targetObj, compiledLambda));
                                     }
                                 }
                             }
@@ -451,13 +524,10 @@ public sealed partial class MainWindow : Window
                                     var paramExprs = parameters.Select(p => System.Linq.Expressions.Expression.Parameter(p.ParameterType, p.Name)).ToArray();
                                     Action<object, object> onTerminalActivity = (sObj, aObj) =>
                                     {
-                                        if (sessionRef != null)
+                                        session.IsUsed = true;
+                                        if (session.Id == _initialTerminalId)
                                         {
-                                            sessionRef.IsUsed = true;
-                                            if (sessionRef.Id == _initialTerminalId)
-                                            {
-                                                _initialTerminalId = null;
-                                            }
+                                            _initialTerminalId = null;
                                         }
                                     };
 
@@ -472,11 +542,11 @@ public sealed partial class MainWindow : Window
                                     var compiledLambda = lambda.Compile();
                                     inputEvt.AddEventHandler(targetObj, compiledLambda);
 
-                                    if (!_terminalEventUnsubscribers.ContainsKey(sessionId))
+                                    if (!_terminalEventUnsubscribers.ContainsKey(session.Id))
                                     {
-                                        _terminalEventUnsubscribers[sessionId] = new List<Action>();
+                                        _terminalEventUnsubscribers[session.Id] = new List<Action>();
                                     }
-                                    _terminalEventUnsubscribers[sessionId].Add(() => inputEvt.RemoveEventHandler(targetObj, compiledLambda));
+                                    _terminalEventUnsubscribers[session.Id].Add(() => inputEvt.RemoveEventHandler(targetObj, compiledLambda));
                                 }
                             }
                         }
@@ -492,38 +562,12 @@ public sealed partial class MainWindow : Window
         };
         ApplyFontSizeAndFamily(termControl, _fontSize);
 
-        bool autoReflexion = GetProjectAutoReflexionDefault(sessionProjName);
-        if (!string.IsNullOrEmpty(conversationId))
-        {
-            autoReflexion = LoadChatAutoReflexion(conversationId, sessionProjName);
-        }
-
-        var session = new TerminalTabSession
-        {
-            Id = sessionId,
-            Title = title,
-            Control = termControl,
-            ConversationId = conversationId,
-            AgentType = customStartupCommand != null && customStartupCommand.Contains("claw") ? "clawcode" : "agy",
-            ProjectName = sessionProjName,
-            ProjectPath = sessionProjPath,
-            IsUsed = !string.IsNullOrEmpty(conversationId) || customStartupCommand != null,
-            HasPromptBeenDispatched = !string.IsNullOrEmpty(conversationId) || customStartupCommand != null,
-            IsAutoReflexionEnabled = autoReflexion,
-            CreatedAt = DateTime.UtcNow
-        };
-        sessionRef = session;
-
-        _terminalSessions.Add(session);
+        session.Control = termControl;
 
         if (TerminalContainer != null)
         {
             TerminalContainer.Children.Add(termControl);
         }
-
-        _ = RefreshCliVersionDisplayAsync(forceRemoteCheck: false);
-
-        return session;
     }
 
     private bool TryCopyTerminalSelection(EasyWindowsTerminalControl.EasyTerminalControl termControl)
@@ -1837,6 +1881,8 @@ public sealed partial class MainWindow : Window
         {
             if (ts.Id == _activeTerminalId && !isDocView)
             {
+                EnsureTerminalControlInitialized(ts);
+                if (ts.Control == null) continue;
                 ts.Control.Visibility = Visibility.Visible;
                 ts.Control.Width = double.NaN;
                 ts.Control.Height = double.NaN;
@@ -1845,7 +1891,9 @@ public sealed partial class MainWindow : Window
             }
             else
             {
-                ts.Control.Visibility = Visibility.Collapsed;
+                if (ts.Control == null) continue;
+                if (ts.Control == null) continue;
+            ts.Control.Visibility = Visibility.Collapsed;
                 ts.Control.Width = 0;
                 ts.Control.Height = 0;
             }
@@ -1892,14 +1940,14 @@ public sealed partial class MainWindow : Window
                     UpdateStatusBadges(immediate: true);
                 }
 
-                Helpers.TerminalBufferManager.EnforceBufferLimit(activeSession.Control);
+                if (activeSession?.Control != null) Helpers.TerminalBufferManager.EnforceBufferLimit(activeSession.Control);
                 try
                 {
                     TxtChatInput?.Focus(FocusState.Programmatic);
                 }
                 catch { }
 
-                if (!string.IsNullOrEmpty(activeSession.ConversationId))
+                if (activeSession != null && !string.IsNullOrEmpty(activeSession.ConversationId))
                 {
                     string savedModel = LoadChatModel(activeSession.ConversationId);
                     if (activeSession.AgentType == "clawcode")
@@ -1935,7 +1983,7 @@ public sealed partial class MainWindow : Window
                 {
                     if (UcPromptEditor?.TglAutoReflexion != null)
                     {
-                        UcPromptEditor.TglAutoReflexion.IsChecked = activeSession.IsAutoReflexionEnabled;
+                        UcPromptEditor.TglAutoReflexion.IsChecked = activeSession?.IsAutoReflexionEnabled == true;
                     }
                 }
                 finally
@@ -1970,6 +2018,7 @@ public sealed partial class MainWindow : Window
         foreach (var ts in _terminalSessions)
         {
             ts.IsDocumentViewActive = false;
+            if (ts.Control == null) continue;
             ts.Control.Visibility = Visibility.Collapsed;
             ts.Control.Width = 0;
             ts.Control.Height = 0;
@@ -1999,7 +2048,7 @@ public sealed partial class MainWindow : Window
                 _initialTerminalId = newSess.Id;
 
                 DisposeTerminalSession(session);
-                TerminalContainer?.Children.Remove(session.Control);
+                if (session.Control != null) TerminalContainer?.Children.Remove(session.Control);
                 _terminalSessions.Remove(session);
 
                 SwitchToTerminalTab(newSess.Id);
@@ -2466,6 +2515,7 @@ public sealed partial class MainWindow : Window
         }
 
         TelemetryLogger.Log($"[Terminal Refresh] Performing layout re-fit & font theme update for active terminal {session.Id}.");
+        EnsureTerminalControlInitialized(session);
         if (session.Control != null)
         {
             Helpers.TerminalBufferManager.EnforceBufferLimit(session.Control);
@@ -2502,7 +2552,7 @@ public sealed partial class MainWindow : Window
             foreach (var session in otherSessions)
             {
                 DisposeTerminalSession(session);
-                TerminalContainer?.Children.Remove(session.Control);
+                if (session.Control != null) TerminalContainer?.Children.Remove(session.Control);
                 _terminalSessions.Remove(session);
             }
 

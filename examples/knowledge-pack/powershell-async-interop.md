@@ -110,3 +110,12 @@
   3. Filter for scanlines with high edge density (`np.count_nonzero(edges, axis=1) >= 10`) and bounded pixel fill (`< 45%` of ROI width) to reject solid bright regions.
   4. Group contiguous active scanlines (`np.diff(idx) > 6`) into tight single-line bounding boxes (`height <= 48 px`), downsample oversized bands by `crop[::2, ::2]`, and pass each line crop directly to the recognition model with `ocr_engine(crop, use_det=False, use_cls=False)`.
 - **Impact:** Reduces empty/background frame checks to `~4 ms` (`0 ms` OCR) and active text recognition from `~1,540 ms` to `~55 ms` per line (`~25x` speedup on 4K displays).
+
+## Win32 Process Handle Caching, 64-Bit GDI `HGDI_ERROR`, and Hardware ScanCode Injection
+- **Persistent Process Handle Caching (`SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION`):**
+  - Polling a target process lifecycle at high UI frequencies (e.g., every 45 ms) by calling `OpenProcess` -> `GetExitCodeProcess` -> `CloseHandle` on every tick generates ~80,000 kernel handle transitions per hour.
+  - Open a single persistent handle via `kernel32.OpenProcess(0x00100000 | 0x1000, False, pid)` once and query `WaitForSingleObject(handle, 0)` + `GetExitCodeProcess(handle, byref(code))` on subsequent ticks, closing the handle only when the target process exits or the watcher shuts down.
+- **64-Bit `gdi32.SelectObject` Error Sentinel (`HGDI_ERROR`):**
+  - On 64-bit Windows with `restype = ctypes.c_void_p`, `gdi32.SelectObject` returns `0xFFFFFFFFFFFFFFFF` (or `0xFFFFFFFF` / `-1`) on failure (`HGDI_ERROR`), not `0` (`NULL`). Always check `old_bmp not in (None, 0, -1, 0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF)` before restoring `SelectObject(mem_dc, old_bmp)`.
+- **Hardware ScanCodes for `keybd_event` in 3D Engines:**
+  - Passing `bScan = 0` to `user32.keybd_event(vk, 0, flags, 0)` can cause dropped keys in DirectInput/RawInput applications. Resolve the hardware scan code dynamically via `scan = user32.MapVirtualKeyW(vk, 0)` (`MAPVK_VK_TO_VSC`) and pass `scan` to both key-down and key-up events.

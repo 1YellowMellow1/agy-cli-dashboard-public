@@ -199,6 +199,7 @@ public sealed partial class MainWindow : Window
         get
         {
             var session = _terminalSessions.FirstOrDefault(t => t.Id == _activeTerminalId) ?? _terminalSessions.FirstOrDefault();
+            if (session != null && session.Control == null) EnsureTerminalControlInitialized(session);
             return session?.Control;
         }
     }

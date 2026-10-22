@@ -107,7 +107,7 @@ public sealed partial class MainWindow : Window
 
         if (UcPromptEditor.BtnEcoSendMessage != null)
         {
-            string tooltip = $"Mit Gemini-Empfehlung senden ('go'): {_currentRecommendedDisplayLabel}\n• Linksklick oder [Eingabe]: Einmalig mit {_currentRecommendedDisplayLabel} ausführen\n• Rechtsklick: Einmalige Modell-Auswahl öffnen\n• Blauer Senden-Button: Aktuelles Standardmodell nutzen · [Esc]: Empfehlung ausblenden";
+            string tooltip = $"Mit Gemini-Empfehlung senden ('go'): {_currentRecommendedDisplayLabel}\n• Linksklick: Einmalig mit {_currentRecommendedDisplayLabel} ausführen\n• Rechtsklick: Einmalige Modell-Auswahl öffnen\n• [Eingabe] oder blauer Senden-Button: Aktuelles Standardmodell nutzen · [Esc]: Empfehlung ausblenden";
 
             ToolTipService.SetToolTip(UcPromptEditor.BtnEcoSendMessage, tooltip);
             UcPromptEditor.BtnEcoSendMessage.Visibility = Visibility.Visible;

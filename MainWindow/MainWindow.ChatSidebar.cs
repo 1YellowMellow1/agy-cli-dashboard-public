@@ -358,7 +358,7 @@ public sealed partial class MainWindow : Window
             {
                 TelemetryLogger.Log($"[OpenChatWithAgent] Closing conflicting tab session {sess.Id} (Agent: {sess.AgentType}) for conv {convId}");
                 DisposeTerminalSession(sess);
-                TerminalContainer?.Children.Remove(sess.Control);
+                if (sess.Control != null) TerminalContainer?.Children.Remove(sess.Control);
                 _terminalSessions.Remove(sess);
             }
 

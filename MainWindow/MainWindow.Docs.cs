@@ -736,6 +736,7 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
     {
         "Deutsch erzwingen",
         "Freigabe-Pflicht ('go')",
+        "Freigabepflichten ('go' & 'deploy')",
         "Auto-Reflexion",
         "Zusammenfassung & Status",
         "Abschlussblock & Status (Auto-Reflexion, Freigabe, Fazit)",
@@ -755,6 +756,7 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
         "Regel-Verwaltung (Dashboard Single Source of Truth)",
         "Workspace-Hygiene & Ignore-Pflege",
         "Windows Explorer & GUI-Prozessstart",
+        "Autonome Admin-Befehle (Elevated Worker)",
 
     };
 
@@ -762,7 +764,8 @@ Vor dem Teilen dieser Wissensdateien mit anderen Entwicklern oder dem Einreichen
     {
         "Tabellen verbot",
         "Windows Explorer & GUI-Prozessstart",
-        "Webbrowser öffnen"
+        "Webbrowser öffnen",
+        "Autonome Admin-Befehle (Elevated Worker)"
     };
 
     private static bool IsWorkaroundRule(CustomInjectionItem? item)

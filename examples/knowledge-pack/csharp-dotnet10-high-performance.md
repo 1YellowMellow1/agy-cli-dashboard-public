@@ -56,6 +56,12 @@
   - Statt 50/50 Splitscreen auf 100% Full-Width Workspace Morphing setzen (wechselseitige Sichtbarkeit von Terminal und Dokument).
   - Status über Tab-Border (`AgyDocAccent` `#D946EF` Magenta/Lila) signalisieren.
 
+## 0.6 C# Startup-Defaults & Zombie-Regel-Prävention in Config-Hubs
+- **Problem**: Werden Konfigurations- oder Systemregeln in JSON-Datenbanken (`rule_control.json`) zusammengelegt oder gelöscht, regenerieren C#-Startup-Routinen (`EnsureDefaultGlobalRules`) gelöschte Einträge unbemerkt, wenn die interne Defaults-Liste noch alte Keys enthält. Dies führt zu Zombie-Konfigurationen und Budget-Überschreitungen.
+- **Best Practice**:
+  1. *Explizite Legacy-Eviction*: Veraltete Keys vor der Default-Prüfung immer mit `RemoveAll(x => legacyKeys.Contains(NormalizeKey(x.Name)))` bereinigen.
+  2. *Längen-basierte In-Place Migration*: Wurde ein Standardtext verschlankt, bei bestehenden Einträgen einen Schwellenwert (`existingMatch.Content.Length > 1500`) prüfen, um veraltete Textwüsten vollautomatisch auf das neue, schlanke Format zu migrieren.
+
 ## 0.4 Dynamische Architektur-Erkennung & Event-Schnittstellen (ARM64 & CS0067)
 - **Problem**:
   1. *Hardcodierte Plattform-Pfade*: Starter und Launcher, die feste Pfade wie `win-x64` annehmen, schlagen auf modernen ARM64-Systemen (Windows on ARM) fehl.

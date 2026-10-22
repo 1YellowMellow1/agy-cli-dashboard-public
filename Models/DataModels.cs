@@ -23,7 +23,10 @@ public class TerminalTabSession
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string? ConversationId { get; set; }
     public string Title { get; set; } = "Neuer Chat";
-    public EasyWindowsTerminalControl.EasyTerminalControl Control { get; set; } = null!;
+    public EasyWindowsTerminalControl.EasyTerminalControl? Control { get; set; }
+    public string? StartupCommandLine { get; set; }
+    public string? CustomStartupCommand { get; set; }
+    public bool IsControlInitialized => Control != null;
     /// <summary>Welcher Agent diese Session betreibt: "agy" oder "clawcode"</summary>
     public string AgentType { get; set; } = "agy";
     public string ProjectName { get; set; } = string.Empty;

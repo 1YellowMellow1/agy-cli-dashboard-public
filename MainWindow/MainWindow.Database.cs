@@ -178,7 +178,7 @@ public sealed partial class MainWindow : Window
             {
                 TelemetryLogger.Log($"[DeleteChat] Closing active terminal tab session {sess.Id} before deleting conv {sess.ConversationId}");
                 DisposeTerminalSession(sess);
-                TerminalContainer?.Children.Remove(sess.Control);
+                if (sess.Control != null) TerminalContainer?.Children.Remove(sess.Control);
                 _terminalSessions.Remove(sess);
                 if (_activeTerminalId == sess.Id)
                 {
@@ -213,7 +213,7 @@ public sealed partial class MainWindow : Window
             {
                 TelemetryLogger.Log($"[DeleteChat] Closing active terminal tab session {sess.Id} for conv {sess.ConversationId}");
                 DisposeTerminalSession(sess);
-                TerminalContainer?.Children.Remove(sess.Control);
+                if (sess.Control != null) TerminalContainer?.Children.Remove(sess.Control);
                 _terminalSessions.Remove(sess);
                 if (_activeTerminalId == sess.Id)
                 {
