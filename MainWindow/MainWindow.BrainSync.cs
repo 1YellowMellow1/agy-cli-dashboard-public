@@ -150,10 +150,11 @@ public sealed partial class MainWindow : Window
                             }
                         }
 
-                        bool isGoogleChatSession = matchingSession.IsTicketSession || (!string.IsNullOrEmpty(matchingSession.Title) && matchingSession.Title.Contains("Google Chat", StringComparison.OrdinalIgnoreCase));
+                        bool isGoogleChatSession = matchingSession.IsGoogleChat;
                         if (isGoogleChatSession)
                         {
-                            if (!matchingSession.Title.StartsWith("Google Chat"))
+                            if (!matchingSession.Title.StartsWith("Google Chat (", StringComparison.OrdinalIgnoreCase) &&
+                                !matchingSession.Title.StartsWith("Executive Chat (", StringComparison.OrdinalIgnoreCase))
                             {
                                 matchingSession.Title = $"Google Chat ({DateTime.Now:dd.MM.yyyy, HH:mm})";
                             }
@@ -280,10 +281,11 @@ public sealed partial class MainWindow : Window
                             }
                         }
 
-                        bool isGoogleChatSession = unlinkedSession.IsTicketSession || (!string.IsNullOrEmpty(unlinkedSession.Title) && unlinkedSession.Title.Contains("Google Chat", StringComparison.OrdinalIgnoreCase));
+                        bool isGoogleChatSession = unlinkedSession.IsGoogleChat;
                         if (isGoogleChatSession)
                         {
-                            if (!unlinkedSession.Title.StartsWith("Google Chat"))
+                            if (!unlinkedSession.Title.StartsWith("Google Chat (", StringComparison.OrdinalIgnoreCase) &&
+                                !unlinkedSession.Title.StartsWith("Executive Chat (", StringComparison.OrdinalIgnoreCase))
                             {
                                 unlinkedSession.Title = $"Google Chat ({DateTime.Now:dd.MM.yyyy, HH:mm})";
                             }

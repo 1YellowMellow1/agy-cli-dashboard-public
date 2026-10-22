@@ -742,7 +742,7 @@ public sealed partial class MainWindow : Window
         {
             bool isTerminalActive = IsTerminalSessionCurrentlyVisible(ts);
             bool isCloseable = _terminalSessions.Count > 1;
-            var termBorder = CreateWorkspaceTabBorder(ts.Title, isTerminalActive, isCloseable, tag: "terminal:" + ts.Id, agentType: ts.AgentType, isDocActive: ts.IsDocumentViewActive && isTerminalActive, isWorking: ts.IsWorking, hasUnreadCompletion: ts.HasUnreadCompletion, isTicketSession: ts.IsTicketSession);
+            var termBorder = CreateWorkspaceTabBorder(ts.Title, isTerminalActive, isCloseable, tag: "terminal:" + ts.Id, agentType: ts.AgentType, isDocActive: ts.IsDocumentViewActive && isTerminalActive, isWorking: ts.IsWorking, hasUnreadCompletion: ts.HasUnreadCompletion, isTicketSession: ts.IsGoogleChat);
             PnlWorkspaceTabs.Children.Add(termBorder);
             if (isTerminalActive) activeBorder = termBorder;
         }
@@ -966,7 +966,9 @@ public sealed partial class MainWindow : Window
 
         bool isTerminal = tag.StartsWith("terminal");
         FrameworkElement iconElement;
-        bool isGoogleChat = isTerminal && (isTicketSession || (!string.IsNullOrEmpty(title) && title.Contains("Google Chat", StringComparison.OrdinalIgnoreCase)));
+        bool isGoogleChat = isTerminal && (isTicketSession || (!string.IsNullOrEmpty(title) && (
+            title.StartsWith("Google Chat (", StringComparison.OrdinalIgnoreCase) ||
+            title.StartsWith("Executive Chat (", StringComparison.OrdinalIgnoreCase))));
         if (isGoogleChat)
         {
             iconElement = new ImageIcon
@@ -1751,7 +1753,7 @@ public sealed partial class MainWindow : Window
             {
                 bool isActive = IsTerminalSessionCurrentlyVisible(ts);
                 bool hasUnread = ts.HasUnreadCompletion && !isActive && !ts.IsWorking;
-                bool isTicket = ts.IsTicketSession || (!string.IsNullOrEmpty(ts.Title) && ts.Title.Contains("Google Chat", StringComparison.OrdinalIgnoreCase));
+                bool isTicket = ts.IsGoogleChat;
                 string iconPath = isTicket
                     ? "ms-appx:///Assets/Icons/google-chat.svg"
                     : string.Equals(ts.AgentType, "clawcode", StringComparison.OrdinalIgnoreCase)

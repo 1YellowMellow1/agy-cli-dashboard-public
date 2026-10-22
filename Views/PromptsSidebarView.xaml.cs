@@ -127,7 +127,9 @@ public sealed partial class PromptsSidebarView : UserControl
             TxtChatTitle.Text = title;
         }
 
-        bool isGoogleChat = title.Contains("Google Chat", StringComparison.OrdinalIgnoreCase);
+        bool isGoogleChat = !string.IsNullOrEmpty(title) && (
+            title.StartsWith("Google Chat (", StringComparison.OrdinalIgnoreCase) ||
+            title.StartsWith("Executive Chat (", StringComparison.OrdinalIgnoreCase));
         if (IconGoogleChat != null) IconGoogleChat.Visibility = isGoogleChat ? Visibility.Visible : Visibility.Collapsed;
         if (IconDefaultChat != null) IconDefaultChat.Visibility = isGoogleChat ? Visibility.Collapsed : Visibility.Visible;
 

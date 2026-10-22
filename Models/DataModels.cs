@@ -50,6 +50,9 @@ public class TerminalTabSession
     public string? LastHandledTicketId { get; set; }
     public string? LastHandledThreadName { get; set; }
     public string? LastEnforcedModelSlug { get; set; }
+    public bool IsGoogleChat => IsTicketSession || (!string.IsNullOrEmpty(Title) && (
+        Title.StartsWith("Google Chat (", StringComparison.OrdinalIgnoreCase) ||
+        Title.StartsWith("Executive Chat (", StringComparison.OrdinalIgnoreCase)));
 }
 
 public class StagedAttachment
@@ -100,6 +103,7 @@ public class AgyChatSession : INotifyPropertyChanged
     private bool _isSelectionModeActive = false;
     private bool _isHovered = false;
     private bool _isAutoReflexionEnabled = false;
+    private bool _isTicketSession = false;
     private string _title = string.Empty;
     private DateTime _lastModified;
     private int _stepCount = 0;
@@ -117,6 +121,22 @@ public class AgyChatSession : INotifyPropertyChanged
             }
         }
     }
+    public bool IsTicketSession
+    {
+        get => _isTicketSession;
+        set
+        {
+            if (_isTicketSession != value)
+            {
+                _isTicketSession = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsTicketSession)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsGoogleChat)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(GoogleChatIconVisibility)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DefaultLogoVisibility)));
+            }
+        }
+    }
+
     public string Title
     {
         get => _title;
@@ -148,7 +168,9 @@ public class AgyChatSession : INotifyPropertyChanged
         }
     }
     public string Workspace { get; set; } = string.Empty;
-    public bool IsGoogleChat => !string.IsNullOrEmpty(Title) && Title.Contains("Google Chat", StringComparison.OrdinalIgnoreCase);
+    public bool IsGoogleChat => IsTicketSession || (!string.IsNullOrEmpty(Title) && (
+        Title.StartsWith("Google Chat (", StringComparison.OrdinalIgnoreCase) ||
+        Title.StartsWith("Executive Chat (", StringComparison.OrdinalIgnoreCase)));
     public Visibility GoogleChatIconVisibility => IsGoogleChat ? Visibility.Visible : Visibility.Collapsed;
     public Visibility DefaultLogoVisibility => IsGoogleChat ? Visibility.Collapsed : Visibility.Visible;
     public int StepCount
