@@ -11,6 +11,24 @@
 ---
 # Windows C# / ConPTY / SQLite / WinUI 3 Edge-Cases & Stabilitäts-Guide
 
+## Co-Browser WebView2 Compositor Freeze, DOM Mutations & Context-Destroyed CDP Recovery
+- **Problem**:
+  1. *Compositor Freeze bei Visibility.Collapsed*: In WinUI 3 stoppt die WebView2-Engine die Frame-Generierung vollständig, wenn das Steuerelement auf `Visibility.Collapsed` steht (z. B. wenn der Split-Screen im Hintergrund läuft). Ein Screenshot via CDP `Page.captureScreenshot` blockiert dann bis zum 2.500 ms Timeout und der Fallback `CapturePreviewAsync` bis zu 1.500 ms (Gesamtlatenz > 4.000 ms).
+  2. *MutationObserver-Absturz während SPA-Transitions*: Bei Passwort- oder Formular-Submits (z. B. OAuth) wird der DOM-Knoten `document.documentElement` kurzzeitig entladen. Ein ungeschützter Aufruf von `obs.observe(document.documentElement, ...)` wirft eine JavaScript-Exception und blockiert die `waitFor`-Pipeline.
+  3. *CDP Execution context was destroyed*: Löst ein Skript oder Agentenklick einen HTTP-Redirect oder Formular-Submit aus, während `Runtime.evaluate` mit `awaitPromise: true` läuft, zerstört V8 den bisherigen Ausführungskontext und wirft `Execution context was destroyed`.
+  4. *Scotty/Angular File-Uploader*: Moderne Web-Apps binden `<input type="file">` oft erst dynamisch nach Klick auf einen Trigger-Button ein. Ein naiver synthetischer Klick öffnet den modalen Windows-Explorer-Dateidialog, der den Hintergrund-Browser blockiert.
+- **Lösung & Best Practice**:
+  1. **Compositor Ghost-Wakeup**:
+     - Vor dem Aufruf von `Page.captureScreenshot` den Status prüfen: Steht `_browserControl.Visibility == Visibility.Collapsed`, setzt man temporär `Opacity = 0.001` und `Visibility = Visibility.Visible`.
+     - Im `finally`-Block stellt man den vorherigen Zustand atomar wieder her. Der Compositor rendert sofort ein vollständiges Frame ohne sichtbares Bildschirmflackern.
+  2. **Duale MutationObserver-Absicherung**:
+     - Vor `obs.observe(rootNode)` immer `rootNode && rootNode.nodeType === 1` prüfen und in `try/catch` kapseln.
+  3. **CDP Context-Destroyed Retry**:
+     - Fängt `ExecuteScriptWithCdpAsync` eine Exception mit `"Execution context was destroyed"` ab, wartet die Methode 200 ms, bis der neue Dokumentkontext initialisiert ist, und wiederholt die Evaluierung automatisch mit Rest-Timeout.
+  4. **Headless FileChooser-Interception**:
+     - Vor dem File-Upload zwingend CDP `Page.setInterceptFileChooserDialog` aktivieren.
+     - Nach Bereitstellung des Pfads via `DOM.setFileInputFiles` den Interceptor im `finally`-Block deterministisch wieder deaktivieren (`Page.setInterceptFileChooserDialog { enabled: false }`).
+
 ## Co-Browser Flight-Recorder Telemetrie: Lückenlose Aktions-Erfassung, Persistent Session Anchoring & RecentErrors-Einbettung
 - **Problem**:
   1. *Blinde Flecken bei Post-Mortem-Audits*: Aktionen wie `scroll`, `upload`, `screenshot`, `read_content` und `axtree` wurden bisher nicht im Flight-Recorder protokolliert. Bei Hängern oder unvollständigem Seiteninhalt fehlte der Nachweis, ob ein Scrollen ausgeführt wurde oder ein Screenshot scheiterte.
@@ -443,3 +461,52 @@
 - **Atomares Schreiben ohne Truncate-Fallback & ohne Busy-Wait:** In `writeJsonAtomic` niemals im Fehlerfall von `fs.renameSync(tmp, target)` auf `fs.writeFileSync(target, content)` zurückfallen, da `writeFileSync` die Zieldatei sofort auf 0 Bytes kürzt und parallele Leser korrupte Stände lesen. Nach mehrfachem Rename-Retry mit `Atomics.wait` (blockiert keine CPU wie `while (Date.now() < end) {}`) ist unter Windows `fs.copyFileSync(tmp, target)` der sichere Fallback.
 - **Load-Modify-Save ohne `await` dazwischen:** Wird der JSON-Bestand vor einem asynchronen Netzwerkaufruf in den RAM geladen und erst danach gespeichert, gehen alle zwischenzeitlichen Änderungen anderer Loops oder CLI-Aufrufe verloren (Lost Update). Den Bestand immer erst unmittelbar vor dem synchronen Mutieren und Speichern frisch einlesen.
 - **Persistente Deduplikation bei Hybrid-Daemons (Push + Polling):** Ein reines In-Memory-Set (`seenIds`) verliert bei jedem Prozess-Neustart sein Gedächtnis, wodurch ein nachgelagerter Poller das gesamte Rückblickfenster erneut als neue Einträge importiert. Jeder Eingangspfad muss zusätzlich gegen die bereits auf Disk persistierten Quell-IDs prüfen.
+
+## C++ Game UI-Frameworks & Win32: Focus-Leaks in transienten Widgets & WM_SETCURSOR Leaks (22.10.2026)
+- **Tastatur-Blackhole durch Focus-Leaks in Kind-Widgets**: Wenn temporäre UI-Widgets (Modal-Screens, Einblend-Banner, Kapitel-Intros) beim Einblenden den Eingabefokus über `setFocus(true)` an sich reißen, muss beim Ausblenden (`close()`) zwingend `setFocus(false)` aufgerufen und der Fokus an das übergeordnete Hauptfenster (`owner()->setFocus(true)`) zurückgegeben werden. Verbleibt das Fokus-Flag im inaktiven Kind-Widget, leitet der Event-Dispatcher der UI-Bibliothek alle Tastatur-Events (`KeyEvent`) weiterhin dorthin weiter, wo sie von inaktiven Widgets ignoriert werden. Die Tastatur des Hauptfensters friert für den Spieler komplett ein.
+- **Mauszeiger-Freigabe durch fehlendes `hasFocus()`-Signal**: 3D-Game-Engines halten den Mauszeiger im Vollbildmodus unsichtbar, indem sie die Cursorposition kontinuierlich auf die Fenstermitte zentrieren (`SetCursorPos(cx, cy)`), solange das Hauptfenster aktiv fokussiert ist (`hasFocus() == true`). Geht der Fokus an ein inaktives Widget verloren, bricht das Zentrieren ab, wodurch der Mauszeiger des Betriebssystems plötzlich frei über den Bildschirm wandert und sichtbar wird.
+- **Win32 `WM_SETCURSOR` DefWindowProc Fallthrough**: Reicht eine Vollbild-Render-Applikation `WM_SETCURSOR` an `DefWindowProc` weiter, setzt Windows standardmäßig den Pfeil-Cursor der Fensterklasse. Um ein Aufblitzen des Cursors über dem Spielfenster zu verhindern, muss bei `LOWORD(lParam) == HTCLIENT` der gewünschte Render-Cursor explizit gesetzt und die Nachricht mit `return TRUE` abgeschlossen werden.
+- **Shared Memory UI- & Focus-Telemetrie zur Diagnose von Input-Glitches**: Verliert ein Spiel-Client durch modale Dialoge, Splashscreens oder OS-Events den Eingabefokus, können externe Watchdogs und Flight-Recorder von außen nicht unterscheiden, ob der Nutzer auf den Desktop getabt hat (`Alt-Tab`), ein Crash vorliegt oder ein interner Fokus-Leak im UI-Baum auftrat. Indem die Engine in jedem Render-Tick ihren UI-Status über 1-Byte-Flags im Shared Memory spiegelt (`ui_has_focus`, `ui_active_modal` als Enum, `ui_mouse_captured`, `ui_cursor_shape`) und bei Zustandswechseln diskrete Events (`EVENT_FOCUS_LOST`, `EVENT_FOCUS_GAINED`) in einen lockless Ringpuffer pusht, kann der Recorder den exakten Übergang (z. B. `ui_modal: 2 -> 3` bei Banner-Öffnung und verbleibendes `ui_focus = false`) lückenlos erfassen und im Health-Report als Eingabe-Blockade ausweisen.
+
+
+### Win32 Kernel-Cursor-Telemetrie (`GetCursorInfo`), Pause-Tick-Fallen & Tkinter `deiconify()` Idle-Race
+- **Telemetrie vor Pause-Returns platzieren:** Wird Shared-Memory-Telemetrie in einer Engine-Hauptschleife (`tick()`) hinter einem Early-Return für Pause-Zustände (`if (isPause()) return 0;`) ausgeführt, friert das Monitoring während modaler Pause-Screens komplett ein. Telemetrie-Spiegelung und OS-Guards müssen immer vor etwaigen Pause-Returns laufen.
+- **Physische Win32-Wahrheit statt interner UI-Flags:** Interne Widget-Eigenschaften geben nur den lokalen Soll-Wert wieder. Um echte Cursor-Leaks und Fokus-Verluste zu erkennen, müssen unter Windows direkt `::GetCursorInfo(&ci)` (`(ci.flags & CURSOR_SHOWING) != 0 && ci.hCursor != nullptr`) und `::GetForegroundWindow() == hwnd` abgefragt werden.
+- **Tkinter `deiconify()` Idle-Callback Fokus-Diebstahl unter Windows:** `Toplevel.deiconify()` reiht das Mapping (`ShowWindow(SW_SHOWNORMAL)`) in `Tcl_DoWhenIdle` ein. Erfolgt `SetForegroundWindow(target_hwnd)` direkt nach `deiconify()` ohne vorheriges `update_idletasks()`, wird das Overlay-Fenster erst Millisekunden später durch die Tcl-Idle-Loop aktiviert, stiehlt den OS-Vordergrundfokus und macht den `IDC_ARROW`-Klassen-Cursor sichtbar. Passive Overlays müssen `cursor="none"` setzen und `update_idletasks()` synchron direkt nach `deiconify()` ausführen, bevor `SWP_NOACTIVATE` und `SetForegroundWindow` angewendet werden.
+- **Win32 WindowProc `default:` Fallthrough & `WM_NCHITTEST` (`HTNOWHERE`): Totaler Ausfall von Maus-Look & Cursor-Flackern**:
+  - Fehlt in einer C++ Win32-Fensterprozedur (`WindowProc`) das `default:`-Label vor `DefWindowProcW`, fallen alle nicht explizit behandelten Nachrichten auf das abschließende `return 0;` durch.
+  - Für `WM_NCHITTEST` bedeutet `0` den Fehlercode `HTNOWHERE`. Windows behandelt die gesamte Fensterfläche als Nicht-Client-Bereich.
+  - *Symptom 1 (Kamera-Lock):* Windows unterdrückt alle `WM_MOUSEMOVE`-Nachrichten an die Client-Area. Delta-Mausberechnungen liefern konstant `(0, 0)`, wodurch Umschauen und Mauskamera in 3D-Engines komplett blockiert werden.
+  - *Symptom 2 (Cursor-Flackern):* Bei `WM_SETCURSOR` liefert `LOWORD(lParam)` den Wert `HTNOWHERE`. Schutzklauseln auf `HTCLIENT` greifen nicht, und `DefWindowProcW` zwingt bei jeder Mausbewegung den Systemzeiger (`IDC_ARROW`) auf den Bildschirm, der in Render-Ticks sofort wieder bekämpft wird.
+  - *Lösung:* `default: return DefWindowProcW(hWnd, msg, wParam, lParam);` garantieren und in `WM_SETCURSOR` das Quittieren (`return TRUE`) bei internem `Hidden`-Cursorzustand von `HTCLIENT` entkoppeln. (Erfasst am 22.10.2026)
+
+### Windows PowerShell 5.1 Add-Content Encoding-Falle bei UTF-8 Textdateien
+- **Symptom:** Eine Markdown- oder Quellcodedatei wird nach dem Anhängen von Zeilen plötzlich von git diff als Binärdatei deklariert (atal: ... appears to be a binary file), oder Python-Parser scheitern mit UnicodeDecodeError: 'utf-8' codec can't decode byte 0x...: invalid continuation byte.
+- **Ursache:** In Windows PowerShell 5.1 (Standard in Windows 10/11) nutzt das Cmdlet Add-Content standardmäßig kein UTF-8, sondern ANSI (Windows-1252) bzw. UTF-16 LE beim Anhängen an bereits existierende Dateien. Dadurch entsteht eine Datei mit gemischtem Encoding (Header UTF-8, Append-Block ANSI/UTF-16 LE).
+- **Lösung:** Niemals Add-Content oder Out-File -Append ohne explizites Encoding verwenden (und PowerShell 5.1 neigt bei -Encoding utf8 zudem zum Schreiben eines UTF-8 BOMs). Für atomare Appends an UTF-8-Dateien strikt Python (open(path, 'a', encoding='utf-8')) oder das native .NET API ohne BOM verwenden:
+  `powershell
+  [System.IO.File]::AppendAllText(, , [System.Text.UTF8Encoding]::new(False))
+  `
+  (Erfasst am 23.10.2026)
+
+
+## Android ADB & Launcher3 Closed-Loop Automation (PowerShell)
+
+- **Closed-Loop Launcher State Verification (`dumpsys activity provider`)**: Statt bei Homescreen-Automatisierungen Screenshots oder `uiautomator dump` auszuwerten, liefert `adb shell dumpsys activity provider com.google.android.apps.nexuslauncher` in ~50 ms das exakte interne Datenmodell (`ItemInfo` mit `id`, `type=APP|FOLDER|DEEPSHORTCUT|WIDGET`, `container=workspace|hotseat`, `screen`, `cell(x,y)` und `title`). Vor jedem Tap zum Umbenennen eines Ordners muss gegen dieses Datenmodell geprüft werden, ob auf `(screen, cellX, cellY)` tatsächlich `type=FOLDER` existiert, um Fehlklicks in versehentlich verschobene Apps zu verhindern.
+- **Launcher3 Drag-and-Drop Physik (Ordner-Erstellung vs. Reorder-Swap)**:
+  1. `adb shell input swipe` löst im Android Launcher3 keinen Long-Press-Drag aus. Erforderlich ist `input motionevent DOWN x1 y1; sleep 0.62`, gefolgt von 12–15 interpolierten `input motionevent MOVE cx cy; sleep 0.025`-Schritten.
+  2. Ob zwei Icons zu einem Ordner verschmelzen oder ihre Plätze tauschen, entscheidet die Haltezeit am Zielpunkt: Der Ordner-Ring öffnet sich nach ~50–150 ms, während der Reorder-Alarm nach ~350 ms das Ziel-Icon wegschiebt. Ein Release (`UP`) nach `140–160 ms` erzeugt deterministisch einen Ordner ohne Platztausch.
+- **Lockscreen-/Bouncer-Guard & USB-Stay-Awake**: Vor Touch-Sequenzen `adb shell svc power stayon usb` setzen und `dumpsys window displays | grep -E 'mCurrentFocus'` auf `NotificationShade|Bouncer|Keyguard` prüfen.
+- **Binär-Screenshots in Windows PowerShell 5.1**: `adb exec-out screencap -p > file.png` zerstört den PNG-Header durch PowerShells UTF-16LE-Pipeline. Stets `adb shell screencap -p /sdcard/tmp.png` + `adb pull` verwenden.
+- **Samsung Knox `dumpsys account`-Schwärzung umgehen (`dumpsys content`)**: Auf Samsung-Geräten (One UI / Knox) blendet `adb shell dumpsys account` die Klartext-E-Mail-Adressen eingeloggter Konten aus und zeigt nur `AuthenticatorDescription`-Typen. Die Klartext-Kontonamen lassen sich stattdessen zuverlässig über den SyncManager (`adb shell dumpsys content | Select-String -Pattern "^Account "`) im Format `Account <email> u<userId> <authenticator_type>` auslesen.
+
+
+## Win32 File-Mapping Page-Boundaries & Asymmetrische Puffergrößen bei IPC-Memcpy
+- **Problem & Ursache:** Bei Shared-Memory IPC über `CreateFileMapping` / `MapViewOfFile` wird der virtuelle Speicherbereich exakt auf die angeforderte Bytezahl (bzw. auf Vielfache der System-Page-Size von 4.096 Bytes) begrenzt. Wenn ein Empfänger-Prozess Daten aus einem Sub-Puffer der Shared-Memory-Struktur in einen größeren lokalen Puffer kopiert und dabei `sizeof(local_dest_buffer) - 1` statt `sizeof(src_shm_buffer)` an `std::memcpy` übergibt, liest die CPU über den Quellpuffer hinaus. Befindet sich der Sub-Puffer im hinteren Bereich des gemappten Speicherblocks, überschreitet `memcpy` die physische Page-Grenze (`PAGE_NOACCESS`).
+- **Folge:** Unter Windows wirft der Kernel sofort `EXCEPTION_ACCESS_VIOLATION` (`0xC0000005`), was ohne Exception-Handler zum sofortigen Absturz des Zielprozesses mit ExitCode 3 führt.
+- **Lösung:** Beim Auslesen von Sub-Puffern aus Memory-Mapped-Files niemals die Größe des lokalen Zielpuffers als Leselänge verwenden, sondern strikt die deklarierte Quellgröße der Struktur (`sizeof(shm->field)`) bzw. `std::min(sizeof(dest) - 1, sizeof(src))`. Lokale Puffer sollten als `char dest[sizeof(shm->field) + 1] = {}` angelegt und das letzte Byte explizit auf `'\0'` gesetzt werden.
+
+
+## In-Place Präfix-Heilung bei Append-Only Ingame-Questlogs (Savegame-Schutz)
+- **Problem & Ursache:** In Game-Engines sind Questlog- und Journal-Strukturen häufig append-only (`std::vector<std::string> entry`). Wurde ein Tagebucheintrag durch einen temporären Puffer-Engpass unvollständig oder mit `...` am Ende übertragen und im Savegame persistiert, führt ein späteres Senden des vollständigen Texts bei naiver Gleichheitsprüfung (`if (e == entryText) return;`) zu doppelten Einträgen: Das Spiel behält das verstümmelte Fragment und hängt den Volltext zusätzlich an.
+- **Lösung:** Bevor ein neuer Eintrag angehängt wird, prüft die Synchronisationsfunktion, ob ein existierender Eintrag mit `...` endet und ein exaktes Präfix des neuen Volltexts darstellt (`e.compare(e.size() - 3, 3, "...") == 0 && entryText.rfind(prefix, 0) == 0`). Ist dies der Fall, wird der alte Eintrag direkt an Ort und Stelle durch den Volltext überschrieben (`e = std::string(entryText)`). Dadurch heilen sich bestehende Spielstände und aktive Sitzungen beim nächsten Synchronisations-Tick völlig nahtlos und duplikatfrei.

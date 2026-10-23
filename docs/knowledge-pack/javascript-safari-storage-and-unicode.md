@@ -93,6 +93,12 @@
   3. Dateiendungs-Check: Ausschließlich Ressourcen mit Bild-Dateiendungen (`.png`, `.jpg`, `.jpeg`, `.webp`, `.svg`, `.gif`, `.ico`, `.avif`, `.bmp`) oder Next.js Image Optimizer (`/_next/image`) als Bildfehler einstufen.
   4. Server-Side Guard: In der Telemetrie-API Bildmeldungen auf HTML-Routen ohne Bild-Endung als `invalid_image_page_url` still verwerfen.
 
+## 4.2 Browser-Übersetzer vs. React Virtual DOM ('removeChild' / 'insertBefore' Collision)
+* **Problem:** Wenn Google Chrome Translate oder Übersetzungs-Extensions Webseiten mit fremdsprachigen Texten (z. B. internationale Kundennamen oder fremdsprachige UI-Elemente) übersetzen, modifizieren sie den DOM-Baum außerhalb von React, indem sie reine Textknoten in `<font>`- und `<span>`-Tags einwickeln. Versucht React anschließend bei Status-Updates, Dialog-Schließungen oder Ansichten-Wechseln den ursprünglichen DOM-Knoten via `removeChild` oder `insertBefore` zu deregistrieren, stürzt Reacts Reconciliation ab mit: `NotFoundError: Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node` (React Issue #11538).
+* **Lösung:**
+  1. **HTML-Attribute zur Übersetzungsunterdrückung:** Im `index.html` zwingend `<html lang="de" translate="no" class="notranslate">`, `<meta name="google" content="notranslate" />` und `<body class="notranslate">` hinterlegen.
+  2. **Telemetrie- & Error-Boundary-Filterung:** In globalen Error-Handlern und Error Boundaries Ausdrücke wie `the node to be removed is not a child of this node` sowie `removeChild` / `insertBefore` on Node als Third-Party-Browser-Konflikt abfangen und nicht als IT-Bug übermitteln.
+
 * **Problem:** In React-Komponenten sollen Wertänderungen (z. B. ein neuer Commit-Hash oder ein erfolgreicher Sync) visuell durch ein temporäres Aufblitzen (Flasher-State per `setTimeout`) signalisiert werden. Wenn man dies naiv über `useEffect` an das Prop bindet, blitzt der Indikator auch beim ersten Rendern (Initial Boot) der App auf, da das Prop von `undefined` oder `null` auf den echten Wert springt.
 * **Lösung:** Nutzung eines mutable `useRef`, um den vorherigen Wert zu speichern, kombiniert mit einer strikten Differenz-Prüfung:
   ```typescript

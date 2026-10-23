@@ -51,27 +51,28 @@
 
         <!-- FLOATING PROMPT CAPSULE (Einheitliche Kapsel nach modernem Dev-Tool-Standard) -->
         <Grid Grid.Row="1">
-            <!-- Pulse Glow Border bei aktiver KI-Generierung -->
+            <!-- Pulse Glow Border bei leerem Eingabefeld (Independent Opacity Animation mit 2x Pulse statt Endlos-DWM-Loop) -->
             <Border x:Name="ChatInputPulseBorder" x:FieldModifier="public"
                     Margin="-2" 
                     CornerRadius="18" 
                     BorderThickness="2" 
                     Background="#0A3B82F6"
+                    Opacity="0.75"
                     Visibility="Collapsed">
                 <Border.Resources>
-                    <Storyboard x:Name="ChatInputPulseStoryboard" x:FieldModifier="public" RepeatBehavior="Forever" AutoReverse="True">
-                        <ColorAnimation Storyboard.TargetName="ChatInputPulseBrush"
-                                        Storyboard.TargetProperty="Color"
-                                        From="#003B82F6" To="#FF3B82F6"
-                                        Duration="0:0:1.5">
-                            <ColorAnimation.EasingFunction>
+                    <Storyboard x:Name="ChatInputPulseStoryboard" x:FieldModifier="public" RepeatBehavior="2x" AutoReverse="True">
+                        <DoubleAnimation Storyboard.TargetName="ChatInputPulseBorder"
+                                         Storyboard.TargetProperty="Opacity"
+                                         From="0.75" To="0.15"
+                                         Duration="0:0:1.2">
+                            <DoubleAnimation.EasingFunction>
                                 <SineEase EasingMode="EaseInOut" />
-                            </ColorAnimation.EasingFunction>
-                        </ColorAnimation>
+                            </DoubleAnimation.EasingFunction>
+                        </DoubleAnimation>
                     </Storyboard>
                 </Border.Resources>
                 <Border.BorderBrush>
-                    <SolidColorBrush x:Name="ChatInputPulseBrush" x:FieldModifier="public" Color="#003B82F6" />
+                    <SolidColorBrush x:Name="ChatInputPulseBrush" x:FieldModifier="public" Color="#803B82F6" />
                 </Border.BorderBrush>
             </Border>
 

@@ -213,7 +213,7 @@
                          Height="2" 
                          VerticalAlignment="Top" 
                          Canvas.ZIndex="10" 
-                         IsIndeterminate="True" 
+                         IsIndeterminate="False" 
                          Visibility="Collapsed" 
                          Foreground="{StaticResource AgyAccent}" />
 
@@ -331,7 +331,7 @@
                     <ImageIcon Source="ms-appx:///Assets/Icons/globe.svg" Width="42" Height="42" HorizontalAlignment="Center" Opacity="0.5" />
                     <TextBlock x:Name="TxtPlaceholderTitle" Text="KI-Co-Browser initialisiert..." FontSize="{StaticResource AgyFontSizeBodyLarge}" FontWeight="SemiBold" Foreground="{StaticResource AgyTextSecondary}" HorizontalAlignment="Center" />
                     <TextBlock x:Name="TxtPlaceholderSubtitle" Text="Wird mit Remote-Debugging-Port verbunden..." FontSize="{StaticResource AgyFontSizeCaption}" Foreground="{StaticResource AgyTextSubtle}" HorizontalAlignment="Center" />
-                    <ProgressRing x:Name="RingPlaceholder" IsActive="True" Width="24" Height="24" HorizontalAlignment="Center" Margin="0,8,0,0" />
+                    <ProgressRing x:Name="RingPlaceholder" IsActive="False" Visibility="Collapsed" Width="24" Height="24" HorizontalAlignment="Center" Margin="0,8,0,0" />
                 </StackPanel>
             </Grid>
         </Grid>

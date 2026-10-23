@@ -855,7 +855,12 @@ function waitFor(sel, timeout) {
             var t = checkNow();
             if (t) finish(t);
         });
-        obs.observe(document.documentElement || document.body, { childList: true, subtree: true, attributes: true });
+        try {
+            var rootNode = document.documentElement || document.body;
+            if (rootNode && rootNode.nodeType === 1) {
+                obs.observe(rootNode, { childList: true, subtree: true, attributes: true });
+            }
+        } catch (_) {}
     });
 }
 ";
@@ -1272,7 +1277,7 @@ function waitFor(sel, timeout) {
         {
             string target = NormalizeTargetUrl(targetUrl);
 
-            var tcs = new TaskCompletionSource<(bool isSuccess, CoreWebView2WebErrorStatus errorStatus)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var tcs = new TaskCompletionSource<(bool isSuccess, CoreWebView2WebErrorStatus errorStatus, int httpStatusCode)>(TaskCreationOptions.RunContinuationsAsynchronously);
             TypedEventHandler<CoreWebView2, CoreWebView2NavigationCompletedEventArgs>? navHandler = null;
 
             void DetachHandlers()
@@ -1308,14 +1313,15 @@ function waitFor(sel, timeout) {
                 {
                     navHandler = (s, e) =>
                     {
-                        if (!e.IsSuccess && e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled)
+                        if (!e.IsSuccess && (e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled ||
+                                             e.WebErrorStatus == CoreWebView2WebErrorStatus.ConnectionAborted))
                         {
                             // Redirect oder nachfolgende Navigation aktiv - abwarten
                             return;
                         }
 
                         DetachHandlers();
-                        tcs.TrySetResult((e.IsSuccess, e.WebErrorStatus));
+                        tcs.TrySetResult((e.IsSuccess, e.WebErrorStatus, e.HttpStatusCode));
                     };
 
                     _browserControl.CoreWebView2.NavigationCompleted += navHandler;
@@ -1331,6 +1337,7 @@ function waitFor(sel, timeout) {
             bool timedOut = false;
             bool isSuccess = false;
             CoreWebView2WebErrorStatus webStatus = CoreWebView2WebErrorStatus.Unknown;
+            int httpStatusCode = 0;
 
             try
             {
@@ -1341,6 +1348,7 @@ function waitFor(sel, timeout) {
                     var navResult = tcs.Task.Result;
                     isSuccess = navResult.isSuccess;
                     webStatus = navResult.errorStatus;
+                    httpStatusCode = navResult.httpStatusCode;
                 }
 
                 if (!timedOut && !isSuccess &&
@@ -1394,10 +1402,12 @@ function waitFor(sel, timeout) {
 
             string? errorMessage = timedOut
                 ? "Timeout beim Laden"
-                : (isSuccess ? null : $"Navigation fehlgeschlagen ({webStatus})");
+                : (isSuccess ? null : (httpStatusCode >= 400 ? $"Navigation fehlgeschlagen (HTTP {httpStatusCode})" : $"Navigation fehlgeschlagen ({webStatus})"));
 
-            RecordFlight("navigate", "POST", target, sw.ElapsedMilliseconds, 200, isSuccess, target, errorMessage,
-                isSuccess ? null : new { webErrorStatus = webStatus.ToString() }, convId);
+            int recordedStatusCode = httpStatusCode > 0 ? httpStatusCode : (isSuccess ? 200 : 500);
+            string? statusReport = isSuccess ? null : (httpStatusCode >= 400 ? $"HTTP_{httpStatusCode}" : webStatus.ToString());
+            RecordFlight("navigate", "POST", target, sw.ElapsedMilliseconds, recordedStatusCode, isSuccess, target, errorMessage,
+                isSuccess ? null : new { webErrorStatus = statusReport, httpStatusCode = httpStatusCode > 0 ? (int?)httpStatusCode : null }, convId);
 
             await SendJsonResponseAsync(resp, 200, new
             {
@@ -1406,7 +1416,8 @@ function waitFor(sel, timeout) {
                 url = target,
                 loaded = isSuccess,
                 timedOut = timedOut,
-                webErrorStatus = isSuccess ? null : webStatus.ToString(),
+                httpStatusCode = httpStatusCode > 0 ? (int?)httpStatusCode : null,
+                webErrorStatus = statusReport,
                 error = errorMessage
             });
             return;
@@ -1694,6 +1705,7 @@ function waitFor(sel, timeout) {
             }}
         }}
 
+        var isOffScreen = Boolean(rect.right <= 0 || rect.bottom <= 0 || (winForPoint.innerWidth > 0 && rect.left >= winForPoint.innerWidth) || (winForPoint.innerHeight > 0 && rect.top >= winForPoint.innerHeight));
         var cx = Math.max(0, Math.min(winForPoint.innerWidth - 1, rect.x + (rect.width > 0 ? rect.width / 2 : 5)));
         var cy = Math.max(0, Math.min(winForPoint.innerHeight - 1, rect.y + (rect.height > 0 ? rect.height / 2 : 5)));
 
@@ -1739,7 +1751,27 @@ function waitFor(sel, timeout) {
             }}
         }}
 
-        var isCovered = Boolean(topEl && !isRelated);
+        var isCovered = Boolean(topEl && !isRelated && !isOffScreen);
+        if (isCovered && topEl) {{
+            var isConsentOverlay = Boolean(
+                topEl.closest && (
+                    topEl.closest('#onetrust-consent-sdk, .onetrust-pc-dark-filter, #onetrust-banner-sdk, .ot-fade-in') ||
+                    topEl.closest('.cookie-banner, .consent-banner, #cookie-law-info-bar, .cc-window') ||
+                    topEl.closest('.cdk-overlay-backdrop, .modal-backdrop')
+                )
+            );
+            if (isConsentOverlay) {{
+                try {{
+                    var dismissBtn = docForPoint.querySelector('#onetrust-accept-btn-handler, #onetrust-reject-all-handler, button.onetrust-close-btn-handler, .cookie-accept, [aria-label*=""Akzeptieren""], [aria-label*=""Schließen""]');
+                    if (dismissBtn && typeof dismissBtn.click === 'function') {{
+                        dismissBtn.click();
+                        await new Promise(function(r) {{ setTimeout(r, 120); }});
+                        topEl = docForPoint.elementFromPoint(cx, cy);
+                        isCovered = Boolean(topEl && !isRelated && !isOffScreen);
+                    }}
+                }} catch(_) {{}}
+            }}
+        }}
         var sty = winForPoint.getComputedStyle(target);
         var isPointerEventsNone = (sty.pointerEvents === 'none');
         var isVisible = (rect.width > 0 && rect.height > 0 && sty.visibility !== 'hidden' && sty.display !== 'none');
@@ -1759,11 +1791,12 @@ function waitFor(sel, timeout) {
 
         var diagnostic = {{
             isCovered: isCovered,
+            isOffScreen: isOffScreen,
             coveredBy: coveredByDesc,
             pointerEvents: sty.pointerEvents,
             framework: framework,
             rect: {{ width: Math.round(rect.width), height: Math.round(rect.height), x: Math.round(rect.x), y: Math.round(rect.y) }},
-            isVisible: isVisible,
+            isVisible: isVisible && !isOffScreen,
             disabled: Boolean(target.disabled)
         }};
 
@@ -1818,11 +1851,14 @@ function waitFor(sel, timeout) {
             text: (target.innerText || target.value || target.getAttribute('aria-label') || '').trim(),
             checked: isChecked,
             isCovered: isCovered,
+            isOffScreen: isOffScreen,
             coveredBy: coveredByDesc,
             diagnostic: diagnostic
         }};
         if (isCovered && coveredByDesc) {{
             resPayload.warning = 'Element wird physisch von ' + coveredByDesc + ' überdeckt (z. B. offener Dialog/Backdrop im Vordergrund).';
+        }} else if (isOffScreen) {{
+            resPayload.warning = 'Element liegt außerhalb des sichtbaren Viewports (z. B. eingeklappte Sidenav/Drawer bei x: ' + Math.round(rect.x) + ').';
         }}
         return JSON.stringify(resPayload);
     }} catch (err) {{
@@ -2737,7 +2773,7 @@ function waitFor(sel, timeout) {
             if (_browserControl.CoreWebView2 == null) return "{\"error\": \"WebView2 not ready\"}";
             try
             {
-                string raw = await ExecuteScriptWithCdpAsync(script);
+                string raw = await ExecuteScriptWithCdpAsync(script, awaitPromise: false, timeoutMs: 7000);
                 if (!string.IsNullOrEmpty(raw) && raw.StartsWith("\"") && raw.EndsWith("\""))
                 {
                     return JsonSerializer.Deserialize<string>(raw) ?? raw;
@@ -2852,7 +2888,8 @@ function waitFor(sel, timeout) {
             }}
         }}
         if (!target) {{
-            target = querySelectorDeep('article') || querySelectorDeep('main') || querySelectorDeep('[role=""main""]') || document.body;
+            target = document.querySelector('article, main, [role=""main""]') ||
+                     querySelectorDeep('article') || querySelectorDeep('main') || querySelectorDeep('[role=""main""]') || document.body;
         }}
         if (!target) return JSON.stringify({{ success: false, error: 'Target element not found' }});
 
@@ -2907,6 +2944,27 @@ function waitFor(sel, timeout) {
                 var txt = (el.innerText || el.textContent || '').trim();
                 if (txt === '' || el.tagName.toLowerCase() === 'svg' || el.tagName.toLowerCase() === 'i') {{
                     el.remove();
+                }}
+            }});
+        }}
+
+        // 1b. Dialog-/Turn-Strukturierung (z.B. share-turn-viewer, user-query, model-response)
+        var turnEls = clone.querySelectorAll('share-turn-viewer, [role=""article""], .chat-turn, .message-bubble, user-query, model-response');
+        if (turnEls.length > 0) {{
+            turnEls.forEach(function(turn) {{
+                var roleName = 'Dialog';
+                var tLow = turn.tagName.toLowerCase();
+                if (tLow.indexOf('user') !== -1 || turn.matches('.user, .from-user, [data-is-user=""true""]')) {{
+                    roleName = 'User';
+                }} else if (tLow.indexOf('model') !== -1 || turn.matches('.model, .from-model, [data-is-model=""true""]')) {{
+                    roleName = 'KI';
+                }}
+                var badge = document.createElement('div');
+                badge.textContent = '\n\n### [' + roleName + ']\n';
+                if (turn.firstChild) {{
+                    turn.insertBefore(badge, turn.firstChild);
+                }} else {{
+                    turn.appendChild(badge);
                 }}
             }});
         }}
@@ -3285,6 +3343,7 @@ function waitFor(sel, timeout) {
             : (root.TryGetProperty("elementId", out var ei) ? ei.GetInt32() : 0);
         if (id > 0) selector = $"[data-agy-id='{id}']";
         if (string.IsNullOrWhiteSpace(selector)) selector = "input[type='file']";
+        string triggerSelector = root.TryGetProperty("triggerSelector", out var ts) ? ts.GetString() ?? "" : (root.TryGetProperty("trigger", out var tg) ? tg.GetString() ?? "" : "");
 
         if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
         {
@@ -3303,6 +3362,7 @@ function waitFor(sel, timeout) {
             {
                 // 1. DOM im CDP aktivieren
                 await _browserControl.CoreWebView2.CallDevToolsProtocolMethodAsync("DOM.enable", "{}");
+                try { await _browserControl.CoreWebView2.CallDevToolsProtocolMethodAsync("Page.setInterceptFileChooserDialog", "{\"enabled\": true}"); } catch { }
 
                 // 2. Root Document mit Tiefe 1 initialisieren (verhindert MaxDepth-64-Crash bei tief verschachtelten Angular/Quill-DOMs)
                 string docRes = await _browserControl.CoreWebView2.CallDevToolsProtocolMethodAsync("DOM.getDocument", "{\"depth\": 1, \"pierce\": true}");
@@ -3366,6 +3426,58 @@ function waitFor(sel, timeout) {
 
                 if (targetNodeId <= 0 && string.IsNullOrEmpty(resolvedObjectId))
                 {
+                    // Fallback: Lazy-Mount durch Trigger-Klick (z. B. Google Scotty Uploader / NotebookLM)
+                    string triggerScript = $@"
+(async function() {{
+    {DeepDomHelperJs}
+    var trigSel = {JsonSerializer.Serialize(triggerSelector)};
+    var trigEl = trigSel ? querySelectorDeep(trigSel) : null;
+    if (!trigEl) {{
+        trigEl = querySelectorDeep('button[xapscottyuploadertrigger], button[aria-label*=""Dateien hochladen""], button[aria-label*=""Upload""], [data-test-id*=""upload""]');
+    }}
+    if (trigEl && typeof trigEl.click === 'function') {{
+        trigEl.click();
+        var waited = await waitFor({JsonSerializer.Serialize(selector)}, 1200);
+        return Boolean(waited);
+    }}
+    return false;
+}})()";
+                    try
+                    {
+                        string trigRes = await ExecuteScriptWithCdpAsync(triggerScript, awaitPromise: true, timeoutMs: 3000);
+                        if (trigRes.Contains("true", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string reQueryScript = $@"
+(function() {{
+    {DeepDomHelperJs}
+    return querySelectorDeep({JsonSerializer.Serialize(selector)});
+}})()";
+                            string reQueryRes = await _browserControl.CoreWebView2.CallDevToolsProtocolMethodAsync("Runtime.evaluate", JsonSerializer.Serialize(new
+                            {
+                                expression = reQueryScript,
+                                returnByValue = false
+                            }));
+                            using var reJson = JsonDocument.Parse(reQueryRes, LenientJsonOptions);
+                            if (reJson.RootElement.TryGetProperty("result", out var rObj2) && rObj2.TryGetProperty("objectId", out var oIdProp2))
+                            {
+                                resolvedObjectId = oIdProp2.GetString() ?? "";
+                                if (!string.IsNullOrEmpty(resolvedObjectId))
+                                {
+                                    string reqNodeRes = await _browserControl.CoreWebView2.CallDevToolsProtocolMethodAsync("DOM.requestNode", JsonSerializer.Serialize(new { objectId = resolvedObjectId }));
+                                    using var reqNodeJson = JsonDocument.Parse(reqNodeRes, LenientJsonOptions);
+                                    if (reqNodeJson.RootElement.TryGetProperty("nodeId", out var rNodeIdProp2))
+                                    {
+                                        targetNodeId = rNodeIdProp2.GetInt32();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                if (targetNodeId <= 0 && string.IsNullOrEmpty(resolvedObjectId))
+                {
                     string notFoundErr = $"File-Input Element '{selector}' wurde im DOM nicht gefunden.";
                     return (false, notFoundErr, new { success = false, error = notFoundErr });
                 }
@@ -3394,6 +3506,17 @@ function waitFor(sel, timeout) {
             {
                 return (false, ex.Message, new { success = false, error = ex.Message });
             }
+            finally
+            {
+                try
+                {
+                    if (_browserControl.CoreWebView2 != null)
+                    {
+                        await _browserControl.CoreWebView2.CallDevToolsProtocolMethodAsync("Page.setInterceptFileChooserDialog", "{\"enabled\": false}");
+                    }
+                }
+                catch { }
+            }
         });
 
         RecordFlight("upload", "POST", _currentSourceUrl, sw.ElapsedMilliseconds, 200, result.success, $"{selector} -> {Path.GetFileName(filePath)}", result.error, null, convId);
@@ -3419,14 +3542,30 @@ function waitFor(sel, timeout) {
             var cdpTask = RunOnDispatcherAsync<string?>(async () =>
             {
                 if (_browserControl.CoreWebView2 == null) return null;
+                bool wasCollapsed = _browserControl.Visibility == Microsoft.UI.Xaml.Visibility.Collapsed;
+                double origOpacity = _browserControl.Opacity;
                 try
                 {
-                    string cdpParams = JsonSerializer.Serialize(new { format = isJpeg ? "jpeg" : "png" });
+                    if (wasCollapsed)
+                    {
+                        // Compositor temporär aufwecken, damit Chromium Frames im Hintergrund rendert
+                        _browserControl.Opacity = 0.001;
+                        _browserControl.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+                    }
+                    string cdpParams = JsonSerializer.Serialize(new { format = isJpeg ? "jpeg" : "png", fromSurface = true });
                     return await _browserControl.CoreWebView2.CallDevToolsProtocolMethodAsync("Page.captureScreenshot", cdpParams);
                 }
                 catch
                 {
                     return null;
+                }
+                finally
+                {
+                    if (wasCollapsed)
+                    {
+                        _browserControl.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+                        _browserControl.Opacity = origOpacity;
+                    }
                 }
             });
 
@@ -4457,6 +4596,38 @@ function waitFor(sel, timeout) {
             {
                 excMsg = t.GetString()!;
             }
+
+            // Retry bei "Execution context was destroyed" (z.B. Redirect / SPA Transition während Script-Ausführung)
+            if (excMsg.Contains("Execution context was destroyed", StringComparison.OrdinalIgnoreCase))
+            {
+                await Task.Delay(200);
+                if (_browserControl.CoreWebView2 != null)
+                {
+                    try
+                    {
+                        var retryTask = _browserControl.CoreWebView2.CallDevToolsProtocolMethodAsync("Runtime.evaluate", evalParams).AsTask();
+                        if (await Task.WhenAny(retryTask, Task.Delay(Math.Min(timeoutMs, 2500))) == retryTask)
+                        {
+                            string retryResp = await retryTask;
+                            using var retryDoc = JsonDocument.Parse(retryResp, LenientJsonOptions);
+                            var retryRoot = retryDoc.RootElement;
+                            if (!retryRoot.TryGetProperty("exceptionDetails", out _) && retryRoot.TryGetProperty("result", out var rRes))
+                            {
+                                if (rRes.TryGetProperty("value", out var rVal))
+                                {
+                                    return rVal.ValueKind == JsonValueKind.String ? (rVal.GetString() ?? "") : rVal.GetRawText();
+                                }
+                                if (rRes.TryGetProperty("description", out var rDesc))
+                                {
+                                    return rDesc.GetString() ?? "";
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+            }
+
             throw new InvalidOperationException(excMsg);
         }
 

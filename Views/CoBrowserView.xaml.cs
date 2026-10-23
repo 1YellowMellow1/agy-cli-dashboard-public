@@ -134,6 +134,7 @@ public sealed partial class CoBrowserView : UserControl, IDisposable
             }
 
             PnlPlaceholder.Visibility = Visibility.Visible;
+            ProgressBarLoading.IsIndeterminate = true;
             ProgressBarLoading.Visibility = Visibility.Visible;
             if (RingPlaceholder != null)
             {
@@ -278,6 +279,12 @@ public sealed partial class CoBrowserView : UserControl, IDisposable
             _isInitialized = true;
             PnlPlaceholder.Visibility = Visibility.Collapsed;
             ProgressBarLoading.Visibility = Visibility.Collapsed;
+            ProgressBarLoading.IsIndeterminate = false;
+            if (RingPlaceholder != null)
+            {
+                RingPlaceholder.IsActive = false;
+                RingPlaceholder.Visibility = Visibility.Collapsed;
+            }
 
             // 4. Signal-Watcher für CLI-Kommunikation starten
             StartSignalWatcher(userDataFolder);
@@ -332,6 +339,7 @@ public sealed partial class CoBrowserView : UserControl, IDisposable
             if (!_isDisposed)
             {
                 ProgressBarLoading.Visibility = Visibility.Collapsed;
+                ProgressBarLoading.IsIndeterminate = false;
                 _currentStatusText = "Fehler";
                 DotStatus.Fill = (SolidColorBrush)Application.Current.Resources["AgyStatusDanger"];
                 ToolTipService.SetToolTip(BdrStatusBadge, $"Status: Fehler ({ex.Message})");
@@ -593,6 +601,7 @@ public sealed partial class CoBrowserView : UserControl, IDisposable
 
     private void CoreWebView2_NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
+        ProgressBarLoading.IsIndeterminate = true;
         ProgressBarLoading.Visibility = Visibility.Visible;
         if (!string.IsNullOrEmpty(e.Uri))
         {
@@ -603,6 +612,7 @@ public sealed partial class CoBrowserView : UserControl, IDisposable
     private void CoreWebView2_NavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
         ProgressBarLoading.Visibility = Visibility.Collapsed;
+        ProgressBarLoading.IsIndeterminate = false;
         UpdateNavButtons();
         TriggerAutoOrManualZoom();
     }
