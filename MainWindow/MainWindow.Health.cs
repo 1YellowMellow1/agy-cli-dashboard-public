@@ -1,4 +1,4 @@
-﻿using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
@@ -1940,13 +1940,13 @@ public sealed partial class MainWindow : Window
                 var w = burn.Weekly;
                 string wTempo = w != null && w.BurnRatePercentPerHour > 0.05 ? $"-{w.BurnRatePercentPerHour:0.0}%/h" : "stabil";
                 string runwayStr = w?.EstimatedRunway.HasValue == true ? $" · Reichweite: ~{AgyQuotaService.FormatTimeSpanHuman(w.EstimatedRunway.Value)}" : "";
-                string polsterStr = w != null && Math.Abs(w.BudgetBufferPercent) > 0.01 ? $" · Polster: +{w.BudgetBufferPercent:0.0}%" : "";
+                string polsterStr = w != null && Math.Abs(w.BudgetBufferPercent) > 0.01 ? $" · Polster: {(w.BudgetBufferPercent >= 0 ? "+" : "")}{w.BudgetBufferPercent:0.0}%" : "";
                 sb.AppendLine($"• Verbrauchstempo: {wTempo}{runwayStr}{polsterStr} · Nachhaltig bis Reset");
             }
             else
             {
                 var w = burn.Weekly;
-                string polsterStr = w != null && Math.Abs(w.BudgetBufferPercent) > 0.01 ? $" · Polster: +{w.BudgetBufferPercent:0.0}%" : "";
+                string polsterStr = w != null && Math.Abs(w.BudgetBufferPercent) > 0.01 ? $" · Polster: {(w.BudgetBufferPercent >= 0 ? "+" : "")}{w.BudgetBufferPercent:0.0}%" : "";
                 sb.AppendLine($"• Verbrauchstempo: Inaktiv / Pause{polsterStr}");
             }
         }
