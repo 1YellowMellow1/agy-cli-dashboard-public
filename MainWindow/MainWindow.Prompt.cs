@@ -921,9 +921,10 @@ public sealed partial class MainWindow : Window
         targetControl.ConPTYTerm.WriteToTerm(
             PrepareConPtyPayload(payloadText, preserveLeadingSpace: isVoicePending, includeTrailingCr: false));
 
-        // 2. Kurze Settle-Pause (45ms), damit ConPTY und BubbleTea das Paste-Event (tea.PasteMsg)
-        // vollständig verarbeitet und den Text in die EditArea übernommen haben, bevor VK_RETURN folgt.
-        await Task.Delay(45);
+        // 2. Settle-Pause: BubbleTea auf Windows benötigt bei gefülltem Puffer/großen Konversationen
+        // ausreichend Zeit, um tea.PasteMsg vollständig in der Textarea zu verarbeiten.
+        // 65ms gewährt ConPTY und BubbleTea genügend Headroom, ohne für den Benutzer spürbar zu sein.
+        await Task.Delay(65);
         if ((activeSession != null && !_terminalSessions.Contains(activeSession)) || targetControl.ConPTYTerm == null)
         {
             return;
@@ -934,16 +935,23 @@ public sealed partial class MainWindow : Window
         targetControl.ConPTYTerm.WriteToTerm("\r");
         TelemetryLogger.Log($"[SendPromptToTerminal] Dispatched prompt ({payloadText.Length} chars, isVoicePending={isVoicePending}) via 2-step Bracketed Paste + \\r to ConPTY.");
 
-        // 4. Zusätzlicher Sicherheits-Impuls nach 120ms für den Fall, dass das Terminal im Idle-Zustand
-        // den ersten Enter-Impuls (z. B. nach langem Voice-Diktat) noch nicht umgesetzt hat.
-        await Task.Delay(120);
-        if ((activeSession == null || _terminalSessions.Contains(activeSession)) && targetControl.ConPTYTerm != null)
+        // 4. Zweistufiger Sicherheits-Impuls (nach 140ms):
+        // BubbleTea kann bei umfangreichen vorangegangenen Markdown-Ausgaben den ersten \r-Impuls
+        // verschlucken, wenn dieser während eines internen Layout-Reflows eintrifft.
+        // Wir senden diesen Submit-Impuls bedingungslos (solange keine Sprachaufnahme läuft),
+        // da das Absenden einer getippten Nachricht an ConPTY immer abgeschlossen werden muss und
+        // fragile Terminal-Puffer-Heuristiken (IsTerminalAtIdlePrompt) bei langen Turns fehlschlagen.
+        if (!isVoicePending)
         {
-            int postPhase = Helpers.TerminalBufferManager.GetTerminalVoiceBannerPhase(targetControl.ConPTYTerm);
-            if (postPhase == 0 && Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(targetControl.ConPTYTerm))
+            await Task.Delay(140);
+            if ((activeSession == null || _terminalSessions.Contains(activeSession)) && targetControl.ConPTYTerm != null)
             {
-                targetControl.ConPTYTerm.WriteToTerm("\r");
-                TelemetryLogger.Log($"[SendPromptToTerminal] Dispatched follow-up \\r after Bracketed Paste to guarantee prompt submission (isVoicePending={isVoicePending}).");
+                int postPhase = Helpers.TerminalBufferManager.GetTerminalVoiceBannerPhase(targetControl.ConPTYTerm);
+                if (postPhase == 0)
+                {
+                    targetControl.ConPTYTerm.WriteToTerm("\r");
+                    TelemetryLogger.Log("[SendPromptToTerminal] Dispatched follow-up \\r after Bracketed Paste to guarantee prompt submission.");
+                }
             }
         }
     }
@@ -1058,22 +1066,37 @@ public sealed partial class MainWindow : Window
                         TelemetryLogger.Log($"[PromptDeliveryCheck] OK: Prompt '{promptSnippet}' ({rawPrompt.Length} chars) confirmed as step {latestUserStep} in {convId}.db after {sw.ElapsedMilliseconds}ms.");
                         return;
                     }
-                }
 
-                if (session.IsWorking && !wasSessionBusyBeforeSend)
-                {
-                    TelemetryLogger.Log($"[PromptDeliveryCheck] OK: Session started working (IsWorking=True) for prompt '{promptSnippet}' after {sw.ElapsedMilliseconds}ms.");
-                    return;
+                    // Echter SQLite-Engine-Beweis: Hat der agy-Prozess mit der Bearbeitung begonnen?
+                    // NIEMALS das UI-Flag session.IsWorking prüfen, da dieses beim Absenden vom UI-Thread lokal gesetzt wird!
+                    var nativeWorking = Services.DatabaseService.GetNativeConversationWorkingState(convId);
+                    if (nativeWorking.Evaluated && nativeWorking.IsWorking)
+                    {
+                        TelemetryLogger.Log($"[PromptDeliveryCheck] OK: Engine started working in SQLite ({nativeWorking.Details}) for prompt '{promptSnippet}' after {sw.ElapsedMilliseconds}ms.");
+                        return;
+                    }
+
+                    bool hasNewMaxStep = baseMaxIdx >= 0 ? latestMaxStep > baseMaxIdx : latestMaxStep >= 0;
+                    if (hasNewMaxStep && !wasSessionBusyBeforeSend)
+                    {
+                        TelemetryLogger.Log($"[PromptDeliveryCheck] OK: New step {latestMaxStep} detected in {convId}.db for prompt '{promptSnippet}' after {sw.ElapsedMilliseconds}ms.");
+                        return;
+                    }
                 }
 
                 if (!followUpImpulseSent && sw.ElapsedMilliseconds >= 2200 && targetControl.ConPTYTerm != null)
                 {
                     followUpImpulseSent = true;
-                    bool isAtIdle = Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(targetControl.ConPTYTerm);
-                    if (isAtIdle && !session.IsWorking)
+                    bool engineRunning = false;
+                    if (!string.IsNullOrEmpty(convId))
+                    {
+                        var nw = Services.DatabaseService.GetNativeConversationWorkingState(convId);
+                        engineRunning = nw.Evaluated && nw.IsWorking;
+                    }
+                    if (!engineRunning)
                     {
                         targetControl.ConPTYTerm.WriteToTerm("\r");
-                        TelemetryLogger.Log($"[PromptDeliveryCheck] Dispatched 2.2s recovery \r impulse for unconfirmed prompt '{promptSnippet}'.");
+                        TelemetryLogger.Log($"[PromptDeliveryCheck] Dispatched 2.2s recovery \\r impulse for unconfirmed prompt '{promptSnippet}'.");
                     }
                 }
             }
