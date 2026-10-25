@@ -104,6 +104,19 @@ public sealed class QuotaBurnRateBucketAnalysis
     public double ConsumedPercentInWindow { get; init; }
 }
 
+public sealed class QuotaBurnOpportunity
+{
+    public bool IsActive { get; init; }
+    public string TriggerBucketDisplayName { get; init; } = "";
+    public double RemainingPercent { get; init; }
+    public TimeSpan TimeToReset { get; init; }
+    public double SurplusPercent { get; init; }
+    public string Headline { get; init; } = "";
+    public string Details { get; init; } = "";
+    public string Recommendation { get; init; } = "";
+    public string BadgeGlyph { get; init; } = "⚡";
+}
+
 public sealed class QuotaBurnRateAnalysis
 {
     public QuotaAlertLevel OverallAlertLevel { get; init; } = QuotaAlertLevel.Normal;
@@ -115,6 +128,7 @@ public sealed class QuotaBurnRateAnalysis
     public bool IsHighWorkTolerated { get; init; }
     public string WarningHeadline { get; init; } = "";
     public string WarningDetails { get; init; } = "";
+    public QuotaBurnOpportunity? BurnOpportunity { get; init; }
 }
 
 public sealed class AgyQuotaSummaryResult
@@ -128,6 +142,7 @@ public sealed class AgyQuotaSummaryResult
     public DateTime RetrievedAtLocal { get; init; } = DateTime.Now;
     public string? ErrorMessage { get; init; }
     public QuotaBurnRateAnalysis? BurnRateAnalysis { get; set; }
+    public QuotaBurnOpportunity? BurnOpportunity => BurnRateAnalysis?.BurnOpportunity;
 
     public string HeaderBadgeText
     {
@@ -751,7 +766,8 @@ public sealed class AgyQuotaService
             {
                 OverallAlertLevel = QuotaAlertLevel.Normal,
                 SampleCount = history.Count,
-                ObservationWindow = TimeSpan.Zero
+                ObservationWindow = TimeSpan.Zero,
+                BurnOpportunity = EvaluateBurnOpportunity(currentResult, null, null)
             };
             LastBurnRateAnalysis = analysis;
             return analysis;
@@ -813,7 +829,9 @@ public sealed class AgyQuotaService
         }
         else if (highWorkTolerated)
         {
-            var hw = weeklyAnalysis.IsHighWorkTolerated ? weeklyAnalysis : fiveHourAnalysis;
+            var hw = (weeklyAnalysis.IsHighWorkTolerated && weeklyAnalysis.BurnRatePercentPerHour > 0.05)
+                ? weeklyAnalysis
+                : (fiveHourAnalysis.IsHighWorkTolerated ? fiveHourAnalysis : weeklyAnalysis);
             headline = "High-Work-Phase: Kontingent-Puffer komfortabel";
             string wRunway = hw.EstimatedRunway.HasValue ? $" · Reichweite: ~{FormatTimeSpanHuman(hw.EstimatedRunway.Value)}" : "";
             string sign = hw.BudgetBufferPercent >= 0 ? "+" : "";
@@ -827,6 +845,8 @@ public sealed class AgyQuotaService
             details = $"Verbrauchstempo: -{w.BurnRatePercentPerHour:0.0}%/h{runwayStr} · Nachhaltig bis Reset (Polster: {polsterSign}{w.BudgetBufferPercent:0.0}%)";
         }
 
+        var burnOpp = EvaluateBurnOpportunity(currentResult, weeklyAnalysis, fiveHourAnalysis);
+
         var res = new QuotaBurnRateAnalysis
         {
             OverallAlertLevel = overall,
@@ -837,11 +857,103 @@ public sealed class AgyQuotaService
             HasActiveConsumption = active,
             IsHighWorkTolerated = highWorkTolerated,
             WarningHeadline = headline,
-            WarningDetails = details
+            WarningDetails = details,
+            BurnOpportunity = burnOpp
         };
 
         LastBurnRateAnalysis = res;
         return res;
+    }
+
+    public static QuotaBurnOpportunity? EvaluateBurnOpportunity(
+        AgyQuotaSummaryResult result,
+        QuotaBurnRateBucketAnalysis? weekly = null,
+        QuotaBurnRateBucketAnalysis? fiveHour = null)
+    {
+        if (!result.IsSuccess) return null;
+
+        double p5 = fiveHour?.CurrentPercent ?? (result.Gemini5h?.RemainingPercent ?? 0.0);
+        double pw = weekly?.CurrentPercent ?? (result.GeminiWeekly?.RemainingPercent ?? 100.0);
+
+        // Safety Gate: Weekly quota must be safe from collision / exhaustion
+        double wBuf = weekly?.BudgetBufferPercent ?? 0.0;
+        bool weeklyAlert = weekly?.AlertLevel is QuotaAlertLevel.Warning or QuotaAlertLevel.Critical;
+        if (weeklyAlert || pw < 30.0 || wBuf < -5.0)
+        {
+            return null;
+        }
+
+        // 1. Check 5h-Window Burn Opportunity
+        TimeSpan? t5 = fiveHour?.TimeToReset;
+        if (!t5.HasValue && result.Gemini5h?.ResetTimeUtc.HasValue == true)
+        {
+            var diff = result.Gemini5h.ResetTimeUtc.Value - DateTimeOffset.UtcNow;
+            if (diff > TimeSpan.Zero) t5 = diff;
+        }
+
+        if (t5.HasValue && t5.Value > TimeSpan.Zero)
+        {
+            var rem = t5.Value;
+            double buf5 = fiveHour?.BudgetBufferPercent ?? (p5 - (rem.TotalMinutes / 300.0 * 100.0));
+
+            // Conditions for 5h-burn:
+            // - Imminent reset (<= 60 mins) with large surplus (buf >= +35% or p5 >= 70%)
+            // - Or <= 45 mins with p5 >= 55%
+            // - Or <= 25 mins with p5 >= 40%
+            bool is5hBurn = (rem <= TimeSpan.FromMinutes(60) && (buf5 >= 35.0 || p5 >= 70.0))
+                         || (rem <= TimeSpan.FromMinutes(45) && p5 >= 55.0)
+                         || (rem <= TimeSpan.FromMinutes(25) && p5 >= 40.0);
+
+            if (is5hBurn)
+            {
+                string tStr = FormatTimeSpanHuman(rem);
+                double surplus = buf5 > 0 ? buf5 : Math.Max(0.0, p5 - (rem.TotalMinutes / 300.0 * 100.0));
+                return new QuotaBurnOpportunity
+                {
+                    IsActive = true,
+                    TriggerBucketDisplayName = "5-Stunden-Limit",
+                    RemainingPercent = p5,
+                    TimeToReset = rem,
+                    SurplusPercent = surplus,
+                    Headline = $"⚡ KONTINGENT-TURBO: 5h-Reset in {tStr} bei {p5:0.0}% Rest!",
+                    Details = $"5-Stunden-Reset steht kurz bevor ({tStr}). Woche ist mit {pw:0.0}% absolut sicher.",
+                    Recommendation = "Perfekter Zeitpunkt für rechenintensive Tasks, Deep Think, High Effort oder Gemini 4 Argon!",
+                    BadgeGlyph = "⚡"
+                };
+            }
+        }
+
+        // 2. Check Weekly-Window Endspurt
+        TimeSpan? tw = weekly?.TimeToReset;
+        if (!tw.HasValue && result.GeminiWeekly?.ResetTimeUtc.HasValue == true)
+        {
+            var diffW = result.GeminiWeekly.ResetTimeUtc.Value - DateTimeOffset.UtcNow;
+            if (diffW > TimeSpan.Zero) tw = diffW;
+        }
+
+        if (tw.HasValue && tw.Value > TimeSpan.Zero)
+        {
+            var remW = tw.Value;
+            double bufW = weekly?.BudgetBufferPercent ?? 0.0;
+            if (remW <= TimeSpan.FromHours(8) && (bufW >= 25.0 || pw >= 45.0))
+            {
+                string tStr = FormatTimeSpanHuman(remW);
+                return new QuotaBurnOpportunity
+                {
+                    IsActive = true,
+                    TriggerBucketDisplayName = "Wochen-Limit",
+                    RemainingPercent = pw,
+                    TimeToReset = remW,
+                    SurplusPercent = bufW > 0 ? bufW : pw,
+                    Headline = $"🚀 WOCHEN-ENDSPURT: Wochen-Reset in {tStr} bei {pw:0.0}% Rest!",
+                    Details = $"Wochenlimit wird in {tStr} erneuert. Verbleibendes Kontingent kann voll ausgeschöpft werden.",
+                    Recommendation = "Große Refactorings, Multi-Agent-Läufe und maximale Inferenz-Tiefe freigegeben!",
+                    BadgeGlyph = "🚀"
+                };
+            }
+        }
+
+        return null;
     }
 
     private static QuotaBurnRateBucketAnalysis AnalyzeBucket(
@@ -967,52 +1079,92 @@ public sealed class AgyQuotaService
         // 5. Intelligent Multi-Tier Evaluation: High-Work Tolerance vs. True Collisions
         if (isWeekly)
         {
-            double hoursToExhaustBuffer = (shortBurnRate > 0.1 && bufferDelta > 0) ? (bufferDelta / shortBurnRate) : 999.0;
+            double sustainableRate = timeToReset.HasValue && timeToReset.Value.TotalHours > 0
+                ? (currentPercent / timeToReset.Value.TotalHours)
+                : 0.0;
 
-            // Fall A: Komfortables Kontingent-Polster (deutlich vor linearem Soll-Pfad)
-            if (bufferDelta >= 5.0 && currentPercent >= 30.0)
+            // Stufe 1: Hohes Restbudget (>= 70%) -> Inferenz-Sprints sind normale Arbeitsphasen, KEIN Budget-Mangel!
+            if (currentPercent >= 70.0)
             {
-                if (hoursToExhaustBuffer >= 2.5 && sessionConsumed < 18.0)
+                // Warnung nur bei extremem Dauerfeuer / runaway Script (> 20%/h Session-Dauerbrenner oder Session-Verbrauch > 25%)
+                if (sessionBurnRate > 20.0 && sessionConsumed >= 25.0)
+                {
+                    level = QuotaAlertLevel.Warning;
+                    highWorkStatus = "⚠️ Ungewöhnlich hoher Dauerverbrauch (>20%/h)";
+                }
+                else
+                {
+                    isHighWorkTolerated = true;
+                    level = QuotaAlertLevel.Normal;
+                    string sign = bufferDelta >= 0 ? "+" : "";
+                    highWorkStatus = $"🔥 High-Work toleriert · Polster: {sign}{bufferDelta:0.0}%";
+                }
+            }
+            // Stufe 2: Mittleres Restbudget (40% - 70%)
+            else if (currentPercent >= 40.0)
+            {
+                // Fall A: Positives oder neutrales Polster (>= -3.0%) -> Arbeitsphase im Rahmen
+                if (bufferDelta >= -3.0)
+                {
+                    // Warnung nur bei intensivem Dauersprint, wenn Session-Verbrauch signifikant ist
+                    if (sessionBurnRate > 6.0 && sessionConsumed >= 15.0)
+                    {
+                        level = QuotaAlertLevel.Warning;
+                        highWorkStatus = "⚠️ Hoher Session-Verbrauch im Wochenverlauf";
+                    }
+                    else
+                    {
+                        isHighWorkTolerated = true;
+                        level = QuotaAlertLevel.Normal;
+                        string sign = bufferDelta >= 0 ? "+" : "";
+                        highWorkStatus = $"🔥 High-Work toleriert · Polster: {sign}{bufferDelta:0.0}%";
+                    }
+                }
+                else // bufferDelta < -3.0% (bereits spürbarer Rückstand gegenüber linearem Soll)
+                {
+                    if (displayBurnRate > sustainableRate * 1.3 && shortConsumed >= 0.5 && ratio > 1.25)
+                    {
+                        level = QuotaAlertLevel.Warning;
+                        highWorkStatus = "⚠️ Wochen-Rückstand: Verbrauch übersteigt nachhaltige Rate";
+                    }
+                    else
+                    {
+                        // Moderater Verbrauch trotz Rückstand wird noch toleriert
+                        isHighWorkTolerated = true;
+                        level = QuotaAlertLevel.Normal;
+                        highWorkStatus = $"🔥 Arbeitsphase toleriert · Polster: {bufferDelta:0.0}%";
+                    }
+                }
+            }
+            // Stufe 3: Kritisches Restbudget (< 40%)
+            else
+            {
+                if (displayBurnRate > 0.05 && ratio > 1.0)
+                {
+                    if (currentPercent < 20.0 || (deficit.HasValue && deficit.Value > TimeSpan.FromHours(24)))
+                    {
+                        level = QuotaAlertLevel.Critical;
+                        highWorkStatus = "🚨 Kollisionskurs: Wochen-Limit erschöpft vor Reset";
+                    }
+                    else if (deficit.HasValue && deficit.Value > TimeSpan.FromHours(4))
+                    {
+                        level = QuotaAlertLevel.Warning;
+                        highWorkStatus = "⚠️ Wochen-Limit läuft knapp bis zum Reset";
+                    }
+                }
+                else if (bufferDelta >= 0.0 && currentPercent >= 25.0)
                 {
                     isHighWorkTolerated = true;
                     level = QuotaAlertLevel.Normal;
                     highWorkStatus = $"🔥 High-Work toleriert · Polster: +{bufferDelta:0.0}%";
                 }
-                else if (hoursToExhaustBuffer < 2.5)
-                {
-                    level = QuotaAlertLevel.Warning;
-                    highWorkStatus = $"⚠️ Puffer schmilzt rasch durch High-Work (~{hoursToExhaustBuffer:0.1}h bis Soll)";
-                }
-            }
-            else if (bufferDelta > -1.0 && bufferDelta < 5.0)
-            {
-                // Dünner / neutraler Puffer: moderate Sprints erlaubt, scharfe Warnung bei Dauerfeuer
-                if (shortBurnRate > 2.5 || (ratio > 1.25 && currentPercent < 35.0))
-                {
-                    level = QuotaAlertLevel.Warning;
-                    highWorkStatus = "⚠️ Dünner Kontingent-Puffer bei aktiver Inferenz";
-                }
-            }
-            else // bufferDelta <= -1.0 (im echten Rückstand)
-            {
-                double sustainableRate = timeToReset.HasValue && timeToReset.Value.TotalHours > 0 ? (currentPercent / timeToReset.Value.TotalHours) : 0.0;
-                if (displayBurnRate > sustainableRate * 1.15 && shortConsumed >= 0.5)
-                {
-                    if (ratio > 1.4 && currentPercent < 35.0)
-                    {
-                        level = QuotaAlertLevel.Critical;
-                    }
-                    else if (ratio > 1.05)
-                    {
-                        level = QuotaAlertLevel.Warning;
-                    }
-                }
             }
 
-            // Sicherheits-Leitplanke bei absolut niedrigem Restbudget
+            // Sicherheits-Leitplanke bei absolut niedrigem Restbudget (< 15%)
             if (currentPercent < 15.0 && displayBurnRate > 0.05 && ratio > 1.0)
             {
                 level = QuotaAlertLevel.Critical;
+                highWorkStatus = "🚨 Kritisches Restbudget (< 15%) erschöpft vor Reset";
             }
         }
         else

@@ -159,7 +159,16 @@ public sealed partial class MainWindow : Window
                        path.Contains("\\.vs\\", StringComparison.OrdinalIgnoreCase) ||
                        path.Contains("/.vs/", StringComparison.OrdinalIgnoreCase) ||
                        path.Contains("\\node_modules\\", StringComparison.OrdinalIgnoreCase) ||
-                       path.Contains("/node_modules/", StringComparison.OrdinalIgnoreCase);
+                       path.Contains("/node_modules/", StringComparison.OrdinalIgnoreCase) ||
+                       path.Contains("\\__pycache__\\", StringComparison.OrdinalIgnoreCase) ||
+                       path.Contains("/__pycache__/", StringComparison.OrdinalIgnoreCase) ||
+                       path.Contains("\\.pytest_cache\\", StringComparison.OrdinalIgnoreCase) ||
+                       path.Contains("/.pytest_cache/", StringComparison.OrdinalIgnoreCase) ||
+                       path.Contains("\\.venv\\", StringComparison.OrdinalIgnoreCase) ||
+                       path.Contains("/.venv/", StringComparison.OrdinalIgnoreCase) ||
+                       path.Contains("\\venv\\", StringComparison.OrdinalIgnoreCase) ||
+                       path.Contains("/venv/", StringComparison.OrdinalIgnoreCase) ||
+                       path.EndsWith("coordination.json", StringComparison.OrdinalIgnoreCase);
 
         if (isStructuralTreeChange && !isNoise)
         {
@@ -173,7 +182,9 @@ public sealed partial class MainWindow : Window
                         {
                             try
                             {
-                                if (!string.IsNullOrEmpty(_lastFilesProjectPath) && Directory.Exists(_lastFilesProjectPath))
+                                if (string.Equals(_uiStates?.LastActiveTab, "files", StringComparison.OrdinalIgnoreCase) &&
+                                    !string.IsNullOrEmpty(_lastFilesProjectPath) &&
+                                    Directory.Exists(_lastFilesProjectPath))
                                 {
                                     UpdateFilesTab(_lastFilesIsGlobal, _lastFilesProjectPath, _lastFilesProjectName ?? "");
                                 }
@@ -185,7 +196,7 @@ public sealed partial class MainWindow : Window
                         });
                     }, null, System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
 
-                    _filesTabDebounceTimer.Change(400, System.Threading.Timeout.Infinite);
+                    _filesTabDebounceTimer.Change(600, System.Threading.Timeout.Infinite);
                 }
             }
         }
@@ -219,7 +230,7 @@ public sealed partial class MainWindow : Window
                 });
             }, null, System.Threading.Timeout.Infinite, System.Threading.Timeout.Infinite);
 
-            _badgeDebounceTimer.Change(300, System.Threading.Timeout.Infinite);
+            _badgeDebounceTimer.Change(800, System.Threading.Timeout.Infinite);
         }
     }
 
@@ -289,6 +300,8 @@ public sealed partial class MainWindow : Window
         catch { }
     }
 
+    private readonly System.Threading.SemaphoreSlim _statusBadgeGitGate = new(1, 1);
+
     public void UpdateStatusBadges(bool immediate = false)
     {
         var (focusName, focusPath) = GetActiveTerminalProjectFocus();
@@ -306,140 +319,158 @@ public sealed partial class MainWindow : Window
             }
             if (seq != _statusBadgeQuerySeq) return;
 
-            string gitTooltip = "Git-Zentrale (Kein Repository gefunden)";
-            bool isGitDirty = false;
-
-            // 1. Git-Status
-            if (!string.IsNullOrEmpty(projectPath) && Directory.Exists(Path.Combine(projectPath, ".git")))
+            bool lockTaken = false;
+            try
             {
-                try
+                lockTaken = await _statusBadgeGitGate.WaitAsync(TimeSpan.FromSeconds(5));
+                if (!lockTaken || seq != _statusBadgeQuerySeq) return;
+
+                string gitTooltip = "Git-Zentrale (Kein Repository gefunden)";
+                bool isGitDirty = false;
+
+                // 1. Git-Status
+                if (!string.IsNullOrEmpty(projectPath) && Directory.Exists(Path.Combine(projectPath, ".git")))
                 {
-                    var psiBranch = new System.Diagnostics.ProcessStartInfo("git", "rev-parse --abbrev-ref HEAD")
+                    try
                     {
-                        WorkingDirectory = projectPath
-                    };
-                    psiBranch.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0";
-                    var branchRes = await ProcessRunner.RunAsync(psiBranch, TimeSpan.FromSeconds(3));
-                    string branchName = (branchRes.ExitCode == 0 && !string.IsNullOrWhiteSpace(branchRes.StandardOutput))
-                        ? branchRes.StandardOutput.Trim()
-                        : "master";
+                        var psiBranch = new System.Diagnostics.ProcessStartInfo("git", "rev-parse --abbrev-ref HEAD")
+                        {
+                            WorkingDirectory = projectPath
+                        };
+                        psiBranch.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0";
+                        var branchRes = await ProcessRunner.RunAsync(psiBranch, TimeSpan.FromSeconds(3));
+                        string branchName = (branchRes.ExitCode == 0 && !string.IsNullOrWhiteSpace(branchRes.StandardOutput))
+                            ? branchRes.StandardOutput.Trim()
+                            : "master";
 
-                    var psiStatus = new System.Diagnostics.ProcessStartInfo("git", "status --porcelain")
-                    {
-                        WorkingDirectory = projectPath
-                    };
-                    psiStatus.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0";
-                    var statusRes = await ProcessRunner.RunAsync(psiStatus, TimeSpan.FromSeconds(3));
+                        if (seq != _statusBadgeQuerySeq) return;
 
-                    int uncommittedCount = 0;
-                    if (statusRes.ExitCode == 0 && !string.IsNullOrWhiteSpace(statusRes.StandardOutput))
-                    {
-                        uncommittedCount = statusRes.StandardOutput.Trim().Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Length;
+                        var psiStatus = new System.Diagnostics.ProcessStartInfo("git", "status --porcelain")
+                        {
+                            WorkingDirectory = projectPath
+                        };
+                        psiStatus.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0";
+                        var statusRes = await ProcessRunner.RunAsync(psiStatus, TimeSpan.FromSeconds(3));
+
+                        int uncommittedCount = 0;
+                        if (statusRes.ExitCode == 0 && !string.IsNullOrWhiteSpace(statusRes.StandardOutput))
+                        {
+                            uncommittedCount = statusRes.StandardOutput.Trim().Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Length;
+                        }
+                        isGitDirty = uncommittedCount > 0;
+
+                        if (seq != _statusBadgeQuerySeq) return;
+
+                        var psiLog = new System.Diagnostics.ProcessStartInfo("git", "log -1 --format=\"%cd | %s\" --date=format:\"%d.%m.%Y %H:%M\"")
+                        {
+                            WorkingDirectory = projectPath
+                        };
+                        psiLog.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0";
+                        var logRes = await ProcessRunner.RunAsync(psiLog, TimeSpan.FromSeconds(3));
+                        string lastCommit = (logRes.ExitCode == 0 && !string.IsNullOrWhiteSpace(logRes.StandardOutput))
+                            ? logRes.StandardOutput.Trim()
+                            : "Keine Commits vorhanden";
+
+                        if (isGitDirty)
+                        {
+                            gitTooltip = $"Git-Zentrale · Branch: {branchName}\n⚠️ {uncommittedCount} ungespeicherte Änderung(en)\nLetzter Commit: {lastCommit}\n\nKlick: Git-Seitenleiste öffnen";
+                        }
+                        else
+                        {
+                            gitTooltip = $"Git-Zentrale · Branch: {branchName}\n✓ Arbeitsverzeichnis sauber\nLetzter Commit: {lastCommit}\n\nKlick: Git-Seitenleiste öffnen";
+                        }
                     }
-                    isGitDirty = uncommittedCount > 0;
-
-                    var psiLog = new System.Diagnostics.ProcessStartInfo("git", "log -1 --format=\"%cd | %s\" --date=format:\"%d.%m.%Y %H:%M\"")
+                    catch (Exception gEx)
                     {
-                        WorkingDirectory = projectPath
-                    };
-                    psiLog.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0";
-                    var logRes = await ProcessRunner.RunAsync(psiLog, TimeSpan.FromSeconds(3));
-                    string lastCommit = (logRes.ExitCode == 0 && !string.IsNullOrWhiteSpace(logRes.StandardOutput))
-                        ? logRes.StandardOutput.Trim()
-                        : "Keine Commits vorhanden";
-
-                    if (isGitDirty)
-                    {
-                        gitTooltip = $"Git-Zentrale · Branch: {branchName}\n⚠️ {uncommittedCount} ungespeicherte Änderung(en)\nLetzter Commit: {lastCommit}\n\nKlick: Git-Seitenleiste öffnen";
-                    }
-                    else
-                    {
-                        gitTooltip = $"Git-Zentrale · Branch: {branchName}\n✓ Arbeitsverzeichnis sauber\nLetzter Commit: {lastCommit}\n\nKlick: Git-Seitenleiste öffnen";
+                        gitTooltip = $"Git-Zentrale · Fehler: {gEx.Message}\nKlick: Git-Seitenleiste öffnen";
                     }
                 }
-                catch (Exception gEx)
-                {
-                    gitTooltip = $"Git-Zentrale · Fehler: {gEx.Message}\nKlick: Git-Seitenleiste öffnen";
-                }
-            }
 
-            if (seq != _statusBadgeQuerySeq) return;
-
-            // 2. Protokoll-Status
-            bool hasProtocol = false;
-            bool isProtocolFresh = false;
-            string protocolTooltip = "Projekt-Protokoll: docs/protocol.md (Noch nicht angelegt)\n\nKlick: Protokoll-Datei jetzt anlegen";
-            if (!string.IsNullOrEmpty(projectPath))
-            {
-                string protoFile = Path.Combine(projectPath, "docs", "protocol.md");
-                if (!File.Exists(protoFile)) protoFile = Path.Combine(projectPath, "docs", "protokoll.md");
-
-                if (File.Exists(protoFile))
-                {
-                    hasProtocol = true;
-                    var fi = new FileInfo(protoFile);
-                    var lastMod = fi.LastWriteTime;
-                    isProtocolFresh = (DateTime.Now - lastMod).TotalHours < 24;
-                    string freshLabel = isProtocolFresh ? "✓ Heute/kürzlich gepflegt" : "Älterer Stand";
-                    protocolTooltip = $"Projekt-Protokoll: docs/protocol.md\n{freshLabel} ({lastMod:dd.MM.yyyy HH:mm} Uhr)\n\nKlick: Öffnet docs/protocol.md im Editor";
-                }
-            }
-
-            // 3. Wissensdatenbank-Status
-            bool hasKnowledge = false;
-            bool isKnowledgeFresh = false;
-            string globalKnowledgeDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "skills", "knowledge-base", "custom-knowledge");
-            int globalDocCount = 0;
-            if (Directory.Exists(globalKnowledgeDir))
-            {
-                try { globalDocCount = Directory.GetFiles(globalKnowledgeDir, "*.md").Length; } catch { }
-            }
-
-            string knowledgeTooltip = $"Wissensdatenbank: docs/knowledge.md (Noch nicht angelegt)\nGlobales Wissen: {globalDocCount} Dokument(e)\n\nKlick: Öffnet oder erstellt docs/knowledge.md";
-            if (!string.IsNullOrEmpty(projectPath))
-            {
-                string knowFile = Path.Combine(projectPath, "docs", "knowledge.md");
-                if (File.Exists(knowFile))
-                {
-                    hasKnowledge = true;
-                    var fi = new FileInfo(knowFile);
-                    var lastMod = fi.LastWriteTime;
-                    isKnowledgeFresh = (DateTime.Now - lastMod).TotalHours < 24;
-                    string freshLabel = isKnowledgeFresh ? "✓ Heute/kürzlich gepflegt" : "Älterer Stand";
-                    knowledgeTooltip = $"Wissensdatenbank: docs/knowledge.md\n{freshLabel} ({lastMod:dd.MM.yyyy HH:mm} Uhr)\nGlobales Wissen: {globalDocCount} Dokument(e)\n\nKlick: Öffnet docs/knowledge.md im Editor";
-                }
-            }
-
-            if (seq != _statusBadgeQuerySeq) return;
-
-            DispatcherQueue?.TryEnqueue(() =>
-            {
                 if (seq != _statusBadgeQuerySeq) return;
 
-                _isGitDirty = isGitDirty;
-                _hasProtocolFile = hasProtocol;
-                _isProtocolFresh = isProtocolFresh;
-                _hasKnowledgeFile = hasKnowledge;
-                _isKnowledgeFresh = isKnowledgeFresh;
+                // 2. Protokoll-Status
+                bool hasProtocol = false;
+                bool isProtocolFresh = false;
+                string protocolTooltip = "Projekt-Protokoll: docs/protocol.md (Noch nicht angelegt)\n\nKlick: Protokoll-Datei jetzt anlegen";
+                if (!string.IsNullOrEmpty(projectPath))
+                {
+                    string protoFile = Path.Combine(projectPath, "docs", "protocol.md");
+                    if (!File.Exists(protoFile)) protoFile = Path.Combine(projectPath, "docs", "protokoll.md");
 
-                if (BtnGitStatusBadge != null)
-                {
-                    Helpers.TooltipHelper.SetToolTip(BtnGitStatusBadge, gitTooltip);
-                }
-                if (BtnProtocolBadge != null)
-                {
-                    Helpers.TooltipHelper.SetToolTip(BtnProtocolBadge, protocolTooltip);
-                }
-                if (BtnKnowledgeBadge != null)
-                {
-                    Helpers.TooltipHelper.SetToolTip(BtnKnowledgeBadge, knowledgeTooltip);
+                    if (File.Exists(protoFile))
+                    {
+                        hasProtocol = true;
+                        var fi = new FileInfo(protoFile);
+                        var lastMod = fi.LastWriteTime;
+                        isProtocolFresh = (DateTime.Now - lastMod).TotalHours < 24;
+                        string freshLabel = isProtocolFresh ? "✓ Heute/kürzlich gepflegt" : "Älterer Stand";
+                        protocolTooltip = $"Projekt-Protokoll: docs/protocol.md\n{freshLabel} ({lastMod:dd.MM.yyyy HH:mm} Uhr)\n\nKlick: Öffnet docs/protocol.md im Editor";
+                    }
                 }
 
-                if (!_flashGitPending && !_flashProtocolPending && !_flashKnowledgePending)
+                // 3. Wissensdatenbank-Status
+                bool hasKnowledge = false;
+                bool isKnowledgeFresh = false;
+                string globalKnowledgeDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "skills", "knowledge-base", "custom-knowledge");
+                int globalDocCount = 0;
+                if (Directory.Exists(globalKnowledgeDir))
                 {
-                    ApplyBadgeVisuals();
+                    try { globalDocCount = Directory.GetFiles(globalKnowledgeDir, "*.md").Length; } catch { }
                 }
-            });
+
+                string knowledgeTooltip = $"Wissensdatenbank: docs/knowledge.md (Noch nicht angelegt)\nGlobales Wissen: {globalDocCount} Dokument(e)\n\nKlick: Öffnet oder erstellt docs/knowledge.md";
+                if (!string.IsNullOrEmpty(projectPath))
+                {
+                    string knowFile = Path.Combine(projectPath, "docs", "knowledge.md");
+                    if (File.Exists(knowFile))
+                    {
+                        hasKnowledge = true;
+                        var fi = new FileInfo(knowFile);
+                        var lastMod = fi.LastWriteTime;
+                        isKnowledgeFresh = (DateTime.Now - lastMod).TotalHours < 24;
+                        string freshLabel = isKnowledgeFresh ? "✓ Heute/kürzlich gepflegt" : "Älterer Stand";
+                        knowledgeTooltip = $"Wissensdatenbank: docs/knowledge.md\n{freshLabel} ({lastMod:dd.MM.yyyy HH:mm} Uhr)\nGlobales Wissen: {globalDocCount} Dokument(e)\n\nKlick: Öffnet docs/knowledge.md im Editor";
+                    }
+                }
+
+                if (seq != _statusBadgeQuerySeq) return;
+
+                DispatcherQueue?.TryEnqueue(() =>
+                {
+                    if (seq != _statusBadgeQuerySeq) return;
+
+                    _isGitDirty = isGitDirty;
+                    _hasProtocolFile = hasProtocol;
+                    _isProtocolFresh = isProtocolFresh;
+                    _hasKnowledgeFile = hasKnowledge;
+                    _isKnowledgeFresh = isKnowledgeFresh;
+
+                    if (BtnGitStatusBadge != null)
+                    {
+                        Helpers.TooltipHelper.SetToolTip(BtnGitStatusBadge, gitTooltip);
+                    }
+                    if (BtnProtocolBadge != null)
+                    {
+                        Helpers.TooltipHelper.SetToolTip(BtnProtocolBadge, protocolTooltip);
+                    }
+                    if (BtnKnowledgeBadge != null)
+                    {
+                        Helpers.TooltipHelper.SetToolTip(BtnKnowledgeBadge, knowledgeTooltip);
+                    }
+
+                    if (!_flashGitPending && !_flashProtocolPending && !_flashKnowledgePending)
+                    {
+                        ApplyBadgeVisuals();
+                    }
+                });
+            }
+            finally
+            {
+                if (lockTaken)
+                {
+                    try { _statusBadgeGitGate.Release(); } catch { }
+                }
+            }
         });
     }
 

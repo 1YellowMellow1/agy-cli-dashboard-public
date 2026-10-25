@@ -37,6 +37,7 @@
                 <Button Style="{StaticResource AgyGhostButtonStyle}" x:Name="BtnCoBrowserToggle" x:FieldModifier="public" Click="BtnCoBrowserToggle_Click" Height="28" Width="30" CornerRadius="{StaticResource AgyRadiusMd}" Background="{StaticResource AgySurfaceSubtle}" BorderBrush="{StaticResource AgyBorderFaint}" Padding="0" ToolTipService.ToolTip="KI-Co-Browser Split-Screen umschalten (Strg+Shift+B)">
                     <Grid HorizontalAlignment="Center" VerticalAlignment="Center">
                         <ImageIcon Source="ms-appx:///Assets/Icons/globe.svg" Width="14" Height="14" UseLayoutRounding="True" VerticalAlignment="Center" />
+                        <TextBlock x:Name="TxtCoBrowserLockBadge" x:FieldModifier="public" Text="🔒" FontSize="8" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-5,-5"/>
                     </Grid>
                 </Button>
 
@@ -69,16 +70,43 @@
                     </StackPanel>
                 </Button>
 
-                <!-- Live Quota / Usage Status Button -->
-                <Button Style="{StaticResource AgyGhostButtonStyle}" x:Name="BtnQuotaStatus" x:FieldModifier="public" Click="BtnQuotaStatus_Click" RightTapped="BtnQuotaStatus_RightTapped" Height="28" CornerRadius="{StaticResource AgyRadiusMd}" Background="{StaticResource AgySurfaceSubtle}" BorderBrush="{StaticResource AgyBorderFaint}" Padding="6,0" ToolTipService.ToolTip="Google Antigravity Kontingent (/usage) wird geladen...">
-                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                        <Grid VerticalAlignment="Center">
-                            <Ellipse x:Name="DotQuotaStatus" x:FieldModifier="public" Width="7" Height="7" Fill="{StaticResource AgyStatusSuccess}" />
-                            <ProgressRing x:Name="SpinnerQuotaStatus" x:FieldModifier="public" Width="9" Height="9" IsActive="False" Visibility="Collapsed" />
-                        </Grid>
-                        <TextBlock x:Name="TxtQuotaStatus" x:FieldModifier="public" Text="5h: -- · 7d: --" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="Medium" Foreground="{StaticResource AgyTextSecondary}" VerticalAlignment="Center" />
-                    </StackPanel>
-                </Button>
+                <!-- Live Quota / Usage Status Button with Turbo Aura -->
+                <Grid VerticalAlignment="Center">
+                    <Border x:Name="QuotaTurboGlowBorder"
+                            x:FieldModifier="public"
+                            CornerRadius="{StaticResource AgyRadiusMd}"
+                            BorderThickness="1.5"
+                            Margin="-1"
+                            Background="#1400E5FF"
+                            BorderBrush="#9900E5FF"
+                            Opacity="0.8"
+                            IsHitTestVisible="False"
+                            Visibility="Collapsed">
+                        <Border.Resources>
+                            <Storyboard x:Name="QuotaTurboGlowStoryboard" x:FieldModifier="public" RepeatBehavior="Forever" AutoReverse="True">
+                                <DoubleAnimation Storyboard.TargetName="QuotaTurboGlowBorder"
+                                                 Storyboard.TargetProperty="Opacity"
+                                                 From="0.85" To="0.18"
+                                                 Duration="0:0:1.3">
+                                    <DoubleAnimation.EasingFunction>
+                                        <SineEase EasingMode="EaseInOut" />
+                                    </DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                            </Storyboard>
+                        </Border.Resources>
+                    </Border>
+
+                    <Button Style="{StaticResource AgyGhostButtonStyle}" x:Name="BtnQuotaStatus" x:FieldModifier="public" Click="BtnQuotaStatus_Click" RightTapped="BtnQuotaStatus_RightTapped" Height="28" CornerRadius="{StaticResource AgyRadiusMd}" Background="{StaticResource AgySurfaceSubtle}" BorderBrush="{StaticResource AgyBorderFaint}" Padding="6,0" ToolTipService.ToolTip="Google Antigravity Kontingent (/usage) wird geladen...">
+                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                            <Grid VerticalAlignment="Center">
+                                <Ellipse x:Name="DotQuotaStatus" x:FieldModifier="public" Width="7" Height="7" Fill="{StaticResource AgyStatusSuccess}" />
+                                <ProgressRing x:Name="SpinnerQuotaStatus" x:FieldModifier="public" Width="9" Height="9" IsActive="False" Visibility="Collapsed" />
+                            </Grid>
+                            <TextBlock x:Name="TxtQuotaStatus" x:FieldModifier="public" Text="5h: -- · 7d: --" FontSize="{StaticResource AgyFontSizeCaption}" FontWeight="Medium" Foreground="{StaticResource AgyTextSecondary}" VerticalAlignment="Center" />
+                            <TextBlock x:Name="TxtQuotaTurboBadge" x:FieldModifier="public" Text="⚡" FontSize="11" Foreground="#00E5FF" VerticalAlignment="Center" Visibility="Collapsed" Margin="-1,0,0,0" ToolTipService.ToolTip="Kontingent-Turbo aktiv: Reset steht bevor!" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
 
                 <!-- Work Condition & API Load Status Badge (Immer ganz rechts außen) -->
                 <Border x:Name="BdrApiLoadStatus" x:FieldModifier="public" Height="28" CornerRadius="{StaticResource AgyRadiusMd}" BorderThickness="1" BorderBrush="{StaticResource AgyBorderFaint}" Padding="6,0" Background="{StaticResource AgySurfaceSubtle}" ToolTipService.ToolTip="KI-Antwortzeit &amp; Server-Erreichbarkeit werden ermittelt...">

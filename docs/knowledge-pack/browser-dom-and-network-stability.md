@@ -380,14 +380,11 @@
      - Standard-Prozessstarts erben diese unsichtbare virtuelle Desktop-Zuordnung. Alle GUI-Fenster entstehen auf dem unsichtbaren Sandbox-Desktop und werden beim Beenden des Tool-Calls sofort abgeräumt.
      - `explorer.exe` verweigert zudem das Starten einer Zweit-Shell in fremden Desktops, solange der Benutzer-Desktop auf `WinSta0\Default` aktiv ist.
 - **Lösung:**
-  1. **COM Shell-Delegation via `Shell.Application`**:
-     - Statt einen Kindprozess in der Sandbox zu erzeugen, wird über COM direkt der bereits auf `WinSta0\Default` laufende Windows-Explorer kontaktiert:
-       `powershell -Command "(New-Object -ComObject Shell.Application).Explore('C:\Pfad')"`
-     - Der Desktop-Explorer des Benutzers empfängt den RPC-Call und öffnet das Fenster unmittelbar auf dem physischen Bildschirm.
-  2. **`UseShellExecute = $true` (ShellExecuteEx)**:
-     - Bei .NET `ProcessStartInfo` muss zwingend `UseShellExecute = true` gesetzt werden, damit Windows ShellExecuteEx nutzt und die Anfrage an den Shell-Desktop delegiert.
-  3. **PowerShell `Invoke-Item` (`ii`)**:
-     - `Invoke-Item 'C:\Pfad'` delegiert ebenfalls über die Shell-Infrastruktur und öffnet Dateien und Ordner zuverlässig auf dem Benutzer-Desktop. (Erfasst am 11.10.2026)
+  1. **Explizites Desktop-Routing via `STARTUPINFO.lpDesktop = "WinSta0\\Default"` (Goldstandard für Ordner & Dateien)**:
+     - Da `Invoke-Item` oder `ProcessStartInfo` (`UseShellExecute = true`) auf Einzeldateien (z. B. `.jpg`) innerhalb von `exebox-*` häufig eine zweite, unsichtbare `explorer.exe`-Instanz im Sandbox-Desktop spawnen, die anschließend alle COM-Aufrufe von `Shell.Application` ins Leere (auf den unsichtbaren Desktop) umleitet, ist der deterministische Weg der Prozessstart von `explorer.exe "<Pfad>"` via Win32 `CreateProcess` mit `STARTUPINFO.lpDesktop = "WinSta0\\Default"`.
+     - Dadurch startet der Handoff-Prozess direkt auf `WinSta0\Default`, findet dort sofort das `Progman`-Fenster des echten Benutzer-Explorers, übergibt Ordner- oder Datei-Open-Requests per DDE/RPC an den außerhalb des CLI-Job-Objects laufenden Desktop-Explorer und überlebt das Tool-Ende garantiert.
+  2. **COM Shell-Delegation via `Shell.Application` (nur wenn kein Sandbox-Explorer-Prozess aktiv ist)**:
+     - Solange kein zweiter `explorer.exe`-Prozess in der `exebox`-Sandbox läuft, kontaktiert `(New-Object -ComObject Shell.Application).Explore('C:\Pfad')` den Desktop-Explorer auf `WinSta0\Default` (verifizierbar über `(New-Object -ComObject Shell.Application).Windows()`). Falls durch vorherige `Invoke-Item`-Aufrufe ein zweiter `explorer.exe` in der Sandbox entstanden ist, muss dieser zuerst beendet werden. (Aktualisiert am 23.10.2026)
 
 
 ## Zero-Leak Sanitization Pipeline & Regex Word Boundary Pitfalls (\b bei Unterstrichen & Umlauten)
@@ -510,3 +507,43 @@
 ## In-Place Präfix-Heilung bei Append-Only Ingame-Questlogs (Savegame-Schutz)
 - **Problem & Ursache:** In Game-Engines sind Questlog- und Journal-Strukturen häufig append-only (`std::vector<std::string> entry`). Wurde ein Tagebucheintrag durch einen temporären Puffer-Engpass unvollständig oder mit `...` am Ende übertragen und im Savegame persistiert, führt ein späteres Senden des vollständigen Texts bei naiver Gleichheitsprüfung (`if (e == entryText) return;`) zu doppelten Einträgen: Das Spiel behält das verstümmelte Fragment und hängt den Volltext zusätzlich an.
 - **Lösung:** Bevor ein neuer Eintrag angehängt wird, prüft die Synchronisationsfunktion, ob ein existierender Eintrag mit `...` endet und ein exaktes Präfix des neuen Volltexts darstellt (`e.compare(e.size() - 3, 3, "...") == 0 && entryText.rfind(prefix, 0) == 0`). Ist dies der Fall, wird der alte Eintrag direkt an Ort und Stelle durch den Volltext überschrieben (`e = std::string(entryText)`). Dadurch heilen sich bestehende Spielstände und aktive Sitzungen beim nächsten Synchronisations-Tick völlig nahtlos und duplikatfrei.
+
+
+## Google Cloud Pub/Sub REST Long-Polling (`ECONNRESET`) & Stale-Response-Guard in Async Daemons
+- **Problem & Ursache:** Wird Google Cloud Pub/Sub über die HTTP-REST-API (`projects.subscriptions.pull` mit `returnImmediately: false`) statt über das gRPC-Streaming-SDK gepollt, trennen Googles Load-Balancer inaktive HTTP-Verbindungen nach 60–90 Sekunden routinemäßig mit `read ECONNRESET` oder `socket hang up`. Behandelt der Catch-Block der Polling-Schleife nur `DEADLINE_EXCEEDED` als normalen Timeout und wertet `ECONNRESET` als kritischen Netzwerkfehler, greift ein exponentieller Backoff (z. B. bis zu 64 Sekunden Pause), wodurch eingehende Nachrichten stark verzögert verarbeitet werden.
+- **Lösung:**
+  1. *Idle-Disconnect-Guard:* `ECONNRESET`, `ETIMEDOUT`, `socket hang up` und `DEADLINE_EXCEEDED` beim Long-Polling explizit als reguläres Verbindungs-Cycling klassifizieren, den Fehlerzähler auf `0` zurücksetzen und nach minimaler Pause (100–200 ms) sofort neu verbinden.
+  2. *Stale-Response-Guard:* Da LLM-Aufrufe mehrere Sekunden dauern können, muss vor dem Absenden einer autonomen Bot-Antwort der aktuelle Ticket-/Thread-Zustand im In-Memory-Store erneut geprüft werden. Wurde die Anfrage zwischenzeitlich manuell beantwortet oder geschlossen, wird die generierte Antwort verworfen (`STALE_RESPONSE_DISCARDED`).
+  3. *Serialisierte In-Memory Write-Queue:* Parallele Hintergrund-Schleifen (Push-Listener, Poller, Watchdog) dürfen unter Windows niemals konkurrierend per `fs.renameSync` auf dieselbe JSON-Statusdatei schreiben (`EBUSY` / `EPERM`), sondern müssen über einen synchronen In-Memory-Cache mit einer verketteten Promise-Write-Queue serialisiert werden. (Erfasst am 23.10.2026)
+
+
+## Python Pillow Native C-DDS Encoder (`DXT1`/`DXT5`) & ZenGin ZTEX 36-Byte-Header für Mipmap-Pyramiden
+- **Problem & Ursache:**
+  1. *Header-Offset-Verschiebung (36 Bytes vs. 128 Bytes):* Im Gegensatz zum Microsoft-DDS-Header (128 Bytes) besitzt das kompilierte ZenGin-Texturformat (`ZTEX`) exakt einen **36-Byte-Header** (`<4sIIIIIIIBBBB`: Magic `ZTEX`, Version `0`, Format `10`=DXT1 / `12`=DXT5, Width, Height, MipCount, RefWidth, RefHeight, Average BGRA). Ein fälschlich auf 128 Bytes gepaddeter ZTEX-Header verschiebt alle Mipmap-Blöcke im Datenstrom um 92 Bytes.
+  2. *Performance-Engpass bei Python-DXT-Komprimierung:* Eine 1024x1024-Textur mit 9 Mipmap-Stufen umfasst 87.381 4x4-Pixelblöcke. Eine reine Python-Schleife zur Block-Komprimierung benötigt ~2,5 Sekunden pro Textur.
+- **Lösung:** Jede Mipmap-Stufe (absteigend berechnet bis `min(w, h) == 4`, im ZTEX-Stream jedoch **aufsteigend von 4x4 bis zur Vollauflösung** verkettet) wird in Pillow über den nativen C-DDS-Encoder (`mimg.save(buf, format="DDS", pixel_format="DXT1"|"DXT5")`) komprimiert und der 128-Byte-DDS-Header per Slice (`buf.getvalue()[128:]`) abgeschnitten. Dies beschleunigt die Kodierung einer vollständigen 1024x1024-Mipmap-Pyramide um den Faktor 100 auf **~25 ms pro Textur**. (Erfasst am 23.10.2026)
+
+### Windows NT Prozess-ExitCodes: NTSTATUS Exception-Codes vs. Externe Terminierung
+- **Problem & Fehlinterpretation:** Viele Launcher werten jeden ExitCode != 0 als Crash/Access Violation. Unter Windows 32/64-Bit entspricht ExitCode `-1` (bzw. unsigned `4294967295` / `0xFFFFFFFF`) jedoch fast immer einer manuellen oder externen Prozessbeendigung (PowerShell `Stop-Process`, Schließen des Host-Konsolenfensters, Job Object Abort) und KEINEM echten Absturz.
+- **Echte Exception-Codes (NTSTATUS):** Eine Windows Access Violation (SIGSEGV) besitzt zwingend den NTSTATUS-Code `0xC0000005` (unsigned `3221225477` / signed `-1073741819`), Stack-Overflow `0xC00000FD`, und ein CRT-`abort()` den Code `3` (`0x40000015` / `STATUS_FATAL_APP_EXIT`).
+- **Diagnose-Härtung:** Flugschreiber und Telemetrie-Monitore müssen ExitCodes bitweise normalisieren (`code & 0xFFFFFFFF`) und Vorzeichen-Äquivalenzen deduplizieren. Nur echte NTSTATUS-Crashes dürfen als `CRITICAL` eingestuft werden; `-1` und `1` gehören in die Kategorie `WARNING / Extern beendet`.
+
+### C++ `<windows.h>` Makro-Kollisionen (`VOID`, `ERROR`) mit C++17 `enum class`-Bezeichnern
+- **Problem & Ursache:** Das Einbinden von `<windows.h>` in C++-Headerdateien definiert globale Präprozessor-Makros wie `#define VOID void` (`winnt.h`) und `#define ERROR 0` (`wingdi.h`). Wird ein solcher Header in Übersetzungseinheiten eingebunden, die moderne C++17-Bibliotheken mit `enum class`-Bezeichnern wie `DataType::VOID` oder `LogLevel::ERROR` nutzen, ersetzt der Präprozessor den Bezeichner durch das Schlüsselwort `void` bzw. das Literal `0` (`error: expected unqualified-id`).
+- **Lösung:** Unmittelbar nach `#include <windows.h>` (zusätzlich zu `#define WIN32_LEAN_AND_MEAN` und `#define NOMINMAX`) kollidierende Makros explizit mit `#ifdef VOID #undef VOID #endif` und `#ifdef ERROR #undef ERROR #endif` aufheben.
+
+### Multimodale Binr-Payload Token-Schtzung in SQLite-Transkripten (Media vs. Text Bytes/4)
+- **Problem**: CLI-Agenten speichern Tool-Call-Ergebnisse hufig direkt in lokalen SQLite-Datenbanken (z. B. step_payload in Tabellen fr Ausfhrungsschritte). Liest ein Agent eine Binrdatei (Video, Bild, Audio, PDF) ein, speichert die CLI die vollstndige Datei als BLOB in der Datenbank (z. B. 7 MB fr ein MP4-Video). Verwendet das UI-Dashboard fr laufende/unvollstndige Turns eine naive Text-Heuristik (payloadBytes / 4), explodiert der geschtzte Token-Zhler fr einen einzelnen Tool-Call auf ber 1,7 Millionen Tokens und sprengt das Modell-Limit sofort.
+- **Ursache**: Die KI-API verarbeitet Medien niemals als rohe ASCII/UTF-8-Bytes, sondern multimodal (z. B. 258 Tokens/Sekunde fr Videoframes, ca. 2581.200 Tokens pro Bild).
+- **Lsung**:
+  1. Schnelle Prefix-Abfrage in SQLite: Statt das gesamte BLOB in den Arbeitsspeicher zu laden, fragt substr(step_payload, 1, 2048) nur die ersten 2 KB ab.
+  2. Erkennung via ASCII/Latin-1: Prfung auf Showing binary file of type und MIME-Typen (ideo/, image/, udio/, pplication/pdf).
+  3. Realistische multimodale Deckelung:
+     - Videos (ideo/*, .mp4 etc.): Bepreisung nach geschtzten Frames (Math.Clamp(payloadLen / 1000, 2500, 15000) Tokens).
+     - Bilder (image/*, .jpg etc.): Math.Clamp(payloadLen / 3000, 500, 1500) Tokens.
+     - Audio: Math.Clamp(payloadLen / 2000, 800, 4000) Tokens.
+     - Text-Tool-Outputs: Generelle Deckelung auf das maximale CLI-Kontext-Kappungsfenster (z. B. 15.000 Tokens), da die CLI grere Textausgaben vor der Inferenz automatisch krzt.
+
+### SQLite-Binärdateien gegen Text-/UTF-8-BOM-Normalisierer schützen (`stat.S_IREAD`)
+- **Problem:** SQLite-Datenbanken beginnen ab Byte 0 mit dem 16-Byte-Header `b"SQLite format 3\x00"`. Wenn ein Hintergrund-Watcher oder Editor-Hook Dateien im Arbeitsverzeichnis als nullterminierten Text einliest und mit UTF-8-BOM (`\xef\xbb\xbf`) zurückschreibt, wird die `.db`-Datei am ersten Null-Byte (`Byte 16`) abgeschnitten. Es entsteht eine korrupte 18-Byte-Datei (`b"\xef\xbb\xbfSQLite format 3"`), die beim nächsten Öffnen mit `sqlite3.DatabaseError: file is not a database` fehlschlägt.
+- **Lösung:** Nach dem Schließen der SQLite-Verbindung (`conn.close()`) sollte auf Windows-Systemen unmittelbar das Schreibschutz-Attribut gesetzt werden (`os.chmod(db_path, stat.S_IREAD)`), und vor geplanten Schreibzugriffen per `os.chmod(db_path, stat.S_IWRITE | stat.S_IREAD)` temporär wieder freigegeben werden.

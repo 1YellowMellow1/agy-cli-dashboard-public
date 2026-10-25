@@ -1125,6 +1125,33 @@ function waitFor(sel, timeout) {
             try { _onConversationActiveAction?.Invoke(convId); } catch { }
         }
 
+        bool isLocked = IsCoBrowserLocked();
+        if (isLocked)
+        {
+            TelemetryLogger.Log("[CoBrowser] HandlePostOpenAsync: Auto-Open unterdrückt, da Co-Browser gesperrt ist (cobrowser_locked.flag).");
+            if (!string.IsNullOrWhiteSpace(targetUrl))
+            {
+                await RunOnDispatcherAsync<object>(async () =>
+                {
+                    string target = NormalizeTargetUrl(targetUrl);
+                    if (!string.IsNullOrWhiteSpace(target))
+                    {
+                        _browserControl.Source = new Uri(target);
+                    }
+                    return null!;
+                });
+            }
+
+            await SendJsonResponseAsync(resp, 200, new
+            {
+                success = true,
+                isOpen = _isBrowserOpenFunc?.Invoke() ?? false,
+                isLocked = true,
+                url = targetUrl ?? _browserControl.Source?.ToString() ?? ""
+            });
+            return;
+        }
+
         var result = await RunOnDispatcherAsync<object>(async () =>
         {
             _requestOpenAction?.Invoke(targetUrl, convId);
@@ -1152,6 +1179,19 @@ function waitFor(sel, timeout) {
         });
 
         await SendJsonResponseAsync(resp, 200, result);
+    }
+
+    private static bool IsCoBrowserLocked()
+    {
+        try
+        {
+            string flagPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "cobrowser_locked.flag");
+            return File.Exists(flagPath);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static string NormalizeTargetUrl(string rawUrl)
@@ -1295,7 +1335,7 @@ function waitFor(sel, timeout) {
 
             await RunOnDispatcherAsync(async () =>
             {
-                if (autoOpen)
+                if (autoOpen && !IsCoBrowserLocked())
                 {
                     bool isChatUrl = targetUrl?.Contains("chat.google.com", StringComparison.OrdinalIgnoreCase) == true;
                     bool isTicketAutoStartOff = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "ticket_autostart_off.flag"));
@@ -1307,6 +1347,10 @@ function waitFor(sel, timeout) {
                     {
                         TelemetryLogger.Log("[CoBrowser] Suppressed auto-open for Google Chat URL because ticket auto-start is paused/off.");
                     }
+                }
+                else if (autoOpen && IsCoBrowserLocked())
+                {
+                    TelemetryLogger.Log("[CoBrowser] Suppressed auto-open for navigate because Co-Browser is locked.");
                 }
 
                 if (_browserControl.CoreWebView2 != null)
@@ -1425,7 +1469,7 @@ function waitFor(sel, timeout) {
 
         var result = await RunOnDispatcherAsync<object>(async () =>
         {
-            if (autoOpen)
+            if (autoOpen && !IsCoBrowserLocked())
             {
                 bool isChatUrl = targetUrl?.Contains("chat.google.com", StringComparison.OrdinalIgnoreCase) == true;
                 bool isTicketAutoStartOff = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "ticket_autostart_off.flag"));
@@ -1437,6 +1481,10 @@ function waitFor(sel, timeout) {
                 {
                     TelemetryLogger.Log("[CoBrowser] Suppressed auto-open for Google Chat URL because ticket auto-start is paused/off.");
                 }
+            }
+            else if (autoOpen && IsCoBrowserLocked())
+            {
+                TelemetryLogger.Log("[CoBrowser] Suppressed auto-open for navigate because Co-Browser is locked.");
             }
 
             if (!string.IsNullOrWhiteSpace(action))

@@ -187,6 +187,9 @@ public sealed partial class MainWindow : Window
     public Microsoft.UI.Xaml.Shapes.Ellipse DotQuotaStatus => UcHeader.DotQuotaStatus;
     public ProgressRing SpinnerQuotaStatus => UcHeader.SpinnerQuotaStatus;
     public TextBlock TxtQuotaStatus => UcHeader.TxtQuotaStatus;
+    public Border? QuotaTurboGlowBorder => UcHeader.QuotaTurboGlowBorder;
+    public Microsoft.UI.Xaml.Media.Animation.Storyboard? QuotaTurboGlowStoryboard => UcHeader.QuotaTurboGlowStoryboard;
+    public TextBlock? TxtQuotaTurboBadge => UcHeader.TxtQuotaTurboBadge;
 
     public Grid EditorContainer => UcEditor.EditorContainer;
     public TextBlock TxtEditorTitle => UcEditor.TxtEditorTitle;
@@ -766,6 +769,7 @@ public sealed partial class MainWindow : Window
             _jetboxWatcher = null;
         }
         try { _jetboxDebounceTimer?.Dispose(); _jetboxDebounceTimer = null; } catch { }
+        try { _coordinationSyncDebounceTimer?.Dispose(); _coordinationSyncDebounceTimer = null; } catch { }
 
         if (_globalKnowledgeWatcher != null)
         {

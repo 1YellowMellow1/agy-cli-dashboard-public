@@ -932,7 +932,15 @@ public sealed partial class CoBrowserView : UserControl, IDisposable
                         }
                         else if (action == "open" || action == "show")
                         {
-                            OpenRequested?.Invoke(this, new CoBrowserOpenEventArgs(string.IsNullOrWhiteSpace(detail) ? null : detail, sigConv));
+                            bool isLocked = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "cobrowser_locked.flag"));
+                            if (!isLocked)
+                            {
+                                OpenRequested?.Invoke(this, new CoBrowserOpenEventArgs(string.IsNullOrWhiteSpace(detail) ? null : detail, sigConv));
+                            }
+                            else if (!string.IsNullOrWhiteSpace(detail))
+                            {
+                                Navigate(detail);
+                            }
                         }
                         else if (action == "close" || action == "hide")
                         {
@@ -940,7 +948,11 @@ public sealed partial class CoBrowserView : UserControl, IDisposable
                         }
                         else if (action == "navigate" && !string.IsNullOrWhiteSpace(detail))
                         {
-                            OpenRequested?.Invoke(this, new CoBrowserOpenEventArgs(null, sigConv));
+                            bool isLocked = File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "cobrowser_locked.flag"));
+                            if (!isLocked)
+                            {
+                                OpenRequested?.Invoke(this, new CoBrowserOpenEventArgs(null, sigConv));
+                            }
                             Navigate(detail);
                         }
                     });

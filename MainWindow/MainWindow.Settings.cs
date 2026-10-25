@@ -268,6 +268,7 @@ public sealed partial class MainWindow : Window
 
             string json = JsonSerializer.Serialize(_uiStates, _jsonOptions);
             WriteAllTextAtomic(_uiStatesFilePath, json);
+            TriggerCoordinationSyncDebounced();
         }
         catch (Exception ex)
         {
@@ -633,11 +634,11 @@ public sealed partial class MainWindow : Window
         var defaults = new List<(string Name, string Content)>
         {
             ("Freigabepflichten ('go' & 'deploy')", "Bevor du Quellcode schreibst, veränderst, neue Programmdateien erstellst, administrative Systembefehle ausführst ODER ein Deployment / eine Veröffentlichung (z. B. cloud deploy, npm publish, git push) startest, warte AUSNAHMSLOS IMMER auf die ausdrückliche Freigabe ‚go‘ bzw. bei Deployments ‚deploy‘ durch den Benutzer (Ausnahmen: autonomer Ziel-Modus via ‚/goal‘).\nDas gilt strikt auch für Bugfixes, kleine Korrekturen, Folgefehler an Quellcode-Dateien!\nAusdrücklich ausgenommen von der Freigabe-Pflicht und immer automatisch erlaubt sind interne Wartungs- und Dokumentationsaufgaben: Git-Sicherungen (git commit, git add), das Führen von docs/protocol.md sowie die Wissens-Sicherung in docs/knowledge.md der globalen Wissensdatenbank und das Pflegen der TODO.md.\nBevor du ein Schreib-Tool (write_to_file, replace_file_content etc.) für Quellcodedateien aufrufst, MUSST du in deinen internen Gedanken prüfen: ‚Hat der User in dieser Nachricht das Wort „go“ (bzw. „/goal“ oder bei Deployments „deploy“) geschrieben?‘ Nur dann darfst du Quellcode schreiben, administrative Systembefehle starten oder deployen. Lese-, Analyse- und Suchwerkzeuge dürfen ohne Freigabe ausgeführt werden."),
-            ("Abschlussblock & Status (Auto-Reflexion, Freigabe, Fazit)", "Beende deine finale Antwort eines Turns verbindlich mit einem einheitlichen Abschlussblock in exakter Reihenfolge (entfällt bei rein technischen Task-Meldungen):\n\n1. Trennlinie: Genau EINE horizontale Trennlinie ('---') zu Beginn des Blocks (keine weiteren Trennstriche!).\n2. Auto-Reflexion: Standardmäßig '🔍 **Auto-Reflexion:** Deaktiviert' (nur aktiv bei expliziter Direktive: 'Übersprungen', 'Gering (0 Fehler)' oder 'Freigabe (0 Blocker)').\n3. Freigabe-Status:\n- Bei Folgeaktionen/Code/Admin-Worker: '🚦 **Freigabe-Status:** 🔴 **'go' erforderlich**' (im Text immer nach 'go' fragen für den Dashboard-OneClickGo-Trigger!).\n- Nach ausgeführtem 'go': '🚦 **Freigabe-Status:** 🟢 **'go' ausgeführt**'\n- Nur bei Wissensfragen ohne Folgeaktion: '🚦 **Freigabe-Status:** 🟢 **Nicht erforderlich**'\n- Bei Deployments: '🚦 **Freigabe-Status:** 🟡 **'deploy' erforderlich**'\n4. Modell-Empfehlung:\n- Bei anstehender Aufgabe/'go': '🎯 **Modell-Empfehlung:** <Gemini-Modell>, <Effort>' (nur EIN Modell, z. B. 'Gemini 3.8 Flash, High' oder 'Gemini 4 Argon, High').\n- Wenn vollständig abgeschlossen: '🎯 **Modell-Empfehlung:** Standardmodell beibehalten'\n5. Zusammenfassung (Allerletzte Zeile):\n'💡  **Einfach gesagt: <Text>** <DD.MM.YYYY, HH:mm:ss Uhr>' (zwei Leerzeichen nach dem Emoji)."),
+            ("Abschlussblock & Status (Auto-Reflexion, Freigabe, Fazit)", "Beende deine finale Antwort eines Turns verbindlich mit einem einheitlichen Abschlussblock in exakter Reihenfolge (entfällt bei rein technischen Task-Meldungen):\n\n1. Trennlinie ('---'):\nGenau EINE horizontale Trennlinie ('---') ganz zu Beginn des Abschlussblocks (keine weiteren Trennstriche zwischen den Zeilen!).\n\n2. Auto-Reflexion:\nStandardmäßig '🔍 **Auto-Reflexion:** Deaktiviert' (solange keine explizite Direktive vorliegt). Falls aktiv: 'Übersprungen', 'Gering (0 Fehler)' oder 'Freigabe (0 Blocker)'.\n\n3. Freigabe-Status (kurz & einzeilig):\n- Nächste Schritte / Lösungsvorschläge / Codeänderungen / Admin-Worker: '🚦 **Freigabe-Status:** 🔴 **'go' erforderlich**' (Wann immer eine Analyse in einen Vorschlag, ein Skript, einen Fix oder Folgeschritt mündet: Im Text immer direkt nach 'go' fragen und hier zwingend 'go' erforderlich setzen, damit der Dashboard-OneClickGo-Trigger aktiv wird!).\n- Nach ausgeführtem 'go': '🚦 **Freigabe-Status:** 🟢 **'go' ausgeführt**'\n- Reine Wissensfragen / Thema vollständig abgeschlossen: '🚦 **Freigabe-Status:** 🟢 **Nicht erforderlich**' (NUR wenn keinerlei Folgeaktion ansteht!).\n- Bei Deployments oder clasp push: '🚦 **Freigabe-Status:** 🟡 **'deploy' erforderlich**'\n\n4. Modell-Empfehlung:\n- Verbindliche Syntax: '🎯 **Modell-Empfehlung:** <Gemini-Modell>, <Effort>' (nur EIN Modell, z. B. 'Gemini 3.8 Flash, High' für Alltags-/Speed-Coding oder 'Gemini 4 Argon, High' für Deep-Reasoning/Architektur laut Live-Leitfaden in 'Aktuelle KI-Modelle & API-Referenz').\n- Verbot: 'Standardmodell beibehalten' ist AUSNAHMSLOS VERBOTEN. Auch bei '🟢 Nicht erforderlich' wird für potenzielle Folgefragen ein konkretes Modell empfohlen.\n\n5. Zusammenfassung (Allerletzte Zeile):\n'💡 **Einfach gesagt: <Text>** <DD.MM.YYYY, HH:mm:ss Uhr>' (ein Leerzeichen nach dem Emoji).\n\n6. Formatierungs-Pflicht:\nZwischen den einzelnen Info-Kategorien (Trennlinie, Auto-Reflexion, Freigabe-Status, Modell-Empfehlung, Zusammenfassung) MUSS zwingend jeweils genau EINE Leerzeile liegen, damit die Blöcke im Dashboard-Terminal optisch sauber getrennt und lesbar bleiben."),
             ("Git-Commit vor Änderung", "Bevor du Code schreibst oder Dateien erstellst, stelle zwingend sicher, dass alle aktuellen Änderungen im Repository in einem Git-Commit gesichert sind (z. B. vorab durch einen commit), um einen sauberen Ausgangspunkt zu haben. Git-Operationen zur Arbeitsstandssicherung (z. B. git add, git commit) dürfen und sollen immer automatisch ohne gesondertes 'go' ausgeführt werden."),
             ("Protokoll-Führung", "Immer wenn der Agent Code-, Dokumentations- oder Konfigurationsänderungen am Projekt vornimmt, muss er am Ende seines Arbeitszyklus (vor der finalen Antwort) automatisch und ohne vorheriges 'go' einen Eintrag in docs/protocol.md im Shorthand-Format hinzufügen."),
             ("Wissens-Sicherung", $"Prüfe am Ende jedes Arbeitszyklus (vor der finalen Antwort) eigenständig, ob im Gesprächsverlauf neue Erkenntnisse über die in diesem Chat verwendete Programmiersprache, Frameworks oder Bibliotheken entstanden sind. Falls ja, sichere dieses Wissen immer direkt und vollautomatisch (ohne vorheriges 'go') in der lokalen Wissensdatenbank docs/knowledge.md .\n\nStrikte Zero-Leak-Anonymisierung: Formuliere alle Wissenseinträge von vornherein domänen-neutral und abstrahiert von privaten Daten. Verwende niemals Klarnamen, interne Team-Rollen, reale E-Mail-Adressen, private Repositorium-Namen (z. B. my-private-repo) oder absolute lokale Festplattenpfade, sondern ausschließlich generische Platzhalter (z. B. 'user@example.com', 'my-database', 'C:/Projects/my-app', 'the developer')."),
-            ("Chat-Koordination", "Bevor du Code- oder Konfigurationsänderungen vornimmst: 1. Prüfe vorab `.agents/coordination.json` auf aktive Einträge anderer Chats (nicht älter als 30 Minuten). 2. Schätze ab, ob Konflikte drohen (z. B. durch simultanes Bauen/Kompilieren oder Datei-Überschneidungen) – falls ja, informiere den Benutzer und warte auf Klärung. 3. Nach Erhalt der Freigabe ('go'): Trage deine geplante Änderung (Chat-ID/Session, Zeitstempel, Zweck, Umfang, betroffene Dateien) vor Beginn der Dateiänderungen ein und behalte bestehende Einträge bei. 4. Entferne deinen Eintrag nach Abschluss der Arbeiten (vor der finalen Antwort) wieder aus `.agents/coordination.json`."),
+            ("Chat-Koordination", "1. Live-Projekt-Radar (`open_project_chats`): Das Dashboard spiegelt alle aktuell geöffneten Tabs desselben Projekts samt Anzahl (`open_chat_count`), Status (`working`/`idle`), Thema (`current_topic`) und letztem Fazit (`last_summary`) automatisch in Echtzeit in `.agents/coordination.json`.\n2. Nachbar-Awareness & Konfliktprüfung: Prüfe `.agents/coordination.json` bei Aufgabenbeginn und vor Code-/Konfigurationsänderungen. Gleiche `open_project_chats` (Nachbar-Tabs) und `active_sessions` (aktive Edit-Locks < 30 Min.) mit deiner eigenen Conversation ID ab, damit du immer weißt, wie viele Chats deines Projekts parallel offen sind und woran dort gearbeitet wird. Drohen Überschneidungen (gleiche Dateien/Module, simultanes Bauen/Kompilieren), informiere den Benutzer vorab und warte auf Klärung.\n3. Schreibsperre bei `'go'` (`active_sessions`): Nach Erhalt von `'go'` trägst du vor Beginn der Dateiänderungen deine geplante Änderung (Chat-ID, Zeitstempel, Zweck, Umfang, betroffene Dateien) in `active_sessions` ein (behalte `open_project_chats` und bestehende Einträge zwingend bei!) und entfernst deinen `active_sessions`-Eintrag nach Abschluss der Arbeiten wieder."),
             ("Webbrowser öffnen", "Öffne NIEMALS externe Webbrowser über OS-Befehle (`start http://...`, `xdg-open`, `webbrowser.open()`), da dies ConPTY-Terminals und Chrome-Profile blockiert. Verwende für alle Web-Aufrufe, Recherche-Seiten, Web-Apps und Formulare IMMER den integrierten Dashboard KI-Co-Browser (via MCP-Tools `cobrowser_navigate`, `cobrowser_interactive_map` etc. oder `scripts/co-browser-api.ps1`). Bei Web-Recherchen zu Dokumentationen und Webseiten nutze den Co-Browser still im Hintergrund (Split-Screen bleibt geschlossen, `open: false`), und erwähne gewonnene Zusatzinfos gesondert im Ergebnis. Bei CLI-Tools mit OAuth-Logins (`gcloud`, `firebase`, `az`): Nutze die headless/no-browser Variante (`--no-launch-browser`, `--no-localhost`), kopiere die generierte Auth-URL und öffne sie im KI-Co-Browser, damit der Benutzer sie direkt im Split-Screen einsehen und abschließen kann."),
             ("Tools", "Bevor du die Installation eines Werkzeugs (z. B. CLI-Tools, npm-Packages) vorschlägst oder anfragst, prüfe IMMER zuerst per Kommandozeile (bevorzugt mit 'Get-Command <tool>' oder 'where.exe <tool>'), ob es bereits global auf dem System verfügbar ist. Verlasse dich bei der Prüfung nicht ausschließlich auf lokale Projektdateien wie die 'package.json' und vermeide blinde Aufrufe nicht-existenter Befehle."),
             ("Subagents", "Nutze Subagents gezielt dort, wo sie echten Mehrwert bieten:\n1. Parallele Aufgaben (≥ 2 Subagents gleichzeitig): Wenn Aufgaben aufgeteilt werden können (z. B. simultane Analyse verschiedener Module, paralleler Vergleich von Lösungsansätzen oder gleichzeitige Web-/Code-Recherche).\n2. Neutrales Feedback: 1 Subagent als unvoreingenommener Auditor für Code-Reviews, Architekturprüfungen und Sicherheits-Checks (Vier-Augen-Prinzip).\n3. Kontext-Schutz: Zur Auslagerung tokenintensiver Datenanalysen (große Logs, Dokumente), um das Hauptkontextfenster zu schonen.\nAutonome Modell- & Effort-Wahl: Der Agent entscheidet bei invoke_subagent eigenständig über das optimale Modell-Tier: 'flash' (Standard Thinking) für schnelle Code-Lookups, UI-/Styling-Anpassungen und formale Prüfungen; 'pro' (High Effort / Extended Thinking) für kritische Datenbank-Mutationen, Finanz-/Kassenlogik, Sicherheits-Audits und komplexe Architektur; 'inherit' für reguläre Aufgaben.\nVerzichte auf einzelne Subagents bei rein linearen, schnellen Einzelschritten sowie bei reinen UI-/Styling-Anpassungen innerhalb des eigenen Workspaces ohne kritisches Risiko. Ohne vorherige Freigabe ('go') agieren Subagents strikt im Lese- und Recherche-Modus.")
@@ -665,11 +666,37 @@ public sealed partial class MainWindow : Window
 
             if (existingMatch != null)
             {
-                if (defKey.StartsWith("abschlussblock", StringComparison.OrdinalIgnoreCase) &&
-                    (existingMatch.Content == null ||
-                     !existingMatch.Content.Contains("🎯 **Modell-Empfehlung:**", StringComparison.Ordinal) ||
-                     existingMatch.Content.Contains("Gemini-Alternative", StringComparison.Ordinal) ||
-                     existingMatch.Content.Length > 1500))
+                // Automatische Heilung veralteter, gekürzter oder unvollständiger Standardregeln
+                bool shouldHeal = false;
+
+                if (existingMatch.Content == null || string.IsNullOrWhiteSpace(existingMatch.Content))
+                {
+                    shouldHeal = true;
+                }
+                else if (existingMatch.Content.Length < def.Content.Length - 50)
+                {
+                    shouldHeal = true;
+                }
+                else if (defKey.StartsWith("abschlussblock", StringComparison.OrdinalIgnoreCase) &&
+                         (!existingMatch.Content.Contains("1. Trennlinie", StringComparison.Ordinal) ||
+                          !existingMatch.Content.Contains("🎯 **Modell-Empfehlung:**", StringComparison.Ordinal) ||
+                          existingMatch.Content.Contains("Gemini-Alternative", StringComparison.Ordinal) ||
+                          existingMatch.Content.Contains("🔴 **'go' erforderlich** (bei Folgeaktion/Code", StringComparison.Ordinal)))
+                {
+                    shouldHeal = true;
+                }
+                else if (defKey.StartsWith("freigabepflicht", StringComparison.OrdinalIgnoreCase) &&
+                         !existingMatch.Content.Contains("MUSST du in deinen internen Gedanken prüfen", StringComparison.Ordinal))
+                {
+                    shouldHeal = true;
+                }
+                else if (defKey.StartsWith("chatkoordination", StringComparison.OrdinalIgnoreCase) &&
+                         !existingMatch.Content.Contains("behalte open_project_chats", StringComparison.Ordinal))
+                {
+                    shouldHeal = true;
+                }
+
+                if (shouldHeal)
                 {
                     existingMatch.Content = def.Content;
                 }
@@ -923,13 +950,14 @@ public sealed partial class MainWindow : Window
                 WriteAllTextAtomic(geminiMdPath, finalContent);
 
                 int byteCount = Encoding.UTF8.GetByteCount(finalContent);
-                if (byteCount > 23600)
+                if (byteCount > 23900)
                 {
-                    ShowNotice("Regeldatei über 24 KB", $"Globale GEMINI.md ({byteCount:N0} Bytes) überschreitet das CLI-Limit (~23.600 Bytes)! Das Dateiende wird im Chat abgeschnitten.", InfoBarSeverity.Error);
+                    ShowNotice("Regeldatei voll (Google CLI-Limit)", $"Globale GEMINI.md ({byteCount:N0} / 24.000 Bytes) erreicht das CLI-Limit! Google schneidet Dateien über 24.000 Bytes am Ende stillschweigend ab.", InfoBarSeverity.Error);
                 }
-                else if (byteCount > 20000)
+                else if (byteCount > 23400)
                 {
-                    ShowNotice("Regeldatei fast voll", $"Globale GEMINI.md nähert sich dem 24-KB-Limit ({byteCount:N0} / 23.600 Bytes). Bitte Regeln kompakt halten.", InfoBarSeverity.Warning);
+                    int remaining = 24000 - byteCount;
+                    ShowNotice("Regeldatei fast voll", $"Globale GEMINI.md ({byteCount:N0} / 24.000 Bytes, noch {remaining} Bytes frei) nähert sich dem Google CLI-Limit. Bitte Regeln kompakt halten.", InfoBarSeverity.Warning);
                 }
             }
             catch (Exception ex)
@@ -980,13 +1008,14 @@ public sealed partial class MainWindow : Window
             WriteAllTextAtomic(rootGeminiMdPath, finalContent);
 
             int byteCount = Encoding.UTF8.GetByteCount(finalContent);
-            if (byteCount > 23600)
+            if (byteCount > 23900)
             {
-                ShowNotice("Projektregeln über 24 KB", $"GEMINI.md ({projName}: {byteCount:N0} Bytes) überschreitet das CLI-Limit (~23.600 Bytes)! Das Dateiende wird im Chat abgeschnitten.", InfoBarSeverity.Error);
+                ShowNotice("Projektregeln voll (Google CLI-Limit)", $"GEMINI.md ({projName}: {byteCount:N0} / 24.000 Bytes) erreicht das CLI-Limit! Google schneidet Dateien über 24.000 Bytes am Ende stillschweigend ab.", InfoBarSeverity.Error);
             }
-            else if (byteCount > 20000)
+            else if (byteCount > 23400)
             {
-                ShowNotice("Projektregeln fast voll", $"GEMINI.md ({projName}) nähert sich dem 24-KB-Limit ({byteCount:N0} / 23.600 Bytes). Bitte Regeln kompakt halten.", InfoBarSeverity.Warning);
+                int remaining = 24000 - byteCount;
+                ShowNotice("Projektregeln fast voll", $"GEMINI.md ({projName}: {byteCount:N0} / 24.000 Bytes, noch {remaining} Bytes frei) nähert sich dem Google CLI-Limit. Bitte Regeln kompakt halten.", InfoBarSeverity.Warning);
             }
         }
         catch (Exception ex)

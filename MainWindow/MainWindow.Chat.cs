@@ -575,6 +575,21 @@ public sealed partial class MainWindow : Window
         return !string.IsNullOrEmpty(keyA) && string.Equals(keyA, keyB, StringComparison.OrdinalIgnoreCase);
     }
 
+    internal static bool IsModelAndEffortMatchingActive(string? targetSlug, string? currentModel)
+    {
+        if (string.IsNullOrWhiteSpace(targetSlug) || string.IsNullOrWhiteSpace(currentModel)) return false;
+        if (string.Equals(targetSlug, currentModel, StringComparison.OrdinalIgnoreCase)) return true;
+
+        string keyA = NormalizeModelBaseKey(targetSlug);
+        string keyB = NormalizeModelBaseKey(currentModel);
+        if (string.IsNullOrEmpty(keyA) || !string.Equals(keyA, keyB, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        string effortA = ExtractEffortLevel(targetSlug);
+        string effortB = ExtractEffortLevel(currentModel);
+        return string.Equals(effortA, effortB, StringComparison.OrdinalIgnoreCase);
+    }
+
     private sealed record QuickAgyModelOption(
         string BaseKey,
         string DisplayName,

@@ -121,3 +121,11 @@
   - On 64-bit Windows with `restype = ctypes.c_void_p`, `gdi32.SelectObject` returns `0xFFFFFFFFFFFFFFFF` (or `0xFFFFFFFF` / `-1`) on failure (`HGDI_ERROR`), not `0` (`NULL`). Always check `old_bmp not in (None, 0, -1, 0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF)` before restoring `SelectObject(mem_dc, old_bmp)`.
 - **Hardware ScanCodes for `keybd_event` in 3D Engines:**
   - Passing `bScan = 0` to `user32.keybd_event(vk, 0, flags, 0)` can cause dropped keys in DirectInput/RawInput applications. Resolve the hardware scan code dynamically via `scan = user32.MapVirtualKeyW(vk, 0)` (`MAPVK_VK_TO_VSC`) and pass `scan` to both key-down and key-up events.
+
+
+## Stutter-Free Vulkan UI/Video Rendering During Heavy Background Threading (Windows / C++)
+- **Problem:** When background worker threads (e.g., asset parsing, BVH construction, mesh compilation) saturate all CPU cores and the Vulkan transfer queue at `THREAD_PRIORITY_NORMAL`, an animated loading screen on the main render thread stutters severely due to: (1) synchronous on-demand Vulkan staging allocations blocking the render thread, (2) OS scheduler time-slice starvation, (3) immediate frame drops when `fence.wait(0)` fails during concurrent GPU transfers, and (4) multi-frame jumps caused by wall-clock modulo indexing (`(elapsed * fps) / 1000`).
+- **Solution:**
+  1. *Lock-Free Asynchronous Preloading:* Pre-upload DXT1/BC1 frames on a background thread (`THREAD_PRIORITY_BELOW_NORMAL`) into a pre-sized texture array and publish readiness via `std::atomic<uint8_t>` (`std::memory_order_release`). The render thread reads strictly via `std::memory_order_acquire` without blocking.
+  2. *Sequential Delta Frame Stepping:* Replace wall-clock frame indexing with a capped delta-time accumulator that advances by at most 1 frame per render tick.
+  3. *Asymmetric Thread Priority & Fence Tolerance:* Boost the UI/render thread to `THREAD_PRIORITY_ABOVE_NORMAL` during loading, lower background loading threads to `THREAD_PRIORITY_BELOW_NORMAL`, and use a small non-zero fence timeout (`fence.wait(8)` ms) so 2D UI frames are not discarded during transient GPU transfer spikes.

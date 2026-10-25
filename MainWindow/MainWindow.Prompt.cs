@@ -102,6 +102,11 @@ public sealed partial class MainWindow : Window
     private bool _isProjectCleanupModeEnabled = false;
     private bool _isPromptDispatching = false;
     private string? _pendingAuditOneShotSlug = null;
+    private string _lastDispatchedPromptDraft = string.Empty;
+    private readonly List<string> _dispatchedPromptHistory = new();
+    private int _promptHistoryCursor = -1;
+    private string _promptHistoryLiveStash = string.Empty;
+    private bool _isRecallingPromptHistory = false;
 
     private string _longPressTarget = "deep-think";
     private DateTime _sendBtnPointerDownTime = DateTime.MinValue;
@@ -201,7 +206,7 @@ public sealed partial class MainWindow : Window
     ///    Durch WrapLongLinesForTerminal(safeText, maxLineLength: 75) wird garantiert, dass keine
     ///    Zeile diese Grenze überschreitet und der gesamte Prompt als geschlossener 0ms-Block ankommt.
     /// </summary>
-    public static string PrepareConPtyPayload(string text, bool preserveLeadingSpace = false)
+    public static string PrepareConPtyPayload(string text, bool preserveLeadingSpace = false, bool includeTrailingCr = true)
     {
         if (string.IsNullOrWhiteSpace(text)) return "\r";
         string safeText = text.Replace("\x1b", "")
@@ -224,11 +229,12 @@ public sealed partial class MainWindow : Window
                                    .Replace("\r", "\n");
 
         string trimmed = normalized.Trim();
+        string suffix = includeTrailingCr ? "\x1b[201~\r" : "\x1b[201~";
         if (preserveLeadingSpace && text.StartsWith(" "))
         {
-            return $"\x1b[200~ {trimmed}\x1b[201~\r";
+            return $"\x1b[200~ {trimmed}{suffix}";
         }
-        return $"\x1b[200~{trimmed}\x1b[201~\r";
+        return $"\x1b[200~{trimmed}{suffix}";
     }
 
     /// <summary>
@@ -314,7 +320,20 @@ public sealed partial class MainWindow : Window
             }
 
             bool isFirstDispatch = activeSession != null && !activeSession.HasPromptBeenDispatched;
+            bool wasSessionBusyBeforeSend = !isFirstDispatch &&
+                IsSessionBusyForUserPrompt(activeSession, activeSession?.Control ?? ActiveTerminal);
             _lastPromptSendTime = DateTime.Now;
+
+            string rawPromptForRestore = rawInput;
+            string? convIdBeforeSend = activeSession?.ConversationId;
+            (int baseMaxIdx, int baseUserStepIdx) = !string.IsNullOrEmpty(convIdBeforeSend)
+                ? Services.DatabaseService.GetLatestConversationStepIndices(convIdBeforeSend)
+                : (-1, -1);
+
+            if (hasInputText)
+            {
+                RecordPromptDraftInHistory(rawInput);
+            }
 
             if (activeSession != null)
             {
@@ -371,7 +390,7 @@ public sealed partial class MainWindow : Window
 
         if (deepThinkActive)
         {
-            sb.Append(" [Führe einen Deep Think durch.]");
+            sb.Append(" ").Append(DeepThinkPromptText);
         }
 
         if (isSubagentWebCombined)
@@ -510,22 +529,6 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        // UI sofort bereinigen, damit der Benutzer unmittelbares Feedback hat
-        if (TxtChatInput != null) TxtChatInput.Text = string.Empty;
-        UpdateTokenPeakMeter(true);
-        _stagedAttachments.Clear();
-        _cachedStagedAttachmentTokens = 0;
-        AttachmentStagingControl.Visibility = Visibility.Collapsed;
-        if (_lastFilesProjectPath != null)
-        {
-            UpdateFilesTab(_lastFilesIsGlobal, _lastFilesProjectPath, _lastFilesProjectName ?? "");
-        }
-        ResetModeToggles();
-        if (isVoicePending)
-        {
-            UpdateVoiceButtonState(false, isFinalizing: true);
-        }
-
         // Dynamischer Readiness-Puffer für frische Tabs:
         // Verhindert den Schreibmaschinen-Effekt und Reflow-Abrisse, falls ConPTY den
         // Bracketed-Paste-Modus (\x1b[?2004h) beim CLI-Start noch nicht vollständig scharf geschaltet hat.
@@ -543,7 +546,7 @@ public sealed partial class MainWindow : Window
                     // Tab-Lifecycle Guard: Tab wurde während des Wartens geschlossen/gelöscht
                     if (!_terminalSessions.Contains(activeSession))
                     {
-                        TelemetryLogger.Log("[SendPromptToTerminal] Active session was closed during boot buffer wait. Aborting dispatch.");
+                        TelemetryLogger.Log("[SendPromptToTerminal] Active session was closed during boot buffer wait. Aborting dispatch (input preserved).");
                         return;
                     }
 
@@ -571,18 +574,27 @@ public sealed partial class MainWindow : Window
             }
         }
 
-        // Tab-Lifecycle Guard vor dem PTY-Schreiben
+        // Tab-Lifecycle Guard vor dem UI-Clearing und PTY-Schreiben (kein Textverlust bei Abbruch!)
         if (activeSession != null && !_terminalSessions.Contains(activeSession))
         {
-            TelemetryLogger.Log("[SendPromptToTerminal] Session was closed before PTY write. Aborting dispatch.");
+            TelemetryLogger.Log("[SendPromptToTerminal] Session was closed before PTY write. Aborting dispatch (input preserved).");
             return;
         }
 
-        if (targetControl.ConPTYTerm == null) return;
+        if (targetControl.ConPTYTerm == null)
+        {
+            ShowNotice("Terminal noch nicht bereit", "Das Terminal ist noch nicht initialisiert. Deine Eingabe bleibt im Textfeld erhalten.", InfoBarSeverity.Warning);
+            return;
+        }
+
+        // UI erst bereinigen, nachdem Ziel-Terminal und Readiness verifiziert wurden
+        ClearChatInputAndStagingUi(isVoicePending);
 
         if (activeSession != null)
         {
             activeSession.HasPromptBeenDispatched = true;
+            activeSession.HasPendingTurn = true;
+            activeSession.LastPromptDispatchedUtc = DateTime.UtcNow;
         }
 
         if (string.IsNullOrEmpty(text))
@@ -624,38 +636,32 @@ public sealed partial class MainWindow : Window
                 // Tab-Lifecycle Guard nach dem Voice-Wait
                 if ((activeSession != null && !_terminalSessions.Contains(activeSession)) || targetControl.ConPTYTerm == null)
                 {
+                    if (hasInputText) RestoreDraftToChatInputIfEmpty(rawInput);
                     return;
                 }
             }
             else
             {
-                await ApplyOneShotOrRevertModelOnPtyAsync(activeSession, targetControl, oneShotModelId);
+                await ApplyOneShotOrRevertModelOnPtyAsync(activeSession, targetControl, oneShotModelId, wasSessionBusyBeforeSend);
                 if ((activeSession != null && !_terminalSessions.Contains(activeSession)) || targetControl.ConPTYTerm == null)
                 {
+                    if (hasInputText) RestoreDraftToChatInputIfEmpty(rawInput);
                     return;
                 }
             }
 
-            // Bracketed Paste Mode mit Vorbereitung & Bereinigung typografischer Sonderzeichen
-            string payloadText = isVoicePending && !text.StartsWith(" ") ? " " + text : text;
-            targetControl.ConPTYTerm.WriteToTerm(PrepareConPtyPayload(payloadText, preserveLeadingSpace: isVoicePending));
-            TelemetryLogger.Log($"[SendPromptToTerminal] Dispatched prompt ({payloadText.Length} chars, isVoicePending={isVoicePending}) via Bracketed Paste to ConPTY.");
+            // Bracketed Paste Mode mit Vorbereitung, Bereinigung typografischer Sonderzeichen & Submit-Garantie
+            await DispatchBracketedPasteWithSubmitGuaranteeAsync(activeSession, targetControl, text, isVoicePending);
 
-            if (isVoicePending)
+            if (activeSession != null && !string.IsNullOrWhiteSpace(rawPromptForRestore))
             {
-                // Kurzer Sicherheits-Impuls nach Bracketed Paste im Voice-Modus:
-                // Stellt sicher, dass BubbleTea nach dem Einfügen eines mehrzeiligen Suffixes (z. B. [Nutze für diese Aufgabe...])
-                // das abschließende Enter zuverlässig als Submit verarbeitet.
-                await Task.Delay(120);
-                if ((activeSession == null || _terminalSessions.Contains(activeSession)) && targetControl.ConPTYTerm != null)
-                {
-                    int postPhase = Helpers.TerminalBufferManager.GetTerminalVoiceBannerPhase(targetControl.ConPTYTerm);
-                    if (postPhase == 0 && Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(targetControl.ConPTYTerm))
-                    {
-                        targetControl.ConPTYTerm.WriteToTerm("\r");
-                        TelemetryLogger.Log("[Voice] Dispatched follow-up \\r after Bracketed Paste to guarantee prompt submission.");
-                    }
-                }
+                _ = TrackPromptDeliveryAndDiagnosticSnapshotAsync(
+                    activeSession,
+                    targetControl,
+                    rawPromptForRestore,
+                    baseMaxIdx,
+                    baseUserStepIdx,
+                    wasSessionBusyBeforeSend);
             }
         }
         _lastPromptSendTime = DateTime.Now;
@@ -687,6 +693,10 @@ public sealed partial class MainWindow : Window
     {
         System.Diagnostics.Debug.WriteLine($"Error in SendPromptToTerminal: {ex.Message}");
         TelemetryLogger.Log($"[SendPromptToTerminal Global ERROR] {ex.Message}");
+        if (!string.IsNullOrWhiteSpace(TxtChatInput?.Text) == false && !string.IsNullOrWhiteSpace(_lastDispatchedPromptDraft))
+        {
+            RestoreDraftToChatInputIfEmpty(_lastDispatchedPromptDraft);
+        }
     }
     finally
     {
@@ -712,6 +722,10 @@ public sealed partial class MainWindow : Window
         string text = Helpers.AutoReflectionManager.BuildAdaptiveReflectionPrompt(modifiedFiles, activeSession?.ProjectPath);
         PrepareAndDispatchDirectCommand(text, null, "Reflexion");
     }
+
+    private static readonly string DeepThinkPromptText =
+        "[Führe einen Deep Think durch: Behandle Annahmen im Prompt zunächst als offene Hypothese, suche im Denkschritt zuerst aktiv nach Gegenbeweisen, Risiken und eigenen Denkfehlern, und urteile erst danach rein faktenbasiert.]";
+
     private static readonly string E2ETestPromptText =
         "[E2E-End-to-End-Test]\n" +
         "Führe einen ganzheitlichen E2E-Test für das aktuelle Projekt durch:\n" +
@@ -734,20 +748,23 @@ public sealed partial class MainWindow : Window
         "     (Routen/Views ohne UI-Links, veraltete Feature-Flags, ungenutzte Handler).\n" +
         "3. UI- & Reverse-Dataflow-Tracking (Tote Senken):\n" +
         "   - Prüfe Daten-Pipelines von der Bildschirmoberfläche rückwärts:\n" +
-        "     Werden berechnete Werte jemals im UI dynamisch gerendert oder landen sie\n" +
-        "     in 'Write-Only Sinks' (ungebundene Properties, überdeckte Controls)?\n" +
-        "   - Werden schwere I/O- oder Datei-Scans für Ergebnisse ausgeführt, die im\n" +
-        "     UI oder Output gar nicht ankommen?\n" +
-        "4. Historischer Regressions- & Kaskaden-Check:\n" +
-        "   - Gleiche Fundstellen mit docs/knowledge.md und docs/protocol.md ab, damit keine\n" +
-        "     bewussten Schutz-Locks oder Fallbacks als vermeintlicher Dead Code gelöscht werden.\n" +
-        "   - Ermittle, welche Abhängigkeiten durch das Beseitigen toter Einstiegspunkte\n" +
-        "     und Pipelines automatisch frei werden.\n" +
+        "     Werden berechnete Werte jemals gerendert oder landen sie in 'Write-Only Sinks'?\n" +
+        "   - Werden schwere I/O-Scans für Ergebnisse ausgeführt, die gar nicht ankommen?\n" +
+        "4. Historische Feature-Archäologie & 3-Ebenen-Regressions-Check:\n" +
+        "   - Scanne docs/protocol.md und die jüngste Git-Historie (git log --oneline -n 50)\n" +
+        "     gezielt nach abgelösten, migrierten oder refaktorierten Features.\n" +
+        "   - Test-Schatten-Prüfung: Prüfe jede Fundstelle gegen die Test-Suiten (tests/, scripts/test_*).\n" +
+        "     Wird der Code noch in Tests importiert/assertet, ist er NICHT [Sicher], sondern [Zombie: Test-Kopplung]!\n" +
+        "   - ABI- & Speicher-Tabu: Prüfe, ob Felder zu IPC-, Shared-Memory- oder Binär-Structs gehören.\n" +
+        "     Niemals löschen, da dies Byte-Offsets verschiebt und Speicher-Abstürze verursacht!\n" +
+        "   - Roadmap-Check: Gleiche Fundstellen mit TODO.md ab, um ruhenden Schläfer-Code für geplante\n" +
+        "     Features von echtem Müll zu unterscheiden.\n" +
+        "   - Gleiche Fundstellen defensiv mit docs/knowledge.md ab (Schutz-Locks/Workarounds).\n" +
         "5. Strukturierter Plan (ohne Markdown-Tabellen):\n" +
-        "   - Präsentiere das Ergebnis vertikal strukturiert in:\n" +
-        "     * [Sicher] Direkt entfernbar\n" +
-        "     * [Zombie] Wahrscheinlich tot, manuelle Prüfung empfohlen\n" +
-        "     * [Vorsicht] Unklare Seiteneffekte / Reflexion erforderlich\n" +
+        "   - Präsentiere das Ergebnis vertikal strukturiert:\n" +
+        "     * [Sicher] 0 Runtime-Aufrufe, 0 Test-Referenzen, 0 ABI-Relevanz, 0 Roadmap-Konflikte (sofort löschbar)\n" +
+        "     * [Zombie: Test-Kopplung] Zur Laufzeit tot, erfordert aber synchrone Test-Bereinigung\n" +
+        "     * [Vorsicht: ABI / Schläfer] Speicher-Offsets (nur als reserved markierbar) oder offene TODOs\n" +
         "   - Warte vor jeder Löschung oder Codeänderung zwingend auf meine Freigabe ('go').";
 
     private static readonly string IrrwegCleanupPromptText =
@@ -797,13 +814,163 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void ClearChatInputAndStagingUi(bool isVoicePending)
+    {
+        if (TxtChatInput != null)
+        {
+            _isRecallingPromptHistory = true;
+            try
+            {
+                TxtChatInput.Text = string.Empty;
+            }
+            finally
+            {
+                _isRecallingPromptHistory = false;
+            }
+        }
+        _promptHistoryCursor = -1;
+        _promptHistoryLiveStash = string.Empty;
+        UpdateTokenPeakMeter(true);
+        _stagedAttachments.Clear();
+        _cachedStagedAttachmentTokens = 0;
+        AttachmentStagingControl.Visibility = Visibility.Collapsed;
+        if (_lastFilesProjectPath != null)
+        {
+            UpdateFilesTab(_lastFilesIsGlobal, _lastFilesProjectPath, _lastFilesProjectName ?? "");
+        }
+        ResetModeToggles();
+        if (isVoicePending)
+        {
+            UpdateVoiceButtonState(false, isFinalizing: true);
+        }
+    }
+
+    private void RecordPromptDraftInHistory(string rawInput)
+    {
+        string trimmed = rawInput.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed)) return;
+
+        _lastDispatchedPromptDraft = rawInput;
+        if (_dispatchedPromptHistory.Count == 0 ||
+            !string.Equals(_dispatchedPromptHistory[^1], rawInput, StringComparison.Ordinal))
+        {
+            _dispatchedPromptHistory.Add(rawInput);
+            if (_dispatchedPromptHistory.Count > 25)
+            {
+                _dispatchedPromptHistory.RemoveAt(0);
+            }
+        }
+        _promptHistoryCursor = -1;
+        _promptHistoryLiveStash = string.Empty;
+    }
+
+    private void RestoreDraftToChatInputIfEmpty(string? draftText)
+    {
+        if (string.IsNullOrWhiteSpace(draftText) || TxtChatInput == null) return;
+        if (!string.IsNullOrWhiteSpace(TxtChatInput.Text)) return;
+
+        _isRecallingPromptHistory = true;
+        try
+        {
+            TxtChatInput.Text = draftText;
+            TxtChatInput.SelectionStart = draftText.Length;
+        }
+        finally
+        {
+            _isRecallingPromptHistory = false;
+        }
+    }
+
+    private bool IsSessionBusyForUserPrompt(TerminalTabSession? session, EasyWindowsTerminalControl.EasyTerminalControl? targetControl)
+    {
+        if (session == null || !session.HasPromptBeenDispatched) return false;
+        var pty = targetControl?.ConPTYTerm ?? session.Control?.ConPTYTerm;
+        if (pty == null) return false;
+
+        bool isAtIdle = Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(pty);
+
+        if (!string.IsNullOrEmpty(session.ConversationId))
+        {
+            var native = Services.DatabaseService.GetNativeConversationWorkingState(session.ConversationId);
+            if (native.Evaluated)
+            {
+                if (native.IsWorking) return true;
+                if (ShouldIgnoreIdleDuringDispatchGrace(session, native.CompletedStepIdx)) return true;
+                return false;
+            }
+        }
+
+        if (session.IsWorking && !isAtIdle) return true;
+        if (session.HasPendingTurn && (DateTime.UtcNow - session.LastPromptDispatchedUtc).TotalMilliseconds < 4000) return true;
+        return false;
+    }
+
+    internal async Task DispatchBracketedPasteWithSubmitGuaranteeAsync(
+        TerminalTabSession? activeSession,
+        EasyWindowsTerminalControl.EasyTerminalControl targetControl,
+        string text,
+        bool isVoicePending)
+    {
+        if (targetControl.ConPTYTerm == null) return;
+
+        string payloadText = isVoicePending && !text.StartsWith(" ") ? " " + text : text;
+
+        // 1. Reinen Bracketed-Paste-Block (\x1b[200~...\x1b[201~) OHNE angeklebtes \r senden.
+        // Wenn \r im selben Pipe-Write direkt hinter \x1b[201~ klebt, verschluckt BubbleTeas
+        // Bracketed-Paste-Parser das Enter-Event regelmäßig im selben Read-Chunk.
+        targetControl.ConPTYTerm.WriteToTerm(
+            PrepareConPtyPayload(payloadText, preserveLeadingSpace: isVoicePending, includeTrailingCr: false));
+
+        // 2. Kurze Settle-Pause (45ms), damit ConPTY und BubbleTea das Paste-Event (tea.PasteMsg)
+        // vollständig verarbeitet und den Text in die EditArea übernommen haben, bevor VK_RETURN folgt.
+        await Task.Delay(45);
+        if ((activeSession != null && !_terminalSessions.Contains(activeSession)) || targetControl.ConPTYTerm == null)
+        {
+            return;
+        }
+
+        // 3. Enter (\r) als eigenes, isoliertes zweites ConPTY-Paket senden (funktioniert sowohl im Idle-Zustand
+        // als auch während eines laufenden Turns für '/btw' oder native agy-Warteschlangen-Nachrichten).
+        targetControl.ConPTYTerm.WriteToTerm("\r");
+        TelemetryLogger.Log($"[SendPromptToTerminal] Dispatched prompt ({payloadText.Length} chars, isVoicePending={isVoicePending}) via 2-step Bracketed Paste + \\r to ConPTY.");
+
+        // 4. Zusätzlicher Sicherheits-Impuls nach 120ms für den Fall, dass das Terminal im Idle-Zustand
+        // den ersten Enter-Impuls (z. B. nach langem Voice-Diktat) noch nicht umgesetzt hat.
+        await Task.Delay(120);
+        if ((activeSession == null || _terminalSessions.Contains(activeSession)) && targetControl.ConPTYTerm != null)
+        {
+            int postPhase = Helpers.TerminalBufferManager.GetTerminalVoiceBannerPhase(targetControl.ConPTYTerm);
+            if (postPhase == 0 && Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(targetControl.ConPTYTerm))
+            {
+                targetControl.ConPTYTerm.WriteToTerm("\r");
+                TelemetryLogger.Log($"[SendPromptToTerminal] Dispatched follow-up \\r after Bracketed Paste to guarantee prompt submission (isVoicePending={isVoicePending}).");
+            }
+        }
+    }
+
+    private static async Task WaitForModelSwitchIdleOnPtyAsync(object pty)
+    {
+        await Task.Delay(300);
+        int waited = 300;
+        while (waited < 1200)
+        {
+            if (Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(pty))
+            {
+                break;
+            }
+            await Task.Delay(100);
+            waited += 100;
+        }
+    }
+
     private async Task ApplyOneShotOrRevertModelOnPtyAsync(
         TerminalTabSession? session,
         EasyWindowsTerminalControl.EasyTerminalControl? targetControl,
-        string? oneShotModelId)
+        string? oneShotModelId,
+        bool isSessionCurrentlyBusy = false)
     {
         var pty = targetControl?.ConPTYTerm;
-        if (pty == null || session?.AgentType == "clawcode") return;
+        if (pty == null || session?.AgentType == "clawcode" || isSessionCurrentlyBusy) return;
 
         string rawCurrent = !string.IsNullOrWhiteSpace(_currentModelId) ? _currentModelId : LoadAgyModelFromSettings();
         string currentCliSlug = string.IsNullOrWhiteSpace(rawCurrent)
@@ -834,7 +1001,7 @@ public sealed partial class MainWindow : Window
             {
                 pty.WriteToTerm($"/model {targetSlug}\r");
                 TelemetryLogger.Log($"[OneShotModel] Dispatched standalone model switch before prompt: /model {targetSlug}");
-                await Task.Delay(300);
+                await WaitForModelSwitchIdleOnPtyAsync(pty);
             }
         }
         else if (session != null)
@@ -847,8 +1014,107 @@ public sealed partial class MainWindow : Window
                 CurrentModelId = revertSlug;
                 pty.WriteToTerm($"/model {revertSlug}\r");
                 TelemetryLogger.Log($"[OneShotModel] Reverted session {session.Id} to '{revertSlug}' before regular prompt.");
-                await Task.Delay(300);
+                await WaitForModelSwitchIdleOnPtyAsync(pty);
             }
+        }
+    }
+
+    private async Task TrackPromptDeliveryAndDiagnosticSnapshotAsync(
+        TerminalTabSession session,
+        EasyWindowsTerminalControl.EasyTerminalControl targetControl,
+        string rawPrompt,
+        int baseMaxIdx,
+        int baseUserStepIdx,
+        bool wasSessionBusyBeforeSend,
+        bool isDirectCommand = false)
+    {
+        string promptSnippet = rawPrompt.Length <= 50 ? rawPrompt : rawPrompt.Substring(0, 50) + "...";
+        promptSnippet = promptSnippet.Replace("\r", " ").Replace("\n", " ");
+        bool isSlashCommand = rawPrompt.TrimStart().StartsWith("/");
+
+        try
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            bool followUpImpulseSent = false;
+            int latestUserStep = baseUserStepIdx;
+            int latestMaxStep = baseMaxIdx;
+
+            while (sw.ElapsedMilliseconds < 6500)
+            {
+                await Task.Delay(350);
+
+                if (!_terminalSessions.Contains(session))
+                {
+                    return;
+                }
+
+                string? convId = session.ConversationId;
+                if (!string.IsNullOrEmpty(convId))
+                {
+                    (latestMaxStep, latestUserStep) = Services.DatabaseService.GetLatestConversationStepIndices(convId);
+                    bool hasNewUserStep = baseUserStepIdx >= 0 ? latestUserStep > baseUserStepIdx : latestUserStep >= 0;
+                    if (hasNewUserStep)
+                    {
+                        TelemetryLogger.Log($"[PromptDeliveryCheck] OK: Prompt '{promptSnippet}' ({rawPrompt.Length} chars) confirmed as step {latestUserStep} in {convId}.db after {sw.ElapsedMilliseconds}ms.");
+                        return;
+                    }
+                }
+
+                if (session.IsWorking && !wasSessionBusyBeforeSend)
+                {
+                    TelemetryLogger.Log($"[PromptDeliveryCheck] OK: Session started working (IsWorking=True) for prompt '{promptSnippet}' after {sw.ElapsedMilliseconds}ms.");
+                    return;
+                }
+
+                if (!followUpImpulseSent && sw.ElapsedMilliseconds >= 2200 && targetControl.ConPTYTerm != null)
+                {
+                    followUpImpulseSent = true;
+                    bool isAtIdle = Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(targetControl.ConPTYTerm);
+                    if (isAtIdle && !session.IsWorking)
+                    {
+                        targetControl.ConPTYTerm.WriteToTerm("\r");
+                        TelemetryLogger.Log($"[PromptDeliveryCheck] Dispatched 2.2s recovery \r impulse for unconfirmed prompt '{promptSnippet}'.");
+                    }
+                }
+            }
+
+            var pty = targetControl.ConPTYTerm;
+            string cleanSnapshot = pty != null
+                ? Helpers.TerminalBufferManager.GetCleanOutputLogTail(pty, 1500)
+                : "<no-pty>";
+
+            bool terminalAtIdle = pty != null && Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(pty);
+            int voicePhase = pty != null ? Helpers.TerminalBufferManager.GetTerminalVoiceBannerPhase(pty) : 0;
+            string convIdReport = string.IsNullOrEmpty(session.ConversationId) ? "unbound" : session.ConversationId;
+
+            TelemetryLogger.Log(
+                $"[PromptDeliveryCheck] FAILED: Prompt '{promptSnippet}' ({rawPrompt.Length} chars, isSlashCommand={isSlashCommand}, wasBusy={wasSessionBusyBeforeSend}) not confirmed in {convIdReport}.db within 6.5s " +
+                $"(baseUserStep={baseUserStepIdx}, latestUserStep={latestUserStep}, isWorking={session.IsWorking}, atIdle={terminalAtIdle}, voicePhase={voicePhase}).\n" +
+                $"--- TERMINAL SNAPSHOT BEGIN ---\n{cleanSnapshot}\n--- TERMINAL SNAPSHOT END ---");
+
+            if (isSlashCommand || isDirectCommand)
+            {
+                return;
+            }
+
+            if (!wasSessionBusyBeforeSend)
+            {
+                DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
+                {
+                    if (TxtChatInput != null && string.IsNullOrWhiteSpace(TxtChatInput.Text))
+                    {
+                        RestoreDraftToChatInputIfEmpty(rawPrompt);
+                        ShowNotice(
+                            "Eingabe wiederhergestellt",
+                            $"Dein Prompt ({rawPrompt.Length:N0} Zeichen) wurde im Eingabefeld wiederhergestellt, da die CLI keine Bestaetigung gemeldet hat.",
+                            InfoBarSeverity.Warning);
+                    }
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            TelemetryLogger.Log($"[PromptDeliveryCheck ERROR] {ex.Message}");
         }
     }
 
@@ -856,20 +1122,31 @@ public sealed partial class MainWindow : Window
         TerminalTabSession? activeSession,
         EasyWindowsTerminalControl.EasyTerminalControl targetControl,
         string text,
-        string? oneShotModelId)
+        string? oneShotModelId,
+        bool wasSessionBusy = false,
+        int baseMaxIdx = -1,
+        int baseUserStepIdx = -1)
     {
         try
         {
-            await ApplyOneShotOrRevertModelOnPtyAsync(activeSession, targetControl, oneShotModelId);
+            await ApplyOneShotOrRevertModelOnPtyAsync(activeSession, targetControl, oneShotModelId, wasSessionBusy);
             if ((activeSession != null && !_terminalSessions.Contains(activeSession)) || targetControl.ConPTYTerm == null)
             {
                 return;
             }
 
-            targetControl.ConPTYTerm.WriteToTerm(PrepareConPtyPayload(text));
+            await DispatchBracketedPasteWithSubmitGuaranteeAsync(activeSession, targetControl, text, isVoicePending: false);
             if (activeSession != null)
             {
                 MarkTerminalPromptDispatched(activeSession);
+                _ = TrackPromptDeliveryAndDiagnosticSnapshotAsync(
+                    activeSession,
+                    targetControl,
+                    text,
+                    baseMaxIdx,
+                    baseUserStepIdx,
+                    wasSessionBusy,
+                    isDirectCommand: true);
             }
             _lastPromptSendTime = DateTime.Now;
         }
@@ -909,6 +1186,11 @@ public sealed partial class MainWindow : Window
         try
         {
             var targetControl = activeSession?.Control ?? ActiveTerminal;
+            bool wasSessionBusy = activeSession != null && IsSessionBusyForUserPrompt(activeSession, targetControl);
+            string? convIdBeforeSend = activeSession?.ConversationId;
+            (int baseMaxIdx, int baseUserStepIdx) = !string.IsNullOrEmpty(convIdBeforeSend)
+                ? Services.DatabaseService.GetLatestConversationStepIndices(convIdBeforeSend)
+                : (-1, -1);
             _initialTerminalId = null;
             if (activeSession != null)
             {
@@ -920,7 +1202,7 @@ public sealed partial class MainWindow : Window
                 MarkTerminalPromptDispatched(activeSession);
             }
             _lastPromptSendTime = DateTime.Now;
-            _ = DispatchDirectCommandPayloadAsync(activeSession, targetControl, text, oneShotModelId);
+            _ = DispatchDirectCommandPayloadAsync(activeSession, targetControl, text, oneShotModelId, wasSessionBusy, baseMaxIdx, baseUserStepIdx);
             return true;
         }
         catch (Exception ex)
@@ -2166,6 +2448,10 @@ public sealed partial class MainWindow : Window
 
     private void TxtChatInput_TextChanged(object sender, TextChangedEventArgs e)
     {
+        if (!_isRecallingPromptHistory)
+        {
+            _promptHistoryCursor = -1;
+        }
         string text = TxtChatInput?.Text ?? string.Empty;
         bool isEmpty = string.IsNullOrWhiteSpace(text);
         if (isEmpty)
@@ -2261,7 +2547,7 @@ public sealed partial class MainWindow : Window
             // 2. Calculate Current Prompt Tokens
             string inputText = TxtChatInput?.Text ?? "";
             var sbPrompt = new StringBuilder(inputText);
-            if (_isDeepThinkEnabled) sbPrompt.Append(" [Führe einen Deep Think durch.]");
+            if (_isDeepThinkEnabled) sbPrompt.Append(" ").Append(DeepThinkPromptText);
             if (_isSubagentModeEnabled) sbPrompt.Append(" [Nutze maximal viele Subagents für diese Aufgabe...]");
             if (_isWebResearchEnabled) sbPrompt.Append(" [Recherchiere zu diesem Thema im Internet...]");
             if (_isReflectionModeEnabled) sbPrompt.Append(" [Prüfe deine letzte Arbeit adaptiv nach Risiko und Aufwand...]");
@@ -2924,6 +3210,66 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (e.Key == VirtualKey.Up && TxtChatInput != null)
+        {
+            string currentText = TxtChatInput.Text ?? string.Empty;
+            bool isInputEmpty = string.IsNullOrWhiteSpace(currentText);
+            if ((isInputEmpty || _promptHistoryCursor >= 0) && _dispatchedPromptHistory.Count > 0)
+            {
+                e.Handled = true;
+                if (_promptHistoryCursor < 0)
+                {
+                    _promptHistoryLiveStash = currentText;
+                    _promptHistoryCursor = _dispatchedPromptHistory.Count - 1;
+                }
+                else if (_promptHistoryCursor > 0)
+                {
+                    _promptHistoryCursor--;
+                }
+
+                string recalled = _dispatchedPromptHistory[_promptHistoryCursor];
+                _isRecallingPromptHistory = true;
+                try
+                {
+                    TxtChatInput.Text = recalled;
+                    TxtChatInput.SelectionStart = recalled.Length;
+                }
+                finally
+                {
+                    _isRecallingPromptHistory = false;
+                }
+                return;
+            }
+        }
+
+        if (e.Key == VirtualKey.Down && TxtChatInput != null && _promptHistoryCursor >= 0)
+        {
+            e.Handled = true;
+            string nextText;
+            if (_promptHistoryCursor < _dispatchedPromptHistory.Count - 1)
+            {
+                _promptHistoryCursor++;
+                nextText = _dispatchedPromptHistory[_promptHistoryCursor];
+            }
+            else
+            {
+                _promptHistoryCursor = -1;
+                nextText = _promptHistoryLiveStash;
+            }
+
+            _isRecallingPromptHistory = true;
+            try
+            {
+                TxtChatInput.Text = nextText;
+                TxtChatInput.SelectionStart = nextText.Length;
+            }
+            finally
+            {
+                _isRecallingPromptHistory = false;
+            }
+            return;
+        }
+
         if (e.Key == VirtualKey.Enter)
         {
             var shiftState = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift);
@@ -2931,7 +3277,10 @@ public sealed partial class MainWindow : Window
 
             if (isShiftPressed)
             {
-                TxtChatInput.SelectedText = "\r\n";
+                if (TxtChatInput != null)
+                {
+                    TxtChatInput.SelectedText = "\r\n";
+                }
                 e.Handled = true;
             }
             else

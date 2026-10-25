@@ -43,6 +43,8 @@ public class TerminalTabSession
     public DateTime LastWorkingStateChangedUtc { get; set; } = DateTime.MinValue;
     public DateTime LastPromptDispatchedUtc { get; set; } = DateTime.MinValue;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+    public string CurrentTopic { get; set; } = string.Empty;
+    public string LastSummary { get; set; } = string.Empty;
     public string? PendingRevertModelId { get; set; }
     public string? PreselectedOneShotModelId { get; set; }
     public bool IsTicketSession { get; set; } = false;
@@ -381,6 +383,7 @@ public class ProjectSettingsData
     public int AutoPushIntervalMinutes { get; set; } = 30;
 
     public bool IsTicketAutoStartEnabled { get; set; } = false;
+    public bool IsCoBrowserLocked { get; set; } = false;
 
     public bool DisableCliLatexRendering { get; set; } = true;
     public bool HideCliLogo { get; set; } = false;
@@ -400,6 +403,10 @@ public class OpenRouterModelItem
     public double CompletionPrice { get; set; }
     public long Created { get; set; }
     public double IntelligenceIndex { get; set; }
+    public double CodingIndex { get; set; }
+    public double AgenticIndex { get; set; }
+    public List<string> SupportedEfforts { get; set; } = new();
+    public string DefaultEffort { get; set; } = string.Empty;
     public string Modality { get; set; } = string.Empty;
     public List<string> OutputModalities { get; set; } = new();
 

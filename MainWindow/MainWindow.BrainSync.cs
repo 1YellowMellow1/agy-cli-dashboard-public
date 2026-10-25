@@ -18,6 +18,10 @@ public sealed partial class MainWindow : Window
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Timer> _conversationDebounceTimers = new(StringComparer.OrdinalIgnoreCase);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _conversationEvalSeq = new(StringComparer.OrdinalIgnoreCase);
     private DateTime _lastNativeSchemaWarningTime = DateTime.MinValue;
+    private Timer? _coordinationSyncDebounceTimer;
+    private readonly object _coordinationSyncLock = new object();
+    private readonly HashSet<string> _trackedCoordinationProjectPaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _lastCoordinationSignatures = new(StringComparer.OrdinalIgnoreCase);
 
     public void NotifyNativeSchemaWarning(Exception ex)
     {
@@ -107,37 +111,73 @@ public sealed partial class MainWindow : Window
                 }
                 catch { }
 
-                EnsureChatSummaryInDb(convId, changedFilePath);
-                var (fallback, firstInputUtc, lastInputUtc) = Services.DatabaseService.ExtractFallbackInfoFromTranscript(changedFilePath);
-                DateTime transcriptTimeUtc = firstInputUtc ?? File.GetCreationTimeUtc(changedFilePath);
-                DateTime activityTimeUtc = lastInputUtc ?? File.GetLastWriteTimeUtc(changedFilePath);
+                // Offload synchronous file I/O & SQLite checks onto background Task.Run
+                var evalResult = await Task.Run(() =>
+                {
+                    EnsureChatSummaryInDb(convId, changedFilePath);
+                    var (fb, firstUtc, lastUtc) = Services.DatabaseService.ExtractFallbackInfoFromTranscript(changedFilePath);
+                    DateTime transTimeUtc = firstUtc ?? File.GetCreationTimeUtc(changedFilePath);
+                    DateTime actTimeUtc = lastUtc ?? File.GetLastWriteTimeUtc(changedFilePath);
 
-                long seq = _conversationEvalSeq.AddOrUpdate(convId, 1, (_, prev) => prev + 1);
-                var nativeState = Services.DatabaseService.GetNativeConversationWorkingState(convId);
+                    long s = _conversationEvalSeq.AddOrUpdate(convId, 1, (_, prev) => prev + 1);
+                    var ns = Services.DatabaseService.GetNativeConversationWorkingState(convId);
+                    bool working = ns.Evaluated ? ns.IsWorking : CheckIfTranscriptIsWorking(changedFilePath);
+                    var (topic, summary) = ExtractLatestTopicAndSummaryFromTranscript(changedFilePath);
+                    string projDir = ResolveChatProjectPath(convId);
+                    string normProjDir = Services.DatabaseService.NormalizePath(projDir);
+                    string bFolder = Services.DatabaseService.NormalizePath(!string.IsNullOrWhiteSpace(_projectSettings?.BaseFolder) ? _projectSettings.BaseFolder : ProjectSettingsData.GetDefaultBaseFolder());
+                    bool locked = Services.DatabaseService.IsPresenceLocked(convId);
+                    DateTime modLocal = actTimeUtc.ToLocalTime();
+
+                    return (fb, firstUtc, transTimeUtc, actTimeUtc, modLocal, s, ns, working, topic, summary, normProjDir, bFolder, locked);
+                });
+
+                var (fallback, firstInputUtc, transcriptTimeUtc, activityTimeUtc, modifiedLocal, seq, nativeState, isWorking, latestTopic, latestSummary, normChatProjDir, baseFolder, isNewConvLocked) = evalResult;
                 if (nativeState.SchemaError != null)
                 {
                     NotifyNativeSchemaWarning(nativeState.SchemaError);
                 }
 
-                bool isWorking = nativeState.Evaluated ? nativeState.IsWorking : CheckIfTranscriptIsWorking(changedFilePath);
                 _ = RefreshTranscriptTokensAsync(changedFilePath);
-
-                string chatProjDir = ResolveChatProjectPath(convId);
-                string normChatProjDir = Services.DatabaseService.NormalizePath(chatProjDir);
-                string baseFolder = Services.DatabaseService.NormalizePath(!string.IsNullOrWhiteSpace(_projectSettings?.BaseFolder) ? _projectSettings.BaseFolder : ProjectSettingsData.GetDefaultBaseFolder());
-                bool isNewConvLocked = Services.DatabaseService.IsPresenceLocked(convId);
 
                 DispatcherQueue?.TryEnqueue(() => 
                 {
                     if (_conversationEvalSeq.TryGetValue(convId, out var latestSeq) && seq < latestSeq) return;
 
                     UpdateTokenPeakMeter(false);
+
+                    // Leichtgewichtiges In-Place-Update der Sidebar-Zeitstempel/Schritte ohne vollen LoadChatsAsync-Reload
+                    lock (_allMasterChats)
+                    {
+                        var mc = _allMasterChats.FirstOrDefault(c => string.Equals(c.Id, convId, StringComparison.OrdinalIgnoreCase));
+                        if (mc != null)
+                        {
+                            mc.LastModified = modifiedLocal;
+                            if (nativeState.CompletedStepIdx > 0 && nativeState.CompletedStepIdx + 1 > mc.StepCount)
+                            {
+                                mc.StepCount = nativeState.CompletedStepIdx + 1;
+                            }
+                        }
+                    }
+                    var sidebarChat = _chats.FirstOrDefault(c => string.Equals(c.Id, convId, StringComparison.OrdinalIgnoreCase));
+                    if (sidebarChat != null)
+                    {
+                        if (sidebarChat.LastModified != modifiedLocal) sidebarChat.LastModified = modifiedLocal;
+                        if (nativeState.CompletedStepIdx > 0 && nativeState.CompletedStepIdx + 1 > sidebarChat.StepCount)
+                        {
+                            sidebarChat.StepCount = nativeState.CompletedStepIdx + 1;
+                        }
+                    }
+
                     var matchingSession = _terminalSessions.FirstOrDefault(t => string.Equals(t.ConversationId, convId, StringComparison.OrdinalIgnoreCase));
                     SetTerminalWorkingState(convId, isWorking, nativeState.CompletedStepIdx);
 
                     if (matchingSession != null)
                     {
                         // Falls in _allMasterChats bereits ein echter KI-Titel vorliegt, synchronisiere ihn direkt
+                        if (!string.IsNullOrWhiteSpace(latestTopic)) matchingSession.CurrentTopic = latestTopic;
+                        if (!string.IsNullOrWhiteSpace(latestSummary)) matchingSession.LastSummary = latestSummary;
+                        TriggerCoordinationSyncDebounced();
                         string? realTitle = null;
                         lock (_allMasterChats)
                         {
@@ -311,6 +351,9 @@ public sealed partial class MainWindow : Window
                         }
 
                         SetTerminalWorkingState(unlinkedSession.Id, isWorking, nativeState.CompletedStepIdx);
+                        if (!string.IsNullOrWhiteSpace(latestTopic)) unlinkedSession.CurrentTopic = latestTopic;
+                        if (!string.IsNullOrWhiteSpace(latestSummary)) unlinkedSession.LastSummary = latestSummary;
+                        TriggerCoordinationSyncDebounced();
                         RenderWorkspaceTabs();
                     }
                     else
@@ -421,7 +464,44 @@ public sealed partial class MainWindow : Window
                 try { timer.Change(150, Timeout.Infinite); } catch { }
             }
         }
-        TriggerBrainDebounced();
+
+        // Vollen LoadChatsAsync-Reload nur bei neuen/gelöschten Dateien oder noch unbekannten ConversationIds auslösen
+        bool needsFullReload = e.ChangeType != WatcherChangeTypes.Changed;
+        if (!needsFullReload && !string.IsNullOrEmpty(e.FullPath))
+        {
+            string? convId = null;
+            var parts = e.FullPath.Replace('/', '\\').Split('\\');
+            for (int i = parts.Length - 2; i >= 0; i--)
+            {
+                if (parts[i].Equals("brain", StringComparison.OrdinalIgnoreCase) && i + 1 < parts.Length)
+                {
+                    convId = parts[i + 1];
+                    break;
+                }
+            }
+
+            if (!string.IsNullOrEmpty(convId) && !convId.StartsWith("sync-knowledge-", StringComparison.OrdinalIgnoreCase))
+            {
+                string? parentId = Services.DatabaseService.TryGetParentConversationId(convId);
+                if (string.IsNullOrEmpty(parentId))
+                {
+                    bool knownInMaster;
+                    lock (_allMasterChats)
+                    {
+                        knownInMaster = _allMasterChats.Any(c => string.Equals(c.Id, convId, StringComparison.OrdinalIgnoreCase));
+                    }
+                    if (!knownInMaster)
+                    {
+                        needsFullReload = true;
+                    }
+                }
+            }
+        }
+
+        if (needsFullReload)
+        {
+            TriggerBrainDebounced();
+        }
     }
 
     private void OnConversationDbChanged(object sender, FileSystemEventArgs e)
@@ -592,6 +672,333 @@ public sealed partial class MainWindow : Window
     private void TriggerPromptResumeSync()
     {
         _ = LoadChatsAsync();
+    }
+
+    public void TriggerCoordinationSyncDebounced()
+    {
+        if (_isWatchersDisposed || _isRestoringSessions) return;
+        lock (_coordinationSyncLock)
+        {
+            _coordinationSyncDebounceTimer ??= new Timer(_ =>
+            {
+                try
+                {
+                    SyncOpenProjectChatsCoordination();
+                }
+                catch (Exception ex)
+                {
+                    TelemetryLogger.Log($"[CoordinationSync ERROR] {ex.Message}");
+                }
+            }, null, Timeout.Infinite, Timeout.Infinite);
+
+            try { _coordinationSyncDebounceTimer.Change(300, Timeout.Infinite); } catch { }
+        }
+    }
+
+    private void SyncOpenProjectChatsCoordination()
+    {
+        if (_isWatchersDisposed || _isRestoringSessions) return;
+
+        TerminalTabSession[] sessionsSnapshot;
+        string activeTermId;
+        try
+        {
+            sessionsSnapshot = _terminalSessions.ToArray();
+            activeTermId = _activeTerminalId;
+        }
+        catch
+        {
+            return;
+        }
+
+        string baseFolder = Services.DatabaseService.NormalizePath(
+            !string.IsNullOrWhiteSpace(_projectSettings?.BaseFolder)
+                ? _projectSettings.BaseFolder
+                : ProjectSettingsData.GetDefaultBaseFolder());
+
+        var sessionsByProject = new Dictionary<string, List<TerminalTabSession>>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var s in sessionsSnapshot)
+        {
+            if (s == null) continue;
+            if (string.IsNullOrWhiteSpace(s.ConversationId) && !s.HasPromptBeenDispatched && !s.IsWorking)
+            {
+                continue;
+            }
+
+            string projPath = !string.IsNullOrWhiteSpace(s.ProjectPath)
+                ? Services.DatabaseService.NormalizePath(s.ProjectPath)
+                : (!string.IsNullOrWhiteSpace(s.ConversationId) ? Services.DatabaseService.NormalizePath(ResolveChatProjectPath(s.ConversationId)) : string.Empty);
+
+            if (string.IsNullOrWhiteSpace(projPath) || !Directory.Exists(projPath))
+            {
+                continue;
+            }
+
+            if (string.Equals(projPath, baseFolder, StringComparison.OrdinalIgnoreCase) &&
+                !File.Exists(Path.Combine(projPath, ".agents", "coordination.json")))
+            {
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(s.ConversationId) &&
+                (string.IsNullOrWhiteSpace(s.CurrentTopic) || string.IsNullOrWhiteSpace(s.LastSummary)))
+            {
+                try
+                {
+                    string tPath = ResolveActiveTranscriptPath(s.ConversationId);
+                    var (topic, summary) = ExtractLatestTopicAndSummaryFromTranscript(tPath);
+                    if (!string.IsNullOrWhiteSpace(topic) && string.IsNullOrWhiteSpace(s.CurrentTopic))
+                    {
+                        s.CurrentTopic = topic;
+                    }
+                    if (!string.IsNullOrWhiteSpace(summary) && string.IsNullOrWhiteSpace(s.LastSummary))
+                    {
+                        s.LastSummary = summary;
+                    }
+                }
+                catch { }
+            }
+
+            if (!sessionsByProject.TryGetValue(projPath, out var list))
+            {
+                list = new List<TerminalTabSession>();
+                sessionsByProject[projPath] = list;
+            }
+            list.Add(s);
+        }
+
+        HashSet<string> allTargetPaths;
+        lock (_coordinationSyncLock)
+        {
+            foreach (var p in sessionsByProject.Keys)
+            {
+                _trackedCoordinationProjectPaths.Add(p);
+            }
+            allTargetPaths = new HashSet<string>(_trackedCoordinationProjectPaths, StringComparer.OrdinalIgnoreCase);
+        }
+
+        foreach (string projPath in allTargetPaths)
+        {
+            try
+            {
+                sessionsByProject.TryGetValue(projPath, out var openList);
+                openList ??= new List<TerminalTabSession>();
+
+                string agentsDir = Path.Combine(projPath, ".agents");
+                string coordPath = Path.Combine(agentsDir, "coordination.json");
+
+                if (openList.Count == 0 && !File.Exists(coordPath))
+                {
+                    continue;
+                }
+
+                var preservedActiveSessions = new List<JsonElement>();
+                string existingRaw = string.Empty;
+                if (File.Exists(coordPath))
+                {
+                    try
+                    {
+                        using var fs = new FileStream(coordPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                        using var reader = new StreamReader(fs, Encoding.UTF8);
+                        existingRaw = reader.ReadToEnd();
+                        if (!string.IsNullOrWhiteSpace(existingRaw))
+                        {
+                            using var doc = JsonDocument.Parse(existingRaw);
+                            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                                doc.RootElement.TryGetProperty("active_sessions", out var actProp) &&
+                                actProp.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var item in actProp.EnumerateArray())
+                                {
+                                    bool isStale = false;
+                                    if (item.ValueKind == JsonValueKind.Object &&
+                                        item.TryGetProperty("timestamp", out var tsProp) &&
+                                        tsProp.ValueKind == JsonValueKind.String &&
+                                        DateTimeOffset.TryParse(tsProp.GetString(), out var tsDto))
+                                    {
+                                        if ((DateTimeOffset.UtcNow - tsDto).TotalMinutes > 45)
+                                        {
+                                            isStale = true;
+                                        }
+                                    }
+                                    if (!isStale)
+                                    {
+                                        preservedActiveSessions.Add(item.Clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                var openChatsPayload = openList.Select(s =>
+                {
+                    string cleanTitle = (s.Title ?? "Chat").Trim();
+                    if (cleanTitle.StartsWith("\U0001F680")) cleanTitle = cleanTitle.Substring("\U0001F680".Length).TrimStart();
+                    if (cleanTitle.StartsWith("\U0001F980")) cleanTitle = cleanTitle.Substring("\U0001F980".Length).TrimStart();
+
+                    DateTime lastAct = s.LastWorkingStateChangedUtc > s.CreatedAt ? s.LastWorkingStateChangedUtc : s.CreatedAt;
+                    if (s.LastPromptDispatchedUtc > lastAct) lastAct = s.LastPromptDispatchedUtc;
+
+                    string topic = !string.IsNullOrWhiteSpace(s.CurrentTopic) ? s.CurrentTopic : cleanTitle;
+
+                    return new
+                    {
+                        conversation_id = s.ConversationId ?? ("pending-" + s.Id),
+                        title = cleanTitle,
+                        status = s.IsWorking ? "working" : "idle",
+                        is_focused_tab = (s.Id == activeTermId),
+                        last_activity_utc = lastAct.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                        current_topic = topic,
+                        last_summary = s.LastSummary ?? string.Empty
+                    };
+                }).ToList();
+
+                string sigPayload = JsonSerializer.Serialize(new
+                {
+                    open_chat_count = openChatsPayload.Count,
+                    open_project_chats = openChatsPayload,
+                    active_sessions = preservedActiveSessions
+                });
+
+                if (_lastCoordinationSignatures.TryGetValue(coordPath, out var prevSig) &&
+                    string.Equals(prevSig, sigPayload, StringComparison.Ordinal) &&
+                    existingRaw.Contains("\"open_project_chats\"", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (!Directory.Exists(agentsDir))
+                {
+                    Directory.CreateDirectory(agentsDir);
+                }
+
+                var fullPayload = new
+                {
+                    open_chat_count = openChatsPayload.Count,
+                    updated_at_utc = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
+                    open_project_chats = openChatsPayload,
+                    active_sessions = preservedActiveSessions
+                };
+
+                string jsonOut = JsonSerializer.Serialize(fullPayload, new JsonSerializerOptions { WriteIndented = true });
+                using (var outFs = new FileStream(coordPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite))
+                using (var writer = new StreamWriter(outFs, new UTF8Encoding(false)))
+                {
+                    writer.Write(jsonOut);
+                }
+
+                _lastCoordinationSignatures[coordPath] = sigPayload;
+            }
+            catch (Exception ex)
+            {
+                TelemetryLogger.Log($"[CoordinationSync] Error writing coordination.json for {projPath}: {ex.Message}");
+            }
+        }
+    }
+
+    public static (string Topic, string Summary) ExtractLatestTopicAndSummaryFromTranscript(string filePath)
+    {
+        if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return (string.Empty, string.Empty);
+
+        try
+        {
+            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (fs.Length == 0) return (string.Empty, string.Empty);
+
+            long readLen = Math.Min(65536, fs.Length);
+            fs.Seek(-readLen, SeekOrigin.End);
+
+            byte[] buf = new byte[readLen];
+            int read = fs.Read(buf, 0, (int)readLen);
+            string tail = Encoding.UTF8.GetString(buf, 0, read);
+
+            string[] lines = tail.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            if (lines.Length == 0) return (string.Empty, string.Empty);
+
+            int startIdx = (fs.Length > readLen && lines.Length > 1) ? 1 : 0;
+
+            var userPrompts = new List<string>();
+            string latestSummary = string.Empty;
+
+            for (int i = startIdx; i < lines.Length; i++)
+            {
+                string line = lines[i].Trim();
+                if (string.IsNullOrWhiteSpace(line) || !line.StartsWith("{") || !line.EndsWith("}")) continue;
+
+                try
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    var root = doc.RootElement;
+                    string source = root.TryGetProperty("source", out var sProp) && sProp.ValueKind == JsonValueKind.String ? sProp.GetString() ?? "" : "";
+                    string type = root.TryGetProperty("type", out var tProp) && tProp.ValueKind == JsonValueKind.String ? tProp.GetString() ?? "" : "";
+
+                    bool isUserInput = string.Equals(source, "USER_INPUT", StringComparison.OrdinalIgnoreCase) ||
+                                       string.Equals(source, "USER_EXPLICIT", StringComparison.OrdinalIgnoreCase) ||
+                                       string.Equals(type, "USER_INPUT", StringComparison.OrdinalIgnoreCase);
+
+                    if (isUserInput && root.TryGetProperty("content", out var cProp) && cProp.ValueKind == JsonValueKind.String)
+                    {
+                        string raw = cProp.GetString() ?? "";
+                        var reqMatch = Regex.Match(raw, @"<USER_REQUEST>([\s\S]*?)</USER_REQUEST>", RegexOptions.IgnoreCase);
+                        string reqText = reqMatch.Success ? reqMatch.Groups[1].Value.Trim() : raw.Trim();
+                        string cleaned = CleanPromptForDisplay(reqText);
+                        cleaned = Regex.Replace(cleaned, @"\s+", " ").Trim();
+                        if (!string.IsNullOrWhiteSpace(cleaned))
+                        {
+                            userPrompts.Add(cleaned);
+                        }
+                    }
+                    else if ((string.Equals(type, "PLANNER_RESPONSE", StringComparison.OrdinalIgnoreCase) ||
+                              (string.IsNullOrEmpty(type) && string.Equals(source, "MODEL", StringComparison.OrdinalIgnoreCase))) &&
+                             root.TryGetProperty("content", out var mProp) && mProp.ValueKind == JsonValueKind.String)
+                    {
+                        string mContent = mProp.GetString() ?? "";
+                        string sum = ExtractAssistantSummary(mContent);
+                        if (!string.IsNullOrWhiteSpace(sum))
+                        {
+                            latestSummary = sum;
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            string latestTopic = string.Empty;
+            if (userPrompts.Count > 0)
+            {
+                string last = userPrompts[userPrompts.Count - 1];
+                bool isShortConfirmation = last.Length <= 14 && (
+                    last.Equals("[go]", StringComparison.OrdinalIgnoreCase) ||
+                    last.Equals("go", StringComparison.OrdinalIgnoreCase) ||
+                    last.Equals("[deploy]", StringComparison.OrdinalIgnoreCase) ||
+                    last.Equals("deploy", StringComparison.OrdinalIgnoreCase) ||
+                    last.Equals("ja", StringComparison.OrdinalIgnoreCase) ||
+                    last.Equals("ok", StringComparison.OrdinalIgnoreCase) ||
+                    last.Equals("weiter", StringComparison.OrdinalIgnoreCase));
+
+                if (isShortConfirmation && userPrompts.Count >= 2)
+                {
+                    string prev = userPrompts[userPrompts.Count - 2];
+                    latestTopic = $"{last} -> {prev}";
+                }
+                else
+                {
+                    latestTopic = last;
+                }
+            }
+
+            if (latestTopic.Length > 220) latestTopic = latestTopic.Substring(0, 217) + "...";
+            if (latestSummary.Length > 240) latestSummary = latestSummary.Substring(0, 237) + "...";
+
+            return (latestTopic, latestSummary);
+        }
+        catch
+        {
+            return (string.Empty, string.Empty);
+        }
     }
 
     public static bool CheckIfTranscriptIsWorking(string filePath)

@@ -17,11 +17,89 @@ public sealed partial class MainWindow : Window
     private Window? _coBrowserPopOutWindow = null;
     private Views.CoBrowserView? _coBrowserPopOutView = null;
 
+    private static readonly string CoBrowserLockedFlagPath = System.IO.Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+        ".gemini",
+        "antigravity-cli",
+        "cobrowser_locked.flag");
+
+    public bool IsCoBrowserLocked
+    {
+        get => _projectSettings?.IsCoBrowserLocked ?? false;
+        set
+        {
+            if (_projectSettings != null)
+            {
+                _projectSettings.IsCoBrowserLocked = value;
+                SaveProjectSettings(refreshUI: false);
+            }
+            try
+            {
+                if (value)
+                {
+                    string? dir = System.IO.Path.GetDirectoryName(CoBrowserLockedFlagPath);
+                    if (!string.IsNullOrEmpty(dir) && !System.IO.Directory.Exists(dir))
+                    {
+                        System.IO.Directory.CreateDirectory(dir);
+                    }
+                    System.IO.File.WriteAllText(CoBrowserLockedFlagPath, DateTime.UtcNow.ToString("o"));
+                }
+                else
+                {
+                    if (System.IO.File.Exists(CoBrowserLockedFlagPath))
+                    {
+                        System.IO.File.Delete(CoBrowserLockedFlagPath);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                TelemetryLogger.Log($"[CoBrowser] Error updating cobrowser_locked.flag: {ex.Message}");
+            }
+
+            UpdateCoBrowserLockedUI();
+        }
+    }
+
+    public void UpdateCoBrowserLockedUI()
+    {
+        if (DispatcherQueue != null && !DispatcherQueue.HasThreadAccess)
+        {
+            DispatcherQueue.TryEnqueue(UpdateCoBrowserLockedUI);
+            return;
+        }
+
+        if (UcHeader?.BtnCoBrowserToggle == null) return;
+
+        bool isLocked = IsCoBrowserLocked;
+        if (isLocked)
+        {
+            UcHeader.BtnCoBrowserToggle.BorderBrush = (SolidColorBrush)Application.Current.Resources["AgyStatusWarning"];
+            UcHeader.BtnCoBrowserToggle.BorderThickness = new Thickness(1.5);
+            if (UcHeader.TxtCoBrowserLockBadge != null)
+            {
+                UcHeader.TxtCoBrowserLockBadge.Visibility = Visibility.Visible;
+            }
+            ToolTipService.SetToolTip(UcHeader.BtnCoBrowserToggle, "🔒 Co-Browser Auto-Open gesperrt (Langer Klick zum Entsperren | Kurzer Klick öffnet manuell)");
+        }
+        else
+        {
+            UcHeader.BtnCoBrowserToggle.BorderBrush = (SolidColorBrush)Application.Current.Resources["AgyBorderFaint"];
+            UcHeader.BtnCoBrowserToggle.BorderThickness = new Thickness(1);
+            if (UcHeader.TxtCoBrowserLockBadge != null)
+            {
+                UcHeader.TxtCoBrowserLockBadge.Visibility = Visibility.Collapsed;
+            }
+            ToolTipService.SetToolTip(UcHeader.BtnCoBrowserToggle, "KI-Co-Browser Split-Screen umschalten (Strg+Shift+B · Langer Klick: Sperren · Rechtsklick: Audit & Reset)");
+        }
+    }
+
     private void InitializeCoBrowser()
     {
         if (UcHeader != null)
         {
             UcHeader.ToggleCoBrowserClick += Header_ToggleCoBrowserClick;
+            UcHeader.ToggleCoBrowserLongPressed += Header_ToggleCoBrowserLongPressed;
             
         }
 
@@ -38,12 +116,51 @@ public sealed partial class MainWindow : Window
             // Hintergrund-Vorwärmung: WebView2 & HTTP-Server starten, damit Tools sofort bereit sind
             _ = UcCoBrowser.EnsureInitializedAsync();
         }
+
+        if (System.IO.File.Exists(CoBrowserLockedFlagPath) || (_projectSettings?.IsCoBrowserLocked == true))
+        {
+            if (_projectSettings != null) _projectSettings.IsCoBrowserLocked = true;
+            try
+            {
+                if (!System.IO.File.Exists(CoBrowserLockedFlagPath))
+                {
+                    string? dir = System.IO.Path.GetDirectoryName(CoBrowserLockedFlagPath);
+                    if (!string.IsNullOrEmpty(dir) && !System.IO.Directory.Exists(dir)) System.IO.Directory.CreateDirectory(dir);
+                    System.IO.File.WriteAllText(CoBrowserLockedFlagPath, DateTime.UtcNow.ToString("o"));
+                }
+            }
+            catch { }
+        }
+        UpdateCoBrowserLockedUI();
     }
 
     private void Header_ToggleCoBrowserClick(object sender, RoutedEventArgs e) => ToggleCoBrowser();
+
+    private void Header_ToggleCoBrowserLongPressed(object? sender, EventArgs e)
+    {
+        IsCoBrowserLocked = !IsCoBrowserLocked;
+        string statusText = IsCoBrowserLocked ? "aktiviert" : "deaktiviert";
+        string msg = IsCoBrowserLocked 
+            ? "Automatisches Aufklappen des Co-Browsers ist jetzt gesperrt. Manueller Klick öffnet weiterhin."
+            : "Automatisches Aufklappen des Co-Browsers ist wieder freigegeben.";
+        ShowNotice($"Co-Browser Auto-Open-Sperre {statusText}", msg, InfoBarSeverity.Informational);
+        TelemetryLogger.Log($"[CoBrowser] Auto-Open-Lock toggled: {IsCoBrowserLocked}");
+    }
     private void CoBrowser_CloseRequested(object? sender, EventArgs e) => CloseCoBrowser();
     private void CoBrowser_PopOutRequested(object? sender, EventArgs e) => PopOutCoBrowser();
-    private void CoBrowser_OpenRequested(object? sender, Views.CoBrowserOpenEventArgs e) => _ = OpenCoBrowserAsync(e.Url, e.ConversationId);
+    private void CoBrowser_OpenRequested(object? sender, Views.CoBrowserOpenEventArgs e)
+    {
+        if (IsCoBrowserLocked)
+        {
+            TelemetryLogger.Log("[CoBrowser] Auto-Open unterdrückt (Co-Browser ist gesperrt).");
+            if (!string.IsNullOrWhiteSpace(e.Url) && UcCoBrowser != null)
+            {
+                UcCoBrowser.Navigate(e.Url);
+            }
+            return;
+        }
+        _ = OpenCoBrowserAsync(e.Url, e.ConversationId);
+    }
     private bool CoBrowser_IsBrowserOpenQuery() => _isCoBrowserOpen || _coBrowserPopOutWindow != null;
     
 
@@ -52,6 +169,7 @@ public sealed partial class MainWindow : Window
         if (UcHeader != null)
         {
             UcHeader.ToggleCoBrowserClick -= Header_ToggleCoBrowserClick;
+            UcHeader.ToggleCoBrowserLongPressed -= Header_ToggleCoBrowserLongPressed;
             
         }
 

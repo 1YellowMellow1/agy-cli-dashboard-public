@@ -132,14 +132,47 @@ public sealed partial class MainWindow : Window
                     }
 
                     double intelligenceIndex = 0;
+                    double codingIndex = 0;
+                    double agenticIndex = 0;
                     if (elem.TryGetProperty("benchmarks", out var bmProp) && bmProp.ValueKind == JsonValueKind.Object)
                     {
                         if (bmProp.TryGetProperty("artificial_analysis", out var aaProp) && aaProp.ValueKind == JsonValueKind.Object)
                         {
+                            if (aaProp.TryGetProperty("coding_index", out var ciProp))
+                            {
+                                if (ciProp.ValueKind == JsonValueKind.Number) codingIndex = ciProp.GetDouble();
+                                else if (ciProp.ValueKind == JsonValueKind.String) double.TryParse(ciProp.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out codingIndex);
+                            }
+                            if (aaProp.TryGetProperty("agentic_index", out var aiProp))
+                            {
+                                if (aiProp.ValueKind == JsonValueKind.Number) agenticIndex = aiProp.GetDouble();
+                                else if (aiProp.ValueKind == JsonValueKind.String) double.TryParse(aiProp.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out agenticIndex);
+                            }
                             if (aaProp.TryGetProperty("intelligence_index", out var iiProp))
                             {
                                 if (iiProp.ValueKind == JsonValueKind.Number) intelligenceIndex = iiProp.GetDouble();
                                 else if (iiProp.ValueKind == JsonValueKind.String) double.TryParse(iiProp.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out intelligenceIndex);
+                            }
+                        }
+                    }
+
+                    List<string> supportedEfforts = new();
+                    string defaultEffort = "";
+                    if (elem.TryGetProperty("reasoning", out var rsnProp) && rsnProp.ValueKind == JsonValueKind.Object)
+                    {
+                        if (rsnProp.TryGetProperty("default_effort", out var defEffElem) && defEffElem.ValueKind == JsonValueKind.String)
+                        {
+                            defaultEffort = defEffElem.GetString() ?? "";
+                        }
+                        if (rsnProp.TryGetProperty("supported_efforts", out var suppEffElem) && suppEffElem.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var item in suppEffElem.EnumerateArray())
+                            {
+                                if (item.ValueKind == JsonValueKind.String)
+                                {
+                                    string eff = item.GetString() ?? "";
+                                    if (!string.IsNullOrEmpty(eff)) supportedEfforts.Add(eff);
+                                }
                             }
                         }
                     }
@@ -175,6 +208,10 @@ public sealed partial class MainWindow : Window
                         CompletionPrice = completionPrice,
                         Created = created,
                         IntelligenceIndex = intelligenceIndex,
+                        CodingIndex = codingIndex,
+                        AgenticIndex = agenticIndex,
+                        SupportedEfforts = supportedEfforts,
+                        DefaultEffort = defaultEffort,
                         Modality = modality,
                         OutputModalities = outputModalities,
                         IsFavorite = _favoriteModelIds.Contains(id)

@@ -53,11 +53,7 @@ public static class ProcessRunner
             }
             catch (OperationCanceledException)
             {
-                try
-                {
-                    if (!proc.HasExited) proc.Kill(entireProcessTree: true);
-                }
-                catch { }
+                TryKillProcess(proc);
 
                 if (stdOutTask != null) { try { await stdOutTask; } catch { } }
                 if (stdErrTask != null) { try { await stdErrTask; } catch { } }
@@ -68,11 +64,7 @@ public static class ProcessRunner
             }
             catch (Exception ex)
             {
-                try
-                {
-                    if (!proc.HasExited) proc.Kill(entireProcessTree: true);
-                }
-                catch { }
+                TryKillProcess(proc);
 
                 if (stdOutTask != null) { try { await stdOutTask; } catch { } }
                 if (stdErrTask != null) { try { await stdErrTask; } catch { } }
@@ -83,6 +75,28 @@ public static class ProcessRunner
         catch (Exception ex)
         {
             return new ProcessResult(-1, string.Empty, ex.Message, false);
+        }
+    }
+
+    private static void TryKillProcess(Process proc)
+    {
+        try
+        {
+            proc.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException)
+        {
+            // Process already exited or no process associated
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            // Process is terminating or access denied
+        }
+        catch (NotSupportedException)
+        {
+        }
+        catch
+        {
         }
     }
 }

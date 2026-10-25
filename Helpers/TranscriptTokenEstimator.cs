@@ -326,13 +326,41 @@ public static class TranscriptTokenEstimator
                 {
                     double cTokens = text.Length / 3.6;
 
-                    // If content was truncated in transcript.jsonl (e.g. "<truncated 1234 bytes>"), add the truncated byte volume
+                    // If content was truncated in transcript.jsonl (e.g. "<truncated 1234 bytes>"), add the bounded truncated volume
                     if (text.Contains("<truncated ", StringComparison.OrdinalIgnoreCase))
                     {
                         var truncMatch = TruncatedBytesRegex.Match(text);
                         if (truncMatch.Success && int.TryParse(truncMatch.Groups[1].Value, out int truncatedBytes))
                         {
-                            cTokens += truncatedBytes / 3.6;
+                            // In AGY CLI, truncated tool outputs are capped before being sent to the model context.
+                            // Cap extra truncated tokens so massive disk files don't inject millions of phantom tokens.
+                            double extraTokens = Math.Min(12000.0, truncatedBytes / 3.6);
+                            cTokens = Math.Min(15000.0, cTokens + extraTokens);
+                        }
+                    }
+
+                    if (text.Contains("Showing binary file of type", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string lower = text.ToLowerInvariant();
+                        if (lower.Contains("video/") || lower.Contains(".mp4") || lower.Contains(".webm") || lower.Contains(".mov"))
+                        {
+                            cTokens = 4000.0;
+                        }
+                        else if (lower.Contains("image/") || lower.Contains(".jpg") || lower.Contains(".jpeg") || lower.Contains(".png") || lower.Contains(".webp"))
+                        {
+                            cTokens = 1000.0;
+                        }
+                        else if (lower.Contains("audio/") || lower.Contains(".mp3") || lower.Contains(".wav"))
+                        {
+                            cTokens = 2000.0;
+                        }
+                        else if (lower.Contains("pdf"))
+                        {
+                            cTokens = 2500.0;
+                        }
+                        else
+                        {
+                            cTokens = 1000.0;
                         }
                     }
 
@@ -351,6 +379,18 @@ public static class TranscriptTokenEstimator
                     {
                         tool += cTokens;
                     }
+                }
+            }
+
+            if (root.TryGetProperty("media", out var mediaProp) && mediaProp.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var m in mediaProp.EnumerateArray())
+                {
+                    string mime = m.TryGetProperty("mime_type", out var mt) ? (mt.GetString() ?? "").ToLowerInvariant() : "";
+                    if (mime.StartsWith("video/")) tool += 4000.0;
+                    else if (mime.StartsWith("image/")) tool += 1000.0;
+                    else if (mime.StartsWith("audio/")) tool += 2000.0;
+                    else tool += 1000.0;
                 }
             }
 

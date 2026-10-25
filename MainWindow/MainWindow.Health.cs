@@ -33,6 +33,8 @@ public sealed partial class MainWindow : Window
     private static readonly SolidColorBrush HealthRedBrush = new(Windows.UI.Color.FromArgb(255, 239, 68, 68));
     private static readonly SolidColorBrush HealthRedSubtleBrush = new(Windows.UI.Color.FromArgb(32, 239, 68, 68));
     private static readonly SolidColorBrush HealthAmberSubtleBrush = new(Windows.UI.Color.FromArgb(32, 245, 158, 11));
+    private static readonly SolidColorBrush HealthTurboCyanBrush = new(Windows.UI.Color.FromArgb(255, 0, 229, 255));
+    private static readonly SolidColorBrush HealthTurboCyanSubtleBrush = new(Windows.UI.Color.FromArgb(28, 0, 229, 255));
     private Brush? _defaultQuotaBorderBrush;
     private Brush? _defaultQuotaBackgroundBrush;
     private DateTime _lastQuotaCriticalNoticeUtc = DateTime.MinValue;
@@ -1801,6 +1803,9 @@ public sealed partial class MainWindow : Window
                     }
                     if (BtnQuotaStatus != null)
                     {
+                        try { QuotaTurboGlowStoryboard?.Stop(); } catch { }
+                        if (QuotaTurboGlowBorder != null) QuotaTurboGlowBorder.Visibility = Visibility.Collapsed;
+                        if (TxtQuotaTurboBadge != null) TxtQuotaTurboBadge.Visibility = Visibility.Collapsed;
                         if (_defaultQuotaBorderBrush != null) BtnQuotaStatus.BorderBrush = _defaultQuotaBorderBrush;
                         BtnQuotaStatus.BorderThickness = new Thickness(1.0);
                         if (_defaultQuotaBackgroundBrush != null) BtnQuotaStatus.Background = _defaultQuotaBackgroundBrush;
@@ -1842,6 +1847,8 @@ public sealed partial class MainWindow : Window
 
         var burn = quota.BurnRateAnalysis;
         var alertLevel = burn?.OverallAlertLevel ?? QuotaAlertLevel.Normal;
+        var turbo = quota.BurnOpportunity;
+        bool isTurbo = turbo != null && turbo.IsActive && alertLevel == QuotaAlertLevel.Normal;
 
         // Warn once on transition to Critical
         if (alertLevel == QuotaAlertLevel.Critical &&
@@ -1880,23 +1887,46 @@ public sealed partial class MainWindow : Window
                 _defaultQuotaBorderBrush ??= BtnQuotaStatus.BorderBrush;
                 _defaultQuotaBackgroundBrush ??= BtnQuotaStatus.Background;
 
-                switch (alertLevel)
+                if (isTurbo)
                 {
-                    case QuotaAlertLevel.Critical:
-                        BtnQuotaStatus.BorderBrush = HealthRedBrush;
-                        BtnQuotaStatus.BorderThickness = new Thickness(2.0);
-                        BtnQuotaStatus.Background = HealthRedSubtleBrush;
-                        break;
-                    case QuotaAlertLevel.Warning:
-                        BtnQuotaStatus.BorderBrush = HealthAmberBrush;
-                        BtnQuotaStatus.BorderThickness = new Thickness(1.5);
-                        BtnQuotaStatus.Background = HealthAmberSubtleBrush;
-                        break;
-                    default:
-                        BtnQuotaStatus.BorderBrush = _defaultQuotaBorderBrush;
-                        BtnQuotaStatus.BorderThickness = new Thickness(1.0);
-                        BtnQuotaStatus.Background = _defaultQuotaBackgroundBrush;
-                        break;
+                    if (QuotaTurboGlowBorder != null)
+                    {
+                        QuotaTurboGlowBorder.Visibility = Visibility.Visible;
+                        try { QuotaTurboGlowStoryboard?.Begin(); } catch { }
+                    }
+                    if (TxtQuotaTurboBadge != null)
+                    {
+                        TxtQuotaTurboBadge.Visibility = Visibility.Visible;
+                        TxtQuotaTurboBadge.Text = turbo!.BadgeGlyph;
+                    }
+                    BtnQuotaStatus.BorderBrush = HealthTurboCyanBrush;
+                    BtnQuotaStatus.BorderThickness = new Thickness(1.5);
+                    BtnQuotaStatus.Background = HealthTurboCyanSubtleBrush;
+                }
+                else
+                {
+                    try { QuotaTurboGlowStoryboard?.Stop(); } catch { }
+                    if (QuotaTurboGlowBorder != null) QuotaTurboGlowBorder.Visibility = Visibility.Collapsed;
+                    if (TxtQuotaTurboBadge != null) TxtQuotaTurboBadge.Visibility = Visibility.Collapsed;
+
+                    switch (alertLevel)
+                    {
+                        case QuotaAlertLevel.Critical:
+                            BtnQuotaStatus.BorderBrush = HealthRedBrush;
+                            BtnQuotaStatus.BorderThickness = new Thickness(2.0);
+                            BtnQuotaStatus.Background = HealthRedSubtleBrush;
+                            break;
+                        case QuotaAlertLevel.Warning:
+                            BtnQuotaStatus.BorderBrush = HealthAmberBrush;
+                            BtnQuotaStatus.BorderThickness = new Thickness(1.5);
+                            BtnQuotaStatus.Background = HealthAmberSubtleBrush;
+                            break;
+                        default:
+                            BtnQuotaStatus.BorderBrush = _defaultQuotaBorderBrush;
+                            BtnQuotaStatus.BorderThickness = new Thickness(1.0);
+                            BtnQuotaStatus.Background = _defaultQuotaBackgroundBrush;
+                            break;
+                    }
                 }
 
                 Helpers.TooltipHelper.SetToolTip(BtnQuotaStatus, tooltip);
@@ -1911,6 +1941,16 @@ public sealed partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(quota.AccountEmail))
         {
             sb.AppendLine($"Account: {quota.AccountEmail}");
+        }
+
+        var turbo = quota.BurnOpportunity;
+        if (turbo != null && turbo.IsActive)
+        {
+            sb.AppendLine();
+            sb.AppendLine("⚡ KONTINGENT-TURBO AKTIV: USE IT OR LOSE IT!");
+            sb.AppendLine($"• {turbo.Headline}");
+            sb.AppendLine($"• {turbo.Details}");
+            sb.AppendLine($"💡 {turbo.Recommendation}");
         }
 
         var burn = quota.BurnRateAnalysis;
@@ -2010,7 +2050,14 @@ public sealed partial class MainWindow : Window
                 : "--";
 
             var burn = _cachedUserQuota.BurnRateAnalysis;
-            if (burn?.OverallAlertLevel == QuotaAlertLevel.Critical)
+            var turbo = _cachedUserQuota.BurnOpportunity;
+            if (turbo != null && turbo.IsActive)
+            {
+                ShowNotice("Kontingent-Turbo: Bereit zum Verbraten!",
+                    $"{turbo.Headline}\n{turbo.Recommendation}\nGemini 5h: {g5} · Woche: {gw}",
+                    InfoBarSeverity.Success);
+            }
+            else if (burn?.OverallAlertLevel == QuotaAlertLevel.Critical)
             {
                 ShowNotice("Kontingent Kollisionswarnung!",
                     $"{burn.WarningHeadline}\n{burn.WarningDetails}\nGemini 5h: {g5} · Woche: {gw}",

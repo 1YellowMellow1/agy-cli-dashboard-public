@@ -9,6 +9,7 @@ public sealed partial class HeaderView : UserControl
 {
     public event RoutedEventHandler? ToggleSidebarClick;
     public event RoutedEventHandler? ToggleCoBrowserClick;
+    public event EventHandler? ToggleCoBrowserLongPressed;
     public event RoutedEventHandler? CheckUpdateClick;
     public event RightTappedEventHandler? CheckUpdateRightTapped;
     public event RoutedEventHandler? CloseHeaderNoticeClick;
@@ -17,10 +18,17 @@ public sealed partial class HeaderView : UserControl
     public event RoutedEventHandler? QuotaStatusClick;
     public event RightTappedEventHandler? QuotaStatusRightTapped;
 
+    private DispatcherTimer? _coBrowserLongPressTimer;
+    private bool _isCoBrowserLongPressHandled = false;
+
     public HeaderView()
     {
         InitializeComponent();
         Loaded += HeaderView_Loaded;
+
+        BtnCoBrowserToggle.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(BtnCoBrowserToggle_PointerPressed), true);
+        BtnCoBrowserToggle.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(BtnCoBrowserToggle_PointerReleased), true);
+        BtnCoBrowserToggle.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(BtnCoBrowserToggle_PointerReleased), true);
     }
 
     private void HeaderView_Loaded(object sender, RoutedEventArgs e)
@@ -42,8 +50,38 @@ public sealed partial class HeaderView : UserControl
         ToggleSidebarClick?.Invoke(sender, e);
     }
 
+    private void BtnCoBrowserToggle_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        var props = e.GetCurrentPoint(BtnCoBrowserToggle).Properties;
+        if (!props.IsLeftButtonPressed) return;
+
+        _isCoBrowserLongPressHandled = false;
+        if (_coBrowserLongPressTimer == null)
+        {
+            _coBrowserLongPressTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+            _coBrowserLongPressTimer.Tick += (s, ev) =>
+            {
+                _coBrowserLongPressTimer?.Stop();
+                _isCoBrowserLongPressHandled = true;
+                ToggleCoBrowserLongPressed?.Invoke(this, EventArgs.Empty);
+            };
+        }
+        _coBrowserLongPressTimer.Stop();
+        _coBrowserLongPressTimer.Start();
+    }
+
+    private void BtnCoBrowserToggle_PointerReleased(object sender, PointerRoutedEventArgs e)
+    {
+        _coBrowserLongPressTimer?.Stop();
+    }
+
     private void BtnCoBrowserToggle_Click(object sender, RoutedEventArgs e)
     {
+        if (_isCoBrowserLongPressHandled)
+        {
+            _isCoBrowserLongPressHandled = false;
+            return;
+        }
         ToggleCoBrowserClick?.Invoke(sender, e);
     }
 
@@ -112,6 +150,25 @@ public sealed partial class HeaderView : UserControl
         {
             Helpers.TooltipHelper.SetToolTip(BtnQuotaStatus, tooltip);
         }
+    }
+
+    public void SetQuotaTurboState(bool isTurbo, string glyph = "⚡")
+    {
+        if (TxtQuotaTurboBadge != null)
+        {
+            TxtQuotaTurboBadge.Visibility = isTurbo ? Visibility.Visible : Visibility.Collapsed;
+            TxtQuotaTurboBadge.Text = glyph;
+        }
+        if (QuotaTurboGlowBorder != null)
+        {
+            QuotaTurboGlowBorder.Visibility = isTurbo ? Visibility.Visible : Visibility.Collapsed;
+        }
+        try
+        {
+            if (isTurbo) QuotaTurboGlowStoryboard?.Begin();
+            else QuotaTurboGlowStoryboard?.Stop();
+        }
+        catch { }
     }
 
     public void UpdateApiLoadStatus(string text, Microsoft.UI.Xaml.Media.Brush statusBrush, bool isSpinning = false, string? tooltip = null)

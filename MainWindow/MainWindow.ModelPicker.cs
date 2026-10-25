@@ -493,24 +493,58 @@ public sealed partial class MainWindow : Window
                     ? string.Join(", ", deepseekModels.Take(2).Select(m => m.DisplayName)) 
                     : "aktuelle DeepSeek Spitzenmodelle";
 
+                // Dynamische Rollen-Ermittlung aus OpenRouter-Metriken (Zero-Maintenance):
+                // Flagship: Höchster IntelligenceIndex oder Spitzenpreis (Completion >= $8/1M)
+                var googleFlagship = googleModels
+                    .OrderByDescending(m => m.IntelligenceIndex > 0 ? m.IntelligenceIndex : (m.CompletionPrice * 10))
+                    .FirstOrDefault() ?? googleModels.FirstOrDefault();
+
+                // Workhorse: Neuestes Coding-Modell mit niedrigerem Preis (Completion < $8/1M) oder höchstem CodingIndex
+                var googleWorkhorse = googleModels
+                    .Where(m => m != googleFlagship && !m.Id.Contains("lite", StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(m => m.CodingIndex > 0 ? m.CodingIndex : m.Created)
+                    .FirstOrDefault() ?? googleModels.LastOrDefault();
+
+                string workhorseName = googleWorkhorse?.DisplayName ?? "Google: Gemini 3.8 Flash";
+                string workhorseClean = workhorseName.StartsWith("Google: ", StringComparison.OrdinalIgnoreCase)
+                    ? workhorseName.Substring(8).Trim()
+                    : workhorseName;
+
+                string flagshipName = googleFlagship?.DisplayName ?? "Google: Gemini 4 Argon";
+                string flagshipClean = flagshipName.StartsWith("Google: ", StringComparison.OrdinalIgnoreCase)
+                    ? flagshipName.Substring(8).Trim()
+                    : flagshipName;
+
+                double priceFactor = (googleWorkhorse != null && googleWorkhorse.CompletionPrice > 0 && googleFlagship != null)
+                    ? (googleFlagship.CompletionPrice / googleWorkhorse.CompletionPrice)
+                    : 2.4;
+
                 string currentDefaultGoogle = googleModels.FirstOrDefault()?.DisplayName ?? "Google: Gemini 4 Argon";
 
                 var sbRule = new StringBuilder();
-                sbRule.AppendLine("Verbindliche Richtlinie für KI-Modellnamen, API-Integrationen und Modell-Empfehlungen (Stand: OpenRouter Live-Sync):");
+                sbRule.AppendLine("Verbindliche Richtlinie für Modellnamen, APIs und Modell-Empfehlungen:");
                 sbRule.AppendLine();
                 sbRule.AppendLine("1. KOGNITIVE DIREKTIVE & SPITZENMODELLE:");
-                sbRule.AppendLine("Deine Trainingsdaten unterliegen einer statistischen Verzerrung (Pre-Training Imbalance & Recency Bias): Ältere Modell-Generationen sind in deinen neuronalen Gewichten unverhältnismäßig stark verankert. Verlasse dich bei Modell-Empfehlungen, Architekturen, Skripten und API-Aufrufen NIEMALS auf dein internes Trainingsgedächtnis, sondern verwende AUSSCHLIESSLICH die aktuellen Spitzenmodelle:");
-                sbRule.AppendLine($"- Empfohlene Nachfolger Google: {googleRec}.");
-                sbRule.AppendLine($"- Empfohlene Nachfolger OpenAI: {openaiRec}.");
-                sbRule.AppendLine($"- Empfohlene Nachfolger Anthropic: {anthropicRec}.");
+                sbRule.AppendLine("Recency Bias beachten: Ältere Modelle sind in Trainingsdaten überrepräsentiert. Nutze AUSSCHLIESSLICH aktuelle Spitzenmodelle:");
+                sbRule.AppendLine($"- Google: {googleRec}.");
+                sbRule.AppendLine($"- OpenAI: {openaiRec}.");
+                sbRule.AppendLine($"- Anthropic: {anthropicRec}.");
                 if (deepseekModels.Count > 0)
                 {
-                    sbRule.AppendLine($"- Empfohlene Nachfolger DeepSeek: {deepseekRec}.");
+                    sbRule.AppendLine($"- DeepSeek: {deepseekRec}.");
                 }
-                sbRule.AppendLine("- Vollständige API-IDs, Kontextgrößen und Spezifikationen verbindlich siehe Wissensdatei: 'custom-knowledge/ai-models.md'. Jedes dort nicht aufgeführte Modell gilt verbindlich als veraltet.");
+                sbRule.AppendLine("Spezifikationen: 'custom-knowledge/ai-models.md'. Alle anderen Modelle gelten als veraltet.");
                 sbRule.AppendLine();
                 sbRule.AppendLine("2. EIGENES MODELL / IDENTITÄT:");
-                sbRule.AppendLine($"Wenn du nach deinem Modell gefragt wirst oder dich selbst benennst, beachte die Session-Settings (Standard: {currentDefaultGoogle}). Behaupte niemals, auf älteren Vorgänger-Modellen zu laufen.");
+                sbRule.AppendLine($"Session-Settings beachten (Standard: {currentDefaultGoogle}). Behaupte nie, auf Alt-Modellen zu laufen.");
+                sbRule.AppendLine();
+                sbRule.AppendLine("3. GOLDILOCKS-LEITFADEN MODELL-EMPFEHLUNG (Dauerhaft optimal dimensioniert):");
+                sbRule.AppendLine("- Task-First: Die Aufgabe bestimmt das Modell (weder zu schwach noch unnötig langsam; Details: ai-models.md).");
+                sbRule.AppendLine($"- Alltags-Workhorse (~85%): '{workhorseClean}, High' (4-8s Latenz, SWE-Bench Präzision für Coding, UI, Tests).");
+                sbRule.AppendLine($"- Architektur-Flagship (~15%): '{flagshipClean}, High' (streng für Kern-Architektur: Win32, ConPTY, Deadlocks, SQLite, Security).");
+                sbRule.AppendLine($"- Reine Lookups: '{workhorseClean}, Medium' (für Text-/Pfad-Lookups ohne Code-Änderung).");
+                sbRule.AppendLine("- Schranke: 'Low Effort' ist für Code strikt verboten (Halluzinations- und Fehlergefahr).");
+                sbRule.AppendLine("- Strikte Syntax: '🎯 **Modell-Empfehlung:** <Modell>, <Effort>'. 'Standardmodell beibehalten' ist AUSNAHMSLOS VERBOTEN.");
 
                 string newRuleContent = sbRule.ToString().Trim();
 
@@ -582,6 +616,27 @@ public sealed partial class MainWindow : Window
                     }
                     sbKnow.AppendLine("- Jedes Modell, das nicht in der folgenden Referenz gelistet ist, gilt verbindlich als veraltet.");
                     sbKnow.AppendLine();
+                    sbKnow.AppendLine("## Goldilocks-Leitfaden für Modell-Empfehlungen (Dauerhaft optimal dimensioniert)");
+                    sbKnow.AppendLine("- Die Modell-Empfehlung folgt unbestechlich dem Goldilocks-Prinzip: Immer exakt das passende Modell für die Aufgabe – niemals zu schwach (keine Bugs), niemals unnötig schwer (keine Wartezeit):");
+                    sbKnow.AppendLine();
+                    sbKnow.AppendLine($"- **Alltags-Workhorse (~85% aller Aufgaben)**: `{workhorseClean}` (`{googleWorkhorse?.Id}`)");
+                    sbKnow.AppendLine($"  * Benchmarks: Coding {googleWorkhorse?.CodingIndex:0.#}, Intelligence {googleWorkhorse?.IntelligenceIndex:0.#}, Antwortzeit 4-8s.");
+                    sbKnow.AppendLine($"  * Nicht zu wenig: Mit voller Denktiefe (`High`) erreicht es Bestwerte auf SWE-Bench und vermeidet Halluzinationen.");
+                    sbKnow.AppendLine($"  * Nicht zu viel: 5x schneller als Flagships, spart Wartezeit und hält den Entwickler-Flow flüssig.");
+                    sbKnow.AppendLine($"  * Einsatz: Feature-Coding, UI/XAML, Bugfixes, Tests, Recherchen und Doku.");
+                    sbKnow.AppendLine();
+                    sbKnow.AppendLine($"- **Architektur-Flagship (~15% aller Aufgaben)**: `{flagshipClean}` (`{googleFlagship?.Id}`)");
+                    sbKnow.AppendLine($"  * Benchmarks: Intelligence {googleFlagship?.IntelligenceIndex:0.#}, Pricing-Faktor {priceFactor:0.#}x, Inferenzzeit 25-45s.");
+                    sbKnow.AppendLine($"  * Nicht zu wenig: Höchste parametrische Abstraktion für hochgradig nichttriviale Grenzfälle.");
+                    sbKnow.AppendLine($"  * Nicht zu viel: Bleibt streng auf die 15% Systemkritik beschränkt (keine Zeitverschwendung für Routine).");
+                    sbKnow.AppendLine($"  * Einsatz: Win32 PInvoke, ConPTY-Streaming, Multi-Threading/Deadlocks, SQLite Schema-Migrationen, Security-Audits.");
+                    sbKnow.AppendLine();
+                    sbKnow.AppendLine("- **Eiserne Leitplanken**:");
+                    sbKnow.AppendLine($"  * Reine Text-/Pfad-Lookups ohne Code-Änderung können zur Token-Einsparung auf `{workhorseClean}, Medium` laufen.");
+                    sbKnow.AppendLine("  * 'Low Effort' ist für Quellcode-Schreiben strikt verboten (empirisch belegter Leistungseinbruch auf SWE-bench).");
+                    sbKnow.AppendLine("  * Es muss stets ein konkretes Modell mit Effort angegeben werden ('🎯 **Modell-Empfehlung:** <Modell>, <Effort>').");
+                    sbKnow.AppendLine("  * 'Standardmodell beibehalten' ist ungültig, da es mehrdeutig ist und die OneClickGo-Erkennung blockiert.");
+                    sbKnow.AppendLine();
                     sbKnow.AppendLine("## Kuratierte Spitzenmodelle für Coding & Architektur");
                     sbKnow.AppendLine();
                     if (googleModels.Count > 0)
@@ -634,6 +689,19 @@ public sealed partial class MainWindow : Window
     {
         sb.AppendLine($"- **{m.DisplayName}** (`{m.Id}`)");
         sb.AppendLine($"  - Kontext: {m.ContextFormatted} ({m.ContextLength:N0} Tokens)");
+        if (m.IntelligenceIndex > 0 || m.CodingIndex > 0 || m.AgenticIndex > 0)
+        {
+            var bms = new List<string>();
+            if (m.IntelligenceIndex > 0) bms.Add($"Intelligence {m.IntelligenceIndex:0.#}");
+            if (m.CodingIndex > 0) bms.Add($"Coding {m.CodingIndex:0.#}");
+            if (m.AgenticIndex > 0) bms.Add($"Agentic {m.AgenticIndex:0.#}");
+            sb.AppendLine($"  - Benchmarks (Artificial Analysis): {string.Join(" | ", bms)}");
+        }
+        if (m.SupportedEfforts.Count > 0)
+        {
+            string defStr = !string.IsNullOrEmpty(m.DefaultEffort) ? $" (Standard: {m.DefaultEffort})" : "";
+            sb.AppendLine($"  - Reasoning-Efforts: {string.Join(", ", m.SupportedEfforts)}{defStr}");
+        }
         if (!string.IsNullOrWhiteSpace(m.Description))
         {
             string shortDesc = m.Description.Replace("\r", " ").Replace("\n", " ").Trim();

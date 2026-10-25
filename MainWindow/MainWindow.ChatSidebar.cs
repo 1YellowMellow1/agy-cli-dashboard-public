@@ -293,12 +293,24 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
+            var newOrderIds = new HashSet<string>(newOrder.Count, StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < newOrder.Count; i++)
+            {
+                newOrderIds.Add(newOrder[i].Chat.Id);
+            }
+
             for (int i = _chats.Count - 1; i >= 0; i--)
             {
-                if (!newOrder.Any(nc => nc.Chat.Id == _chats[i].Id))
+                if (!newOrderIds.Contains(_chats[i].Id))
                 {
                     _chats.RemoveAt(i);
                 }
+            }
+
+            var existingById = new Dictionary<string, AgyChatSession>(_chats.Count, StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < _chats.Count; i++)
+            {
+                existingById[_chats[i].Id] = _chats[i];
             }
 
             for (int i = 0; i < newOrder.Count; i++)
@@ -313,26 +325,28 @@ public sealed partial class MainWindow : Window
                     newChat.Workspace = resolvedWorkspace;
                 }
 
-                var existingChat = _chats.FirstOrDefault(c => c.Id == newChat.Id);
-
-                if (existingChat != null)
+                if (existingById.TryGetValue(newChat.Id, out var existingChat))
                 {
-                    existingChat.Title = newChat.Title;
-                    existingChat.LastModified = newChat.LastModified;
-                    existingChat.StepCount = newChat.StepCount;
-                    existingChat.Workspace = resolvedWorkspace;
-                    existingChat.IsPinned = entry.IsPinned;
-                    existingChat.IsSelectionModeActive = entry.IsMultiSelect;
+                    if (existingChat.Title != newChat.Title) existingChat.Title = newChat.Title;
+                    if (existingChat.LastModified != newChat.LastModified) existingChat.LastModified = newChat.LastModified;
+                    if (existingChat.StepCount != newChat.StepCount) existingChat.StepCount = newChat.StepCount;
+                    if (existingChat.Workspace != resolvedWorkspace) existingChat.Workspace = resolvedWorkspace;
+                    if (existingChat.IsPinned != entry.IsPinned) existingChat.IsPinned = entry.IsPinned;
+                    if (existingChat.IsSelectionModeActive != entry.IsMultiSelect) existingChat.IsSelectionModeActive = entry.IsMultiSelect;
 
-                    int currentIndex = _chats.IndexOf(existingChat);
-                    if (currentIndex != i)
+                    if (i >= _chats.Count || !ReferenceEquals(_chats[i], existingChat))
                     {
-                        _chats.Move(currentIndex, i);
+                        int currentIndex = _chats.IndexOf(existingChat);
+                        if (currentIndex >= 0 && currentIndex != i)
+                        {
+                            _chats.Move(currentIndex, i);
+                        }
                     }
                 }
                 else
                 {
                     _chats.Insert(i, newChat);
+                    existingById[newChat.Id] = newChat;
                 }
             }
         });

@@ -903,14 +903,40 @@ public class DatabaseService : IDatabaseService
     }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _parentConversationIdCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object _subagentCacheLock = new();
+    private static HashSet<string>? _cachedSubagentIds;
+    private static long _subagentCachePbLen = -1;
+    private static long _subagentCachePbTicks = -1;
+    private static long _subagentCacheDbLen = -1;
+    private static long _subagentCacheDbTicks = -1;
 
     public static async Task<HashSet<string>> CollectSubagentIdsAsync(string? brainPath = null)
     {
+        long pbLen = 0, pbTicks = 0, dbLen = 0, dbTicks = 0;
+        try
+        {
+            var pbFi = new FileInfo(JetboxPbPath);
+            if (pbFi.Exists) { pbLen = pbFi.Length; pbTicks = pbFi.LastWriteTimeUtc.Ticks; }
+            var dbFi = new FileInfo(DbPath);
+            if (dbFi.Exists) { dbLen = dbFi.Length; dbTicks = dbFi.LastWriteTimeUtc.Ticks; }
+        }
+        catch { }
+
+        lock (_subagentCacheLock)
+        {
+            if (_cachedSubagentIds != null &&
+                pbLen == _subagentCachePbLen && pbTicks == _subagentCachePbTicks &&
+                dbLen == _subagentCacheDbLen && dbTicks == _subagentCacheDbTicks)
+            {
+                return new HashSet<string>(_cachedSubagentIds, StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
         var subagentIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var knownTopLevelIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         // 1. Primär: Subagents direkt aus jetbox_summaries_proto.pb laden (<5 ms)
-        if (File.Exists(JetboxPbPath))
+        if (pbLen > 0)
         {
             try
             {
@@ -957,7 +983,7 @@ public class DatabaseService : IDatabaseService
         }
 
         // 2. Ergänzung & Fallback: SQLite conversation_summaries.db (<2 ms)
-        if (File.Exists(DbPath))
+        if (dbLen > 0)
         {
             try
             {
@@ -997,6 +1023,15 @@ public class DatabaseService : IDatabaseService
         if (knownTopLevelIds.Count > 0)
         {
             subagentIds.ExceptWith(knownTopLevelIds);
+        }
+
+        lock (_subagentCacheLock)
+        {
+            _cachedSubagentIds = new HashSet<string>(subagentIds, StringComparer.OrdinalIgnoreCase);
+            _subagentCachePbLen = pbLen;
+            _subagentCachePbTicks = pbTicks;
+            _subagentCacheDbLen = dbLen;
+            _subagentCacheDbTicks = dbTicks;
         }
 
         return await Task.FromResult(subagentIds);
@@ -1438,6 +1473,34 @@ public class DatabaseService : IDatabaseService
     /// <summary>
     /// Prüft eine einzelne Session-Datenbank conversations/&lt;id&gt;.db auf aktive Schritte (status 2/8, idx &gt; lastCompletedStepIdx oder laufende Background-Task-Steps mit status 2).
     /// </summary>
+    /// <summary>
+    /// Ermittelt den aktuell hoechsten idx und den hoechsten User-Input-idx (step_type == 14) in conversations/<convId>.db.
+    /// Liefert (-1, -1), falls die DB nicht existiert oder nicht lesbar ist.
+    /// </summary>
+    public static (int MaxIdx, int MaxUserStepIdx) GetLatestConversationStepIndices(string convId)
+    {
+        if (string.IsNullOrEmpty(convId)) return (-1, -1);
+        string sessionDbPath = Path.Combine(ConversationsPath, $"{convId}.db");
+        if (!File.Exists(sessionDbPath)) return (-1, -1);
+
+        try
+        {
+            using var conn = new SqliteConnection($"Data Source={sessionDbPath};Mode=ReadOnly;Default Timeout=2;");
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT COALESCE(MAX(idx), -1), COALESCE(MAX(CASE WHEN step_type = 14 THEN idx ELSE -1 END), -1) FROM steps;";
+            using var reader = cmd.ExecuteReader();
+            if (reader.Read())
+            {
+                int maxIdx = reader.IsDBNull(0) ? -1 : reader.GetInt32(0);
+                int maxUserStep = reader.IsDBNull(1) ? -1 : reader.GetInt32(1);
+                return (maxIdx, maxUserStep);
+            }
+        }
+        catch { }
+        return (-1, -1);
+    }
+
     private static bool TryEvaluateSingleConversationDb(string convId, out bool isWorking, out string details, out int completedStepIdx, out Exception? schemaError)
     {
         isWorking = false;
@@ -2810,7 +2873,7 @@ public class DatabaseService : IDatabaseService
             using (var stepCmd = conn.CreateCommand())
             {
                 stepCmd.CommandText = @"
-                    SELECT idx, step_type, status, metadata, length(step_payload)
+                    SELECT idx, step_type, status, metadata, length(step_payload), substr(step_payload, 1, 2048)
                     FROM steps
                     WHERE idx > @maxGenIdx
                     ORDER BY idx ASC;";
@@ -2824,6 +2887,7 @@ public class DatabaseService : IDatabaseService
                     int status = reader.IsDBNull(2) ? 0 : reader.GetInt32(2);
                     byte[]? metaBytes = !reader.IsDBNull(3) ? (byte[])reader.GetValue(3) : null;
                     int payloadLen = reader.IsDBNull(4) ? 0 : reader.GetInt32(4);
+                    byte[]? payloadPrefix = !reader.IsDBNull(5) ? (byte[])reader.GetValue(5) : null;
 
                     // Abgeschlossener CHECKPOINT (step_type == 23, status == 3) neuer als letzte Generation -> /compact!
                     if (stepType == 23 && status == 3)
@@ -2845,9 +2909,7 @@ public class DatabaseService : IDatabaseService
                         out int stepOutTokens,
                         out int stepThinkTokens);
 
-                    int stepEstTokens = (stepOutTokens > 0)
-                        ? stepOutTokens
-                        : Math.Max(1, payloadLen / 4);
+                    int stepEstTokens = EstimateStepTokens(stepType, payloadLen, payloadPrefix, stepOutTokens);
 
                     if (stepType == 14) // USER_INPUT
                     {
@@ -2919,6 +2981,70 @@ public class DatabaseService : IDatabaseService
             TelemetryLogger.Log($"[NativeContextBreakdown Error] {sessionDbPath}: {ex.Message}");
             return null;
         }
+    }
+
+    private static int EstimateStepTokens(int stepType, int payloadLen, byte[]? payloadPrefix, int stepOutTokens)
+    {
+        if (stepOutTokens > 0)
+        {
+            return stepOutTokens;
+        }
+
+        if (payloadLen <= 0)
+        {
+            return 0;
+        }
+
+        if (stepType == 14) // USER_INPUT
+        {
+            return Math.Clamp(payloadLen / 4, 1, 25000);
+        }
+
+        if (stepType == 15 || stepType == 23) // PLANNER_RESPONSE or CHECKPOINT
+        {
+            return Math.Clamp(payloadLen / 4, 1, 32000);
+        }
+
+        if (stepType == 132) // GENERIC (Tool Call / Tool Output)
+        {
+            if (payloadPrefix != null && payloadPrefix.Length > 0)
+            {
+                // Use Latin1 to safely inspect raw ASCII markers and MIME types without throwing or allocating invalid sequences
+                string prefixStr = Encoding.Latin1.GetString(payloadPrefix);
+                bool isBinary = prefixStr.Contains("Showing binary file of type", StringComparison.OrdinalIgnoreCase);
+
+                if (isBinary)
+                {
+                    string lower = prefixStr.ToLowerInvariant();
+                    if (lower.Contains("video/") || lower.Contains(".mp4") || lower.Contains(".webm") || lower.Contains(".mov") || lower.Contains(".avi") || lower.Contains(".mkv"))
+                    {
+                        // Gemini / multimodal video frames (~258 tokens/sec, typical 10-30s clips = 2.5k - 15k tokens)
+                        return Math.Clamp(payloadLen / 1000, 2500, 15000);
+                    }
+                    if (lower.Contains("image/") || lower.Contains(".jpg") || lower.Contains(".jpeg") || lower.Contains(".png") || lower.Contains(".gif") || lower.Contains(".webp") || lower.Contains(".bmp") || lower.Contains(".ico"))
+                    {
+                        // Multimodal images (~258 to 1,200 tokens)
+                        return Math.Clamp(payloadLen / 3000, 500, 1500);
+                    }
+                    if (lower.Contains("audio/") || lower.Contains(".mp3") || lower.Contains(".wav") || lower.Contains(".ogg") || lower.Contains(".m4a") || lower.Contains(".flac"))
+                    {
+                        // Multimodal audio (~32 tokens/sec)
+                        return Math.Clamp(payloadLen / 2000, 800, 4000);
+                    }
+                    if (lower.Contains("application/pdf") || lower.Contains(".pdf"))
+                    {
+                        // Multimodal PDF pages (~500 tokens/page)
+                        return Math.Clamp(payloadLen / 2000, 1000, 6000);
+                    }
+                    return 1000;
+                }
+            }
+
+            // Normal text tool output: AGY CLI truncates tool output sent to the LLM context at ~12k-15k tokens
+            return Math.Clamp(payloadLen / 4, 1, 15000);
+        }
+
+        return Math.Clamp(payloadLen / 4, 1, 8000);
     }
 
     private static void ParseGenMetadataForContext(ReadOnlySpan<byte> buf, NativeContextBreakdown target, out int maxStepIdx)

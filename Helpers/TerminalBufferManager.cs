@@ -135,8 +135,51 @@ public static class TerminalBufferManager
         return null;
     }
 
+    /// <summary>
+    /// Liefert einen ANSI-bereinigten String der letzten Zeichen des ConPTY-Puffers fuer Diagnose-Logging und Snapshots.
+    /// </summary>
+    public static string GetCleanOutputLogTail(object? conPty, int maxChars = 2000)
+    {
+        string? rawTail = GetOutputLogTail(conPty, maxChars);
+        if (string.IsNullOrWhiteSpace(rawTail)) return string.Empty;
+        string withBreaks = AnsiCursorLineBreakRegex.Replace(rawTail, "\n");
+        return AnsiRegex.Replace(withBreaks, "").Trim();
+    }
+
     private static readonly Regex AnsiRegex = new(@"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])", RegexOptions.Compiled);
     private static readonly Regex AnsiCursorLineBreakRegex = new(@"\x1B\[(?:\d+(?:;\d+)*[Hf]|\d*[JK])", RegexOptions.Compiled);
+
+    /// <summary>
+    /// Liest das aktuell im ConPTY-Footer angezeigte Modell samt Effort aus (z. B. "? for shortcuts               Gemini 3.8 Flash · high").
+    /// Liefert den bereinigten Modell-String nach dem Trenner (z. B. "Gemini 3.8 Flash · high") oder null, falls kein Footer sichtbar ist.
+    /// </summary>
+    public static string? TryExtractActiveModelFromFooter(object? conPty)
+    {
+        if (conPty == null) return null;
+        string? rawTail = GetOutputLogTail(conPty, 2500);
+        if (string.IsNullOrWhiteSpace(rawTail)) return null;
+
+        string withBreaks = AnsiCursorLineBreakRegex.Replace(rawTail, "\n");
+        string tail = AnsiRegex.Replace(withBreaks, "");
+        string[] lines = tail.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        if (lines.Length == 0) return null;
+
+        for (int i = lines.Length - 1; i >= Math.Max(0, lines.Length - 8); i--)
+        {
+            string line = lines[i].Trim();
+            int idx = line.IndexOf("? for shortcuts", StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0)
+            {
+                string after = line.Substring(idx + "? for shortcuts".Length).Trim();
+                if (!string.IsNullOrWhiteSpace(after))
+                {
+                    return after;
+                }
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// Prüft strikt anhand der letzten Zeilen am ConPTY-Puffer-Ende, ob die CLI aktuell am interaktiven Eingabeprompt
@@ -160,7 +203,9 @@ public static class TerminalBufferManager
         {
             string trimmed = lines[i].Trim();
             if (trimmed.Equals("? for shortcuts", StringComparison.OrdinalIgnoreCase) ||
-                trimmed.EndsWith("? for shortcuts", StringComparison.OrdinalIgnoreCase))
+                trimmed.EndsWith("? for shortcuts", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.StartsWith("? for shortcuts", StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Contains("? for shortcuts", StringComparison.OrdinalIgnoreCase))
             {
                 hasShortcutsFooter = true;
                 footerIdx = i;

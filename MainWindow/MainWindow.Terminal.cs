@@ -704,6 +704,8 @@ public sealed partial class MainWindow : Window
         SetTerminalWorkingState(session.Id, true);
     }
 
+    private readonly List<Microsoft.UI.Xaml.Media.Animation.Storyboard> _activeTabPulseStoryboards = new();
+
     private void RenderWorkspaceTabs(bool force = false)
     {
         if (DispatcherQueue != null && !DispatcherQueue.HasThreadAccess)
@@ -735,6 +737,11 @@ public sealed partial class MainWindow : Window
         }
         _lastRenderedTabsSignature = signature;
 
+        for (int i = 0; i < _activeTabPulseStoryboards.Count; i++)
+        {
+            try { _activeTabPulseStoryboards[i].Stop(); } catch { }
+        }
+        _activeTabPulseStoryboards.Clear();
         PnlWorkspaceTabs.Children.Clear();
 
         Border? activeBorder = null;
@@ -876,6 +883,7 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        if (wasWorking != session.IsWorking) TriggerCoordinationSyncDebounced();
         if (wasWorking != session.IsWorking || prevUnread != session.HasUnreadCompletion)
         {
             RenderWorkspaceTabs();
@@ -1022,6 +1030,7 @@ public sealed partial class MainWindow : Window
 
             var pulseStoryboard = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
             pulseStoryboard.Children.Add(anim);
+            _activeTabPulseStoryboards.Add(pulseStoryboard);
             border.Loaded += (s, e) => { try { pulseStoryboard.Begin(); } catch { } };
             border.Unloaded += (s, e) => { try { pulseStoryboard.Stop(); } catch { } };
             if (border.IsLoaded)
@@ -2246,13 +2255,14 @@ public sealed partial class MainWindow : Window
                         }
                     }
 
-                    if (pid == 0)
+                    var consoleField = conPty.GetType().GetField("TheConsole", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                    if (consoleField != null)
                     {
-                        var consoleField = conPty.GetType().GetField("TheConsole", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-                        if (consoleField != null)
+                        var consoleObj = consoleField.GetValue(conPty);
+                        if (consoleObj != null)
                         {
-                            var consoleObj = consoleField.GetValue(conPty);
-                            if (consoleObj != null)
+                            disposablePty ??= consoleObj as IDisposable;
+                            if (pid == 0)
                             {
                                 try
                                 {
@@ -2276,6 +2286,9 @@ public sealed partial class MainWindow : Window
 
                 Helpers.TerminalBufferManager.ClearBuffer(control);
 
+                try { conPty.CloseStdinToApp(); } catch { }
+                try { (conPty as Microsoft.Terminal.Wpf.ITerminalConnection)?.Close(); } catch { }
+
                 if (pid > 0)
                 {
                     KillProcessTreeAndDispose(pid, disposablePty);
@@ -2285,7 +2298,18 @@ public sealed partial class MainWindow : Window
                     try { disposablePty?.Dispose(); } catch { }
                 }
 
+                try { (conPty.ConsoleOutStream as IDisposable)?.Dispose(); } catch { }
                 try { control.DisconnectConPTYTerm(); } catch { }
+            }
+
+            // WinUI 3 TermControl entkoppeln (Connection loesen).
+            // WICHTIG: Niemals 'termContainer.Dispose()' aufrufen! Der HwndHost in Microsoft.Terminal.WinUI3.dll
+            // hat einen Bug in DestroyWindow(): CheckAccess() liefert fest 'false' und DispatcherInvoke/Enqueue
+            // fuehrt die Action auf dem UI-Thread sofort synchron aus -> endlose Rekursion & StackOverflow (0xc00000fd).
+            var innerTerminal = control.Terminal;
+            if (innerTerminal != null)
+            {
+                try { innerTerminal.Connection = null; } catch { }
             }
         }
         catch { }
