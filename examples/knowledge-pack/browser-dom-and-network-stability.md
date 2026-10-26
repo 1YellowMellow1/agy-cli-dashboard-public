@@ -547,3 +547,14 @@
 ### SQLite-Binärdateien gegen Text-/UTF-8-BOM-Normalisierer schützen (`stat.S_IREAD`)
 - **Problem:** SQLite-Datenbanken beginnen ab Byte 0 mit dem 16-Byte-Header `b"SQLite format 3\x00"`. Wenn ein Hintergrund-Watcher oder Editor-Hook Dateien im Arbeitsverzeichnis als nullterminierten Text einliest und mit UTF-8-BOM (`\xef\xbb\xbf`) zurückschreibt, wird die `.db`-Datei am ersten Null-Byte (`Byte 16`) abgeschnitten. Es entsteht eine korrupte 18-Byte-Datei (`b"\xef\xbb\xbfSQLite format 3"`), die beim nächsten Öffnen mit `sqlite3.DatabaseError: file is not a database` fehlschlägt.
 - **Lösung:** Nach dem Schließen der SQLite-Verbindung (`conn.close()`) sollte auf Windows-Systemen unmittelbar das Schreibschutz-Attribut gesetzt werden (`os.chmod(db_path, stat.S_IREAD)`), und vor geplanten Schreibzugriffen per `os.chmod(db_path, stat.S_IWRITE | stat.S_IREAD)` temporär wieder freigegeben werden.
+
+
+### [2026-10-26] WebView2: Same-Document Hash-Routing vs. NavigationCompleted & Offscreen-Screenshots
+
+- **Problem**:
+  1. Beim programmatischen Navigieren (`CoreWebView2.Navigate()`) auf Single-Page-Application (SPA) Hash-Routen (`https://example.com/#/tabA` -> `https://example.com/#/tabB`) feuert WebView2 niemals ein `NavigationCompleted`-Event, da es sich um eine Same-Document-Navigation handelt. Await-Pattern, die auf `NavigationCompleted` warten, hängen im vollen Timeout.
+  2. Bei eingeklappten Host-Containern (z. B. WinUI3 `GridLength(0)` oder `Visibility.Collapsed`) hat die WebView2-Rendering-Surface 0x0 Pixel. Standardaufrufe von CDP `Page.captureScreenshot` mit `fromSurface: true` sowie `CapturePreviewAsync` blockieren bis zum Timeout.
+
+- **Lösung & Best Practice**:
+  1. *Same-Document Hash-Erkennung*: Vor `Navigate()` prüfen, ob Origin und Pathname identisch sind und sich nur der Hash `#` ändert. Zusätzlich zu `NavigationCompleted` auch auf `SourceChanged` abonnieren. Bei gleichem Dokument/Hash-Wechsel Timeout drastisch verkürzen (z. B. 1.500 ms) und bei ausgelöstem `SourceChanged` sofortigen Erfolg melden.
+  2. *Offscreen-Screenshot-Bypass via CDP*: Wenn `ActualWidth < 100` vorliegt, per CDP `Emulation.setDeviceMetricsOverride` (z. B. 1280x800) temporär erzwingen, `Page.captureScreenshot` mit `fromSurface: false, captureBeyondViewport: true` aufrufen und im `finally`-Block `Emulation.clearDeviceMetricsOverride` ausführen.

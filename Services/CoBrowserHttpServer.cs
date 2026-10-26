@@ -140,11 +140,16 @@ public sealed class CoBrowserHttpServer : IDisposable
     private static readonly string JetboxSummariesProtoPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity-cli", "conversations", "jetbox_summaries_proto.pb");
     private volatile string _lastActiveConversationId = "";
     private long _lastBrainLookupTicks = 0;
+    private long _lastExplicitConvIdTicks = 0;
 
-    private void UpdateActiveConversationId(string convId)
+    private void UpdateActiveConversationId(string convId, bool isExplicit = false)
     {
         if (string.IsNullOrWhiteSpace(convId)) return;
         string trimmed = convId.Trim();
+        if (isExplicit)
+        {
+            Interlocked.Exchange(ref _lastExplicitConvIdTicks, Environment.TickCount64);
+        }
         if (_lastActiveConversationId != trimmed)
         {
             _lastActiveConversationId = trimmed;
@@ -165,14 +170,22 @@ public sealed class CoBrowserHttpServer : IDisposable
     {
         if (!string.IsNullOrWhiteSpace(explicitConvId))
         {
-            UpdateActiveConversationId(explicitConvId);
+            UpdateActiveConversationId(explicitConvId, isExplicit: true);
             return explicitConvId.Trim();
+        }
+
+        // Wenn innerhalb der letzten 2 Minuten (120.000 ms) eine explizite Conversation-ID
+        // per Request-Header oder Payload übergeben wurde, bleibt diese Bindung stabil aktiv
+        // und wird nicht durch Hintergrund-Writes von Nachbar-Tabs überschrieben.
+        long nowTicks = Environment.TickCount64;
+        if (!string.IsNullOrWhiteSpace(_lastActiveConversationId) && (nowTicks - Interlocked.Read(ref _lastExplicitConvIdTicks) < 120000))
+        {
+            return _lastActiveConversationId;
         }
 
         // Da MCP-Server-Subprozesse keine ANTIGRAVITY_CONVERSATION_ID erben, prüfen wir alle 5s
         // zuerst über den schnellen Protobuf-Index (und nur als Fallback über den brain-Ordner),
         // um kein veraltetes _lastActiveConversationId mitzuschleppen.
-        long nowTicks = Environment.TickCount64;
         if (nowTicks - Interlocked.Read(ref _lastBrainLookupTicks) > 5000)
         {
             Interlocked.Exchange(ref _lastBrainLookupTicks, nowTicks);
@@ -596,7 +609,7 @@ public sealed class CoBrowserHttpServer : IDisposable
         string convId = ExtractConversationId(req);
         if (!string.IsNullOrEmpty(convId))
         {
-            UpdateActiveConversationId(convId);
+            UpdateActiveConversationId(convId, isExplicit: true);
             try
             {
                 _onConversationActiveAction?.Invoke(convId);
@@ -1121,7 +1134,7 @@ function waitFor(sel, timeout) {
 
         if (!string.IsNullOrEmpty(convId))
         {
-            UpdateActiveConversationId(convId);
+            UpdateActiveConversationId(convId, isExplicit: true);
             try { _onConversationActiveAction?.Invoke(convId); } catch { }
         }
 
@@ -1277,7 +1290,7 @@ function waitFor(sel, timeout) {
         string convId = ExtractConversationId(req, root);
         if (!string.IsNullOrEmpty(convId))
         {
-            UpdateActiveConversationId(convId);
+            UpdateActiveConversationId(convId, isExplicit: true);
             try { _onConversationActiveAction?.Invoke(convId); } catch { }
         }
 
@@ -1319,15 +1332,26 @@ function waitFor(sel, timeout) {
 
             var tcs = new TaskCompletionSource<(bool isSuccess, CoreWebView2WebErrorStatus errorStatus, int httpStatusCode)>(TaskCreationOptions.RunContinuationsAsynchronously);
             TypedEventHandler<CoreWebView2, CoreWebView2NavigationCompletedEventArgs>? navHandler = null;
+            TypedEventHandler<CoreWebView2, CoreWebView2SourceChangedEventArgs>? srcHandler = null;
+            bool isSameDocumentHash = false;
+            bool isIdenticalUrl = false;
 
             void DetachHandlers()
             {
                 try
                 {
-                    if (_browserControl.CoreWebView2 != null && navHandler != null)
+                    if (_browserControl.CoreWebView2 != null)
                     {
-                        _browserControl.CoreWebView2.NavigationCompleted -= navHandler;
-                        navHandler = null;
+                        if (navHandler != null)
+                        {
+                            _browserControl.CoreWebView2.NavigationCompleted -= navHandler;
+                            navHandler = null;
+                        }
+                        if (srcHandler != null)
+                        {
+                            _browserControl.CoreWebView2.SourceChanged -= srcHandler;
+                            srcHandler = null;
+                        }
                     }
                 }
                 catch { }
@@ -1355,6 +1379,23 @@ function waitFor(sel, timeout) {
 
                 if (_browserControl.CoreWebView2 != null)
                 {
+                    string currentSrc = _browserControl.CoreWebView2.Source ?? _browserControl.Source?.ToString() ?? "";
+                    if (!string.IsNullOrEmpty(currentSrc))
+                    {
+                        isIdenticalUrl = string.Equals(currentSrc, target, StringComparison.OrdinalIgnoreCase);
+                        if (!isIdenticalUrl && Uri.TryCreate(currentSrc, UriKind.Absolute, out var curUri) && Uri.TryCreate(target, UriKind.Absolute, out var tgtUri))
+                        {
+                            isSameDocumentHash = string.Equals(curUri.GetLeftPart(UriPartial.Query), tgtUri.GetLeftPart(UriPartial.Query), StringComparison.OrdinalIgnoreCase);
+                        }
+                    }
+
+                    if (isIdenticalUrl)
+                    {
+                        // Bereits auf der identischen URL: Sofort als geladen werten (verhindert 15s Blockade)
+                        tcs.TrySetResult((true, CoreWebView2WebErrorStatus.Unknown, 200));
+                        return true;
+                    }
+
                     navHandler = (s, e) =>
                     {
                         if (!e.IsSuccess && (e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled ||
@@ -1368,8 +1409,29 @@ function waitFor(sel, timeout) {
                         tcs.TrySetResult((e.IsSuccess, e.WebErrorStatus, e.HttpStatusCode));
                     };
 
+                    srcHandler = (s, e) =>
+                    {
+                        if (isSameDocumentHash)
+                        {
+                            DetachHandlers();
+                            tcs.TrySetResult((true, CoreWebView2WebErrorStatus.Unknown, 200));
+                        }
+                    };
+
                     _browserControl.CoreWebView2.NavigationCompleted += navHandler;
+                    _browserControl.CoreWebView2.SourceChanged += srcHandler;
                     _browserControl.CoreWebView2.Navigate(target);
+
+                    // Falls bei Same-Document Hash-Navigation SourceChanged synchron bereits gesetzt wurde:
+                    if (isSameDocumentHash)
+                    {
+                        string updatedSrc = _browserControl.CoreWebView2.Source ?? "";
+                        if (string.Equals(updatedSrc, target, StringComparison.OrdinalIgnoreCase))
+                        {
+                            DetachHandlers();
+                            tcs.TrySetResult((true, CoreWebView2WebErrorStatus.Unknown, 200));
+                        }
+                    }
                 }
                 else
                 {
@@ -1385,7 +1447,8 @@ function waitFor(sel, timeout) {
 
             try
             {
-                var completed = await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs));
+                int effectiveTimeout = (isSameDocumentHash || isIdenticalUrl) ? Math.Min(timeoutMs, 1500) : timeoutMs;
+                var completed = await Task.WhenAny(tcs.Task, Task.Delay(effectiveTimeout));
                 timedOut = completed != tcs.Task;
                 if (!timedOut && tcs.Task.IsCompletedSuccessfully)
                 {
@@ -1393,6 +1456,16 @@ function waitFor(sel, timeout) {
                     isSuccess = navResult.isSuccess;
                     webStatus = navResult.errorStatus;
                     httpStatusCode = navResult.httpStatusCode;
+                }
+
+                if (isSameDocumentHash && timedOut)
+                {
+                    // Bei Same-Document Hash-Routing feuert WebView2 kein NavigationCompleted;
+                    // die Ziel-URL ist bereits im Source-Feld verankert
+                    timedOut = false;
+                    isSuccess = true;
+                    webStatus = CoreWebView2WebErrorStatus.Unknown;
+                    httpStatusCode = 200;
                 }
 
                 if (!timedOut && !isSuccess &&
@@ -1540,7 +1613,7 @@ function waitFor(sel, timeout) {
         using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(body) ? "{}" : body);
 
         string convId = ExtractConversationId(req, doc.RootElement);
-        if (!string.IsNullOrEmpty(convId)) UpdateActiveConversationId(convId);
+        if (!string.IsNullOrEmpty(convId)) UpdateActiveConversationId(convId, isExplicit: true);
 
         if (IsTakeoverBlocked(req, doc.RootElement))
         {
@@ -1580,7 +1653,15 @@ function waitFor(sel, timeout) {
             return;
         }
 
-        var env = await ExecuteJsEnvelopeOnDispatcherAsync(script, "CoreWebView2 is not initialized");
+        int timeoutMs = 10000;
+        if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+            doc.RootElement.TryGetProperty("timeoutMs", out var tmProp) &&
+            tmProp.TryGetInt32(out var parsedTm))
+        {
+            timeoutMs = Math.Clamp(parsedTm, 500, 60000);
+        }
+
+        var env = await ExecuteJsEnvelopeOnDispatcherAsync(script, "CoreWebView2 is not initialized", timeoutMs);
 
         RecordFlight("eval", "POST", _currentSourceUrl, sw.ElapsedMilliseconds, 200, env.EffectiveSuccess, script?.Length > 400 ? script.Substring(0, 400) + "..." : script, env.ErrorMessage, null, convId);
         await SendJsonResponseAsync(resp, 200, env.HttpPayload);
@@ -1595,7 +1676,7 @@ function waitFor(sel, timeout) {
         var root = doc.RootElement;
 
         string convId = ExtractConversationId(req, root);
-        if (!string.IsNullOrEmpty(convId)) UpdateActiveConversationId(convId);
+        if (!string.IsNullOrEmpty(convId)) UpdateActiveConversationId(convId, isExplicit: true);
 
         if (IsTakeoverBlocked(req, root))
         {
@@ -1631,6 +1712,27 @@ function waitFor(sel, timeout) {
         var tag = {JsonSerializer.Serialize(tag)};
         var target = null;
 
+        function isElVisible(el) {{
+            if (!el) return false;
+            try {{
+                var win = el.ownerDocument ? (el.ownerDocument.defaultView || window) : window;
+                var r = el.getBoundingClientRect();
+                var cs = win.getComputedStyle(el);
+                return (r.width > 0 || r.height > 0 || el.offsetWidth > 0 || el.offsetHeight > 0) &&
+                       cs.display !== 'none' && cs.visibility !== 'hidden';
+            }} catch(_) {{ return true; }}
+        }}
+
+        function isElEnabled(el) {{
+            if (!el) return false;
+            try {{
+                if (el.disabled) return false;
+                if (el.getAttribute && (el.getAttribute('disabled') !== null || el.getAttribute('aria-disabled') === 'true')) return false;
+                if (el.classList && (el.classList.contains('disabled') || el.classList.contains('is-disabled'))) return false;
+                return true;
+            }} catch(_) {{ return true; }}
+        }}
+
         // 1. Zuerst via idSelector [data-agy-id='X'] versuchen (kurzer Timeout, da Webseiten dieses Attribut nicht selbst nachladen)
         if (idSel) {{
             target = await waitFor(idSel, Math.min({timeoutMs}, 350));
@@ -1644,16 +1746,6 @@ function waitFor(sel, timeout) {
         // 3. Fallback auf Textsuche inkl. aria-label/title/placeholder (falls SPA neu gerendert hat und data-agy-id verloren ging)
         if (!target && text) {{
             var textLower = text.toLowerCase().trim();
-            function isElVisible(el) {{
-                if (!el) return false;
-                try {{
-                    var win = el.ownerDocument ? (el.ownerDocument.defaultView || window) : window;
-                    var r = el.getBoundingClientRect();
-                    var cs = win.getComputedStyle(el);
-                    return (r.width > 0 || r.height > 0 || el.offsetWidth > 0 || el.offsetHeight > 0) &&
-                           cs.display !== 'none' && cs.visibility !== 'hidden';
-                }} catch(_) {{ return true; }}
-            }}
 
             function getCandidateTexts(el) {{
                 var list = [];
@@ -1672,6 +1764,8 @@ function waitFor(sel, timeout) {
                     var texts = getCandidateTexts(el);
                     return texts.indexOf(textLower) !== -1;
                 }});
+                var exactVisEnabled = exact.find(function(el) {{ return isElVisible(el) && isElEnabled(el); }});
+                if (exactVisEnabled) return exactVisEnabled;
                 var exactVis = exact.find(isElVisible);
                 if (exactVis) return exactVis;
                 if (exact.length > 0) return exact[0];
@@ -1684,6 +1778,8 @@ function waitFor(sel, timeout) {
                     }}
                     return false;
                 }});
+                var partialVisEnabled = partial.find(function(el) {{ return isElVisible(el) && isElEnabled(el); }});
+                if (partialVisEnabled) return partialVisEnabled;
                 var partialVis = partial.find(isElVisible);
                 if (partialVis) return partialVis;
                 return partial.length > 0 ? partial[0] : null;
@@ -1735,6 +1831,31 @@ function waitFor(sel, timeout) {
                 success: false,
                 error: 'Element nicht gefunden' + (idSel ? ' (ID ' + idSel + ')' : '') + (text ? ' mit Text: ' + text : '') + (sel ? ' Selektor: ' + sel : ''),
                 diagnostic: diag
+            }});
+        }}
+
+        // Auto-Wait bei deaktiviertem Element (z. B. Formular-Validierung / Async-Validierung in React/Vue)
+        var waitDisabledMs = Math.min({timeoutMs}, 1000);
+        if (waitDisabledMs > 0 && !isElEnabled(target)) {{
+            var waitStart = Date.now();
+            while (Date.now() - waitStart < waitDisabledMs) {{
+                await new Promise(function(r) {{ setTimeout(r, 50); }});
+                if (isElEnabled(target)) break;
+            }}
+        }}
+
+        if (!isElEnabled(target)) {{
+            var disDiag = {{
+                disabled: true,
+                ariaDisabled: (target.getAttribute ? target.getAttribute('aria-disabled') : null) || (target.disabled ? 'true' : null),
+                tagName: target.tagName,
+                id: target.id,
+                className: target.className
+            }};
+            return JSON.stringify({{
+                success: false,
+                error: 'Element ist deaktiviert (disabled oder aria-disabled=""true"") und kann nicht geklickt werden.',
+                diagnostic: disDiag
             }});
         }}
 
@@ -1825,9 +1946,18 @@ function waitFor(sel, timeout) {
         var isVisible = (rect.width > 0 && rect.height > 0 && sty.visibility !== 'hidden' && sty.display !== 'none');
 
         var framework = 'native';
-        if (target.__reactFiber$ || target._reactRootContainer || window.React) framework = 'react';
+        var hasReactFiber = false;
+        try {{
+            for (var k in target) {{
+                if (k.startsWith('__reactFiber') || k.startsWith('__reactProps') || k.startsWith('__reactContainer')) {{
+                    hasReactFiber = true;
+                    break;
+                }}
+            }}
+        }} catch(_) {{}}
+        if (hasReactFiber || target._reactRootContainer || window.React) framework = 'react';
         else if (target.__vue__ || target.__vue_app__ || window.Vue) framework = 'vue';
-        else if (target.closest('[ng-version]') || window.ng) framework = 'angular';
+        else if ((target.closest && target.closest('[ng-version]')) || window.ng) framework = 'angular';
 
         var coveredByDesc = null;
         if (isCovered && topEl) {{
@@ -1845,7 +1975,7 @@ function waitFor(sel, timeout) {
             framework: framework,
             rect: {{ width: Math.round(rect.width), height: Math.round(rect.height), x: Math.round(rect.x), y: Math.round(rect.y) }},
             isVisible: isVisible && !isOffScreen,
-            disabled: Boolean(target.disabled)
+            disabled: !isElEnabled(target)
         }};
 
         var mouseOpts = {{ bubbles: true, cancelable: true, view: winForPoint, clientX: cx, clientY: cy, button: 0, buttons: 1 }};
@@ -1941,7 +2071,7 @@ function waitFor(sel, timeout) {
         var root = doc.RootElement;
 
         string convId = ExtractConversationId(req, root);
-        if (!string.IsNullOrEmpty(convId)) UpdateActiveConversationId(convId);
+        if (!string.IsNullOrEmpty(convId)) UpdateActiveConversationId(convId, isExplicit: true);
 
         if (IsTakeoverBlocked(req, root))
         {
@@ -2164,7 +2294,7 @@ function waitFor(sel, timeout) {
         var root = doc.RootElement;
 
         string convId = ExtractConversationId(req, root);
-        if (!string.IsNullOrEmpty(convId)) UpdateActiveConversationId(convId);
+        if (!string.IsNullOrEmpty(convId)) UpdateActiveConversationId(convId, isExplicit: true);
 
         if (IsTakeoverBlocked(req, root))
         {
@@ -2487,7 +2617,7 @@ function waitFor(sel, timeout) {
     {
         var sw = Stopwatch.StartNew();
         string convId = ExtractConversationId(req);
-        if (!string.IsNullOrEmpty(convId)) UpdateActiveConversationId(convId);
+        if (!string.IsNullOrEmpty(convId)) UpdateActiveConversationId(convId, isExplicit: true);
         bool overlay = req.QueryString["overlay"] == "true" || IsOverlayActive;
         bool scanAll = req.QueryString["scanAll"] == "true" || req.QueryString["scan_all"] == "true";
 
@@ -2914,7 +3044,7 @@ function waitFor(sel, timeout) {
             catch { }
         }
 
-        if (!string.IsNullOrEmpty(convId)) UpdateActiveConversationId(convId);
+        if (!string.IsNullOrEmpty(convId)) UpdateActiveConversationId(convId, isExplicit: true);
 
         string script = $@"
 (function() {{
@@ -3214,7 +3344,7 @@ function waitFor(sel, timeout) {
         var root = doc.RootElement;
 
         string convId = ExtractConversationId(req, root);
-        if (!string.IsNullOrEmpty(convId)) UpdateActiveConversationId(convId);
+        if (!string.IsNullOrEmpty(convId)) UpdateActiveConversationId(convId, isExplicit: true);
 
         if (IsTakeoverBlocked(req, root))
         {
@@ -3376,7 +3506,7 @@ function waitFor(sel, timeout) {
         var root = doc.RootElement;
 
         string convId = ExtractConversationId(req, root);
-        if (!string.IsNullOrEmpty(convId)) UpdateActiveConversationId(convId);
+        if (!string.IsNullOrEmpty(convId)) UpdateActiveConversationId(convId, isExplicit: true);
 
         if (IsTakeoverBlocked(req, root))
         {
@@ -3576,7 +3706,7 @@ function waitFor(sel, timeout) {
     {
         var sw = Stopwatch.StartNew();
         string convId = ExtractConversationId(req);
-        if (!string.IsNullOrEmpty(convId)) UpdateActiveConversationId(convId);
+        if (!string.IsNullOrEmpty(convId)) UpdateActiveConversationId(convId, isExplicit: true);
 
         string format = req.QueryString["format"] ?? "png";
         bool isJpeg = format.Equals("jpeg", StringComparison.OrdinalIgnoreCase) || format.Equals("jpg", StringComparison.OrdinalIgnoreCase);
@@ -3591,6 +3721,7 @@ function waitFor(sel, timeout) {
             {
                 if (_browserControl.CoreWebView2 == null) return null;
                 bool wasCollapsed = _browserControl.Visibility == Microsoft.UI.Xaml.Visibility.Collapsed;
+                bool isZeroSize = _browserControl.ActualWidth < 100 || _browserControl.ActualHeight < 100;
                 double origOpacity = _browserControl.Opacity;
                 try
                 {
@@ -3600,7 +3731,28 @@ function waitFor(sel, timeout) {
                         _browserControl.Opacity = 0.001;
                         _browserControl.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
                     }
-                    string cdpParams = JsonSerializer.Serialize(new { format = isJpeg ? "jpeg" : "png", fromSurface = true });
+                    if (isZeroSize)
+                    {
+                        string emuParams = JsonSerializer.Serialize(new
+                        {
+                            width = 1280,
+                            height = 800,
+                            deviceScaleFactor = 1,
+                            mobile = false
+                        });
+                        try
+                        {
+                            await _browserControl.CoreWebView2.CallDevToolsProtocolMethodAsync("Emulation.setDeviceMetricsOverride", emuParams);
+                        }
+                        catch { }
+                    }
+
+                    string cdpParams = JsonSerializer.Serialize(new
+                    {
+                        format = isJpeg ? "jpeg" : "png",
+                        fromSurface = !isZeroSize,
+                        captureBeyondViewport = isZeroSize
+                    });
                     return await _browserControl.CoreWebView2.CallDevToolsProtocolMethodAsync("Page.captureScreenshot", cdpParams);
                 }
                 catch
@@ -3609,6 +3761,14 @@ function waitFor(sel, timeout) {
                 }
                 finally
                 {
+                    if (isZeroSize)
+                    {
+                        try
+                        {
+                            await _browserControl.CoreWebView2.CallDevToolsProtocolMethodAsync("Emulation.clearDeviceMetricsOverride", "{}");
+                        }
+                        catch { }
+                    }
                     if (wasCollapsed)
                     {
                         _browserControl.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
@@ -3617,8 +3777,8 @@ function waitFor(sel, timeout) {
                 }
             });
 
-            // 2.5 Sekunden Timeout gegen Deadlocks
-            if (await Task.WhenAny(cdpTask, Task.Delay(2500)) == cdpTask)
+            // 3.5 Sekunden Timeout gegen Deadlocks
+            if (await Task.WhenAny(cdpTask, Task.Delay(3500)) == cdpTask)
             {
                 string? cdpJson = await cdpTask;
                 if (!string.IsNullOrEmpty(cdpJson))
@@ -4396,7 +4556,7 @@ function waitFor(sel, timeout) {
     {
         var sw = Stopwatch.StartNew();
         string convId = ExtractConversationId(req);
-        if (!string.IsNullOrEmpty(convId)) UpdateActiveConversationId(convId);
+        if (!string.IsNullOrEmpty(convId)) UpdateActiveConversationId(convId, isExplicit: true);
 
         bool interactiveOnly = req.QueryString["interactiveOnly"] != "false";
         int maxDepth = 10;
@@ -4556,7 +4716,7 @@ function waitFor(sel, timeout) {
         string? ErrorMessage,
         JsonElement? ParsedRoot);
 
-    private Task<ParsedJsEnvelope> ExecuteJsEnvelopeOnDispatcherAsync(string script, string notInitError = "WebView2 not initialized")
+    private Task<ParsedJsEnvelope> ExecuteJsEnvelopeOnDispatcherAsync(string script, string notInitError = "WebView2 not initialized", int timeoutMs = 10000)
     {
         return RunOnDispatcherAsync(async () =>
         {
@@ -4570,7 +4730,7 @@ function waitFor(sel, timeout) {
             }
             try
             {
-                string raw = await ExecuteScriptWithCdpAsync(script);
+                string raw = await ExecuteScriptWithCdpAsync(script, awaitPromise: true, timeoutMs: timeoutMs);
                 return ParseJsEnvelope(raw);
             }
             catch (Exception ex)
@@ -4730,10 +4890,6 @@ function waitFor(sel, timeout) {
                 if (clonedRoot.TryGetProperty("success", out var sProp) && (sProp.ValueKind == JsonValueKind.False || sProp.ValueKind == JsonValueKind.True))
                 {
                     innerOk = sProp.GetBoolean();
-                }
-                else if (clonedRoot.TryGetProperty("ok", out var okProp) && (okProp.ValueKind == JsonValueKind.False || okProp.ValueKind == JsonValueKind.True))
-                {
-                    innerOk = okProp.GetBoolean();
                 }
 
                 if (clonedRoot.TryGetProperty("error", out var errProp) && errProp.ValueKind == JsonValueKind.String)

@@ -274,6 +274,10 @@ const TOOLS = [
           type: 'string',
           description: 'Alternative Bezeichnung für script (kompatibel mit CDP Runtime.evaluate).'
         },
+        timeoutMs: {
+          type: 'number',
+          description: 'Maximales Ausführungs-Timeout in Millisekunden (Standard: 10000, Bereich: 500 bis 60000).'
+        },
         force: {
           type: 'boolean',
           description: 'Erzwingt die Script-Ausführung auch wenn der manuelle Takeover-Modus im Browser aktiv ist (Bypass).'
@@ -641,6 +645,7 @@ async function executeTool(name, args = {}) {
     case 'cobrowser_eval':
       return await apiRequest('/api/browser/eval', 'POST', {
         script: args.script || args.expression || args.Expression || args.code,
+        timeoutMs: args.timeoutMs ? toNum(args.timeoutMs, 10000) : undefined,
         force: toBool(args.force, false)
       });
 

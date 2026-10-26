@@ -1,4 +1,4 @@
-using Microsoft.UI;
+﻿using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -325,6 +325,7 @@ public sealed partial class MainWindow : Window
             _lastPromptSendTime = DateTime.Now;
 
             string rawPromptForRestore = rawInput;
+            var stagedAttachmentsBackup = _stagedAttachments.ToList();
             string? convIdBeforeSend = activeSession?.ConversationId;
             (int baseMaxIdx, int baseUserStepIdx) = !string.IsNullOrEmpty(convIdBeforeSend)
                 ? Services.DatabaseService.GetLatestConversationStepIndices(convIdBeforeSend)
@@ -340,6 +341,15 @@ public sealed partial class MainWindow : Window
                 activeSession.IsUsed = true;
                 activeSession.HasPendingTurn = true;
                 activeSession.LastPromptDispatchedUtc = DateTime.UtcNow;
+                if (baseMaxIdx >= 0)
+                {
+                    activeSession.LastSeenCompletedStepIdx = Math.Max(activeSession.LastSeenCompletedStepIdx, baseMaxIdx);
+                    activeSession.DispatchedAtStepIdx = activeSession.LastSeenCompletedStepIdx;
+                }
+                else if (string.IsNullOrEmpty(activeSession.ConversationId))
+                {
+                    activeSession.DispatchedAtStepIdx = 0;
+                }
                 if ((activeSession.Title == "Neuer Chat" || string.IsNullOrWhiteSpace(activeSession.Title)) && hasInputText && !text.Equals("go", StringComparison.OrdinalIgnoreCase))
                 {
                     string promptTitle = Services.DatabaseService.CleanUserInputToTitle(text);
@@ -636,7 +646,7 @@ public sealed partial class MainWindow : Window
                 // Tab-Lifecycle Guard nach dem Voice-Wait
                 if ((activeSession != null && !_terminalSessions.Contains(activeSession)) || targetControl.ConPTYTerm == null)
                 {
-                    if (hasInputText) RestoreDraftToChatInputIfEmpty(rawInput);
+                    RestoreDraftAndAttachmentsIfEmpty(hasInputText ? rawInput : null, stagedAttachmentsBackup);
                     return;
                 }
             }
@@ -645,7 +655,7 @@ public sealed partial class MainWindow : Window
                 await ApplyOneShotOrRevertModelOnPtyAsync(activeSession, targetControl, oneShotModelId, wasSessionBusyBeforeSend);
                 if ((activeSession != null && !_terminalSessions.Contains(activeSession)) || targetControl.ConPTYTerm == null)
                 {
-                    if (hasInputText) RestoreDraftToChatInputIfEmpty(rawInput);
+                    RestoreDraftAndAttachmentsIfEmpty(hasInputText ? rawInput : null, stagedAttachmentsBackup);
                     return;
                 }
             }
@@ -653,12 +663,14 @@ public sealed partial class MainWindow : Window
             // Bracketed Paste Mode mit Vorbereitung, Bereinigung typografischer Sonderzeichen & Submit-Garantie
             await DispatchBracketedPasteWithSubmitGuaranteeAsync(activeSession, targetControl, text, isVoicePending);
 
-            if (activeSession != null && !string.IsNullOrWhiteSpace(rawPromptForRestore))
+            if (activeSession != null && !string.IsNullOrWhiteSpace(text))
             {
                 _ = TrackPromptDeliveryAndDiagnosticSnapshotAsync(
                     activeSession,
                     targetControl,
                     rawPromptForRestore,
+                    text,
+                    stagedAttachmentsBackup,
                     baseMaxIdx,
                     baseUserStepIdx,
                     wasSessionBusyBeforeSend);
@@ -881,6 +893,23 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void RestoreDraftAndAttachmentsIfEmpty(string? draftText, List<StagedAttachment>? attachmentsBackup)
+    {
+        if (!string.IsNullOrWhiteSpace(draftText))
+        {
+            RestoreDraftToChatInputIfEmpty(draftText);
+        }
+
+        if (attachmentsBackup != null && attachmentsBackup.Count > 0 && _stagedAttachments.Count == 0)
+        {
+            foreach (var att in attachmentsBackup)
+            {
+                _stagedAttachments.Add(att);
+            }
+            RefreshStagedAttachmentsUi();
+        }
+    }
+
     private bool IsSessionBusyForUserPrompt(TerminalTabSession? session, EasyWindowsTerminalControl.EasyTerminalControl? targetControl)
     {
         if (session == null || !session.HasPromptBeenDispatched) return false;
@@ -1031,19 +1060,22 @@ public sealed partial class MainWindow : Window
         TerminalTabSession session,
         EasyWindowsTerminalControl.EasyTerminalControl targetControl,
         string rawPrompt,
+        string dispatchedPayloadText,
+        List<StagedAttachment>? stagedAttachmentsBackup,
         int baseMaxIdx,
         int baseUserStepIdx,
         bool wasSessionBusyBeforeSend,
         bool isDirectCommand = false)
     {
-        string promptSnippet = rawPrompt.Length <= 50 ? rawPrompt : rawPrompt.Substring(0, 50) + "...";
+        string displaySource = !string.IsNullOrWhiteSpace(rawPrompt) ? rawPrompt : dispatchedPayloadText;
+        string promptSnippet = displaySource.Length <= 50 ? displaySource : displaySource.Substring(0, 50) + "...";
         promptSnippet = promptSnippet.Replace("\r", " ").Replace("\n", " ");
-        bool isSlashCommand = rawPrompt.TrimStart().StartsWith("/");
+        bool isSlashCommand = displaySource.TrimStart().StartsWith("/");
 
         try
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            bool followUpImpulseSent = false;
+            int recoveryStage = 0;
             int latestUserStep = baseUserStepIdx;
             int latestMaxStep = baseMaxIdx;
 
@@ -1063,7 +1095,8 @@ public sealed partial class MainWindow : Window
                     bool hasNewUserStep = baseUserStepIdx >= 0 ? latestUserStep > baseUserStepIdx : latestUserStep >= 0;
                     if (hasNewUserStep)
                     {
-                        TelemetryLogger.Log($"[PromptDeliveryCheck] OK: Prompt '{promptSnippet}' ({rawPrompt.Length} chars) confirmed as step {latestUserStep} in {convId}.db after {sw.ElapsedMilliseconds}ms.");
+                        string retryNote = recoveryStage > 0 ? $" (after recovery stage {recoveryStage})" : "";
+                        TelemetryLogger.Log($"[PromptDeliveryCheck] OK{retryNote}: Prompt '{promptSnippet}' ({displaySource.Length} chars) confirmed as step {latestUserStep} in {convId}.db after {sw.ElapsedMilliseconds}ms.");
                         return;
                     }
 
@@ -1072,46 +1105,75 @@ public sealed partial class MainWindow : Window
                     var nativeWorking = Services.DatabaseService.GetNativeConversationWorkingState(convId);
                     if (nativeWorking.Evaluated && nativeWorking.IsWorking)
                     {
-                        TelemetryLogger.Log($"[PromptDeliveryCheck] OK: Engine started working in SQLite ({nativeWorking.Details}) for prompt '{promptSnippet}' after {sw.ElapsedMilliseconds}ms.");
+                        string retryNote = recoveryStage > 0 ? $" (after recovery stage {recoveryStage})" : "";
+                        TelemetryLogger.Log($"[PromptDeliveryCheck] OK{retryNote}: Engine started working in SQLite ({nativeWorking.Details}) for prompt '{promptSnippet}' after {sw.ElapsedMilliseconds}ms.");
                         return;
                     }
 
                     bool hasNewMaxStep = baseMaxIdx >= 0 ? latestMaxStep > baseMaxIdx : latestMaxStep >= 0;
                     if (hasNewMaxStep && !wasSessionBusyBeforeSend)
                     {
-                        TelemetryLogger.Log($"[PromptDeliveryCheck] OK: New step {latestMaxStep} detected in {convId}.db for prompt '{promptSnippet}' after {sw.ElapsedMilliseconds}ms.");
+                        string retryNote = recoveryStage > 0 ? $" (after recovery stage {recoveryStage})" : "";
+                        TelemetryLogger.Log($"[PromptDeliveryCheck] OK{retryNote}: New step {latestMaxStep} detected in {convId}.db for prompt '{promptSnippet}' after {sw.ElapsedMilliseconds}ms.");
                         return;
                     }
                 }
 
-                if (!followUpImpulseSent && sw.ElapsedMilliseconds >= 2200 && targetControl.ConPTYTerm != null)
+                bool triggerStage1 = recoveryStage == 0 && sw.ElapsedMilliseconds >= 1050;
+                bool triggerStage2 = recoveryStage == 1 && sw.ElapsedMilliseconds >= 2800;
+                if ((triggerStage1 || triggerStage2) && targetControl.ConPTYTerm != null)
                 {
-                    followUpImpulseSent = true;
+                    recoveryStage++;
                     bool engineRunning = false;
                     if (!string.IsNullOrEmpty(convId))
                     {
                         var nw = Services.DatabaseService.GetNativeConversationWorkingState(convId);
                         engineRunning = nw.Evaluated && nw.IsWorking;
                     }
-                    if (!engineRunning)
+
+                    if (!engineRunning && !wasSessionBusyBeforeSend)
                     {
-                        targetControl.ConPTYTerm.WriteToTerm("\r");
-                        TelemetryLogger.Log($"[PromptDeliveryCheck] Dispatched 2.2s recovery \\r impulse for unconfirmed prompt '{promptSnippet}'.");
+                        var curPty = targetControl.ConPTYTerm;
+                        bool isPromptEmpty = Helpers.TerminalBufferManager.IsTerminalIdlePromptEmpty(curPty);
+                        bool isAtIdle = Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(curPty);
+
+                        if (isPromptEmpty && !string.IsNullOrWhiteSpace(dispatchedPayloadText))
+                        {
+                            // Forensisch bewiesene Hauptursache (14:05:17): Der initiale Bracketed-Paste-Block
+                            // wurde von ConPTY/BubbleTea komplett verschluckt, sodass '>' leer blieb und reine
+                            // '\r'-Impulse ins Leere liefen. Daher vollständigen Bracketed-Paste-Block neu senden!
+                            session.LastPromptDispatchedUtc = DateTime.UtcNow;
+                            TelemetryLogger.Log($"[PromptDeliveryCheck] Recovery Stage {recoveryStage} ({sw.ElapsedMilliseconds}ms): '>' prompt is empty; re-dispatching full Bracketed Paste ({dispatchedPayloadText.Length} chars) for '{promptSnippet}'.");
+                            await DispatchBracketedPasteWithSubmitGuaranteeAsync(session, targetControl, dispatchedPayloadText, isVoicePending: false);
+                        }
+                        else if (isAtIdle || recoveryStage >= 2)
+                        {
+                            curPty.WriteToTerm("\r");
+                            TelemetryLogger.Log($"[PromptDeliveryCheck] Recovery Stage {recoveryStage} ({sw.ElapsedMilliseconds}ms): Dispatched recovery \\r impulse (atIdle={isAtIdle}, promptEmpty={isPromptEmpty}) for '{promptSnippet}'.");
+                        }
                     }
                 }
             }
 
             var pty = targetControl.ConPTYTerm;
+            bool terminalAtIdle = pty != null && Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(pty);
+
+            if (wasSessionBusyBeforeSend && !terminalAtIdle)
+            {
+                string busyConvId = string.IsNullOrEmpty(session.ConversationId) ? "unbound" : session.ConversationId;
+                TelemetryLogger.Log($"[PromptDeliveryCheck] QUEUED: Prompt '{promptSnippet}' ({displaySource.Length} chars) dispatched while session {busyConvId}.db was busy (atIdle=False); held in native CLI queue.");
+                return;
+            }
+
             string cleanSnapshot = pty != null
                 ? Helpers.TerminalBufferManager.GetCleanOutputLogTail(pty, 1500)
                 : "<no-pty>";
 
-            bool terminalAtIdle = pty != null && Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(pty);
             int voicePhase = pty != null ? Helpers.TerminalBufferManager.GetTerminalVoiceBannerPhase(pty) : 0;
             string convIdReport = string.IsNullOrEmpty(session.ConversationId) ? "unbound" : session.ConversationId;
 
             TelemetryLogger.Log(
-                $"[PromptDeliveryCheck] FAILED: Prompt '{promptSnippet}' ({rawPrompt.Length} chars, isSlashCommand={isSlashCommand}, wasBusy={wasSessionBusyBeforeSend}) not confirmed in {convIdReport}.db within 6.5s " +
+                $"[PromptDeliveryCheck] FAILED: Prompt '{promptSnippet}' ({displaySource.Length} chars, isSlashCommand={isSlashCommand}, wasBusy={wasSessionBusyBeforeSend}) not confirmed in {convIdReport}.db within 6.5s " +
                 $"(baseUserStep={baseUserStepIdx}, latestUserStep={latestUserStep}, isWorking={session.IsWorking}, atIdle={terminalAtIdle}, voicePhase={voicePhase}).\n" +
                 $"--- TERMINAL SNAPSHOT BEGIN ---\n{cleanSnapshot}\n--- TERMINAL SNAPSHOT END ---");
 
@@ -1120,16 +1182,16 @@ public sealed partial class MainWindow : Window
                 return;
             }
 
-            if (!wasSessionBusyBeforeSend)
+            if (!wasSessionBusyBeforeSend && (!string.IsNullOrWhiteSpace(rawPrompt) || (stagedAttachmentsBackup != null && stagedAttachmentsBackup.Count > 0)))
             {
                 DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
                 {
                     if (TxtChatInput != null && string.IsNullOrWhiteSpace(TxtChatInput.Text))
                     {
-                        RestoreDraftToChatInputIfEmpty(rawPrompt);
+                        RestoreDraftAndAttachmentsIfEmpty(rawPrompt, stagedAttachmentsBackup);
                         ShowNotice(
                             "Eingabe wiederhergestellt",
-                            $"Dein Prompt ({rawPrompt.Length:N0} Zeichen) wurde im Eingabefeld wiederhergestellt, da die CLI keine Bestaetigung gemeldet hat.",
+                            $"Dein Prompt ({rawPrompt.Length:N0} Zeichen) wurde samt Anhängen im Eingabefeld wiederhergestellt, da die CLI keine Bestaetigung gemeldet hat.",
                             InfoBarSeverity.Warning);
                     }
                 });
@@ -1166,6 +1228,8 @@ public sealed partial class MainWindow : Window
                     activeSession,
                     targetControl,
                     text,
+                    text,
+                    null,
                     baseMaxIdx,
                     baseUserStepIdx,
                     wasSessionBusy,

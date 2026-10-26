@@ -245,6 +245,90 @@ public static class TerminalBufferManager
         return false;
     }
 
+    private static bool IsHorizontalSeparatorLine(string line)
+    {
+        string trimmed = line.Trim();
+        if (trimmed.Length < 5) return false;
+        for (int i = 0; i < trimmed.Length; i++)
+        {
+            char c = trimmed[i];
+            if (c != '─' && c != '-' && c != '━' && c != '═' && c != ' ')
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// Prüft, ob die CLI am interaktiven Eingabeprompt ('>') steht UND das Eingabefeld vollkommen leer ist
+    /// (d. h. zwischen den beiden horizontalen Trennlinien über '? for shortcuts' steht ausschließlich '>').
+    /// Damit lässt sich nach einem ConPTY-Dispatch eindeutig unterscheiden, ob der Bracketed-Paste-Block
+    /// komplett verschluckt wurde (Prompt leer -> kompletter Re-Paste nötig) oder ob der Text bereits im
+    /// '>' Feld steht und nur der '\r' Submit-Impuls fehlte.
+    /// </summary>
+    public static bool IsTerminalIdlePromptEmpty(object? conPty)
+    {
+        if (!IsTerminalAtIdlePrompt(conPty)) return false;
+
+        string? rawTail = GetOutputLogTail(conPty, 2500);
+        if (string.IsNullOrWhiteSpace(rawTail)) return false;
+
+        string withBreaks = AnsiCursorLineBreakRegex.Replace(rawTail, "\n");
+        string tail = AnsiRegex.Replace(withBreaks, "");
+        string[] lines = tail.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        if (lines.Length == 0) return false;
+
+        int footerIdx = -1;
+        for (int i = lines.Length - 1; i >= Math.Max(0, lines.Length - 5); i--)
+        {
+            if (lines[i].Contains("? for shortcuts", StringComparison.OrdinalIgnoreCase))
+            {
+                footerIdx = i;
+                break;
+            }
+        }
+
+        if (footerIdx < 0)
+        {
+            return lines[^1].Trim().Equals(">", StringComparison.Ordinal);
+        }
+
+        int idx = footerIdx - 1;
+        while (idx >= 0 && IsHorizontalSeparatorLine(lines[idx]))
+        {
+            idx--;
+        }
+
+        if (idx < 0) return false;
+
+        int promptBoxLineCount = 0;
+        bool sawEmptyChevron = false;
+        int minBound = Math.Max(0, idx - 15);
+        for (int i = idx; i >= minBound; i--)
+        {
+            if (IsHorizontalSeparatorLine(lines[i]))
+            {
+                break;
+            }
+
+            string trimmed = lines[i].Trim();
+            if (string.IsNullOrEmpty(trimmed)) continue;
+
+            promptBoxLineCount++;
+            if (trimmed.Equals(">", StringComparison.Ordinal))
+            {
+                sawEmptyChevron = true;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        return promptBoxLineCount == 1 && sawEmptyChevron;
+    }
+
     /// <summary>
     /// Thread-sicherer Abruf des Textes ab einem bestimmten Zeichen-Offset im Puffer.
     /// </summary>

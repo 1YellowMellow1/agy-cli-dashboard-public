@@ -49,6 +49,24 @@
 * **Lösung 1:** Bei `initializeFirestore` immer `persistentLocalCache({ tabManager: persistentMultipleTabManager() })` konfigurieren. Daten werden tab-übergreifend synchron im Hintergrund gepflegt und stehen in 0 bis 5 ms lokal bereit.
 * **Problem 2 (Datenverlust bei `{ merge: true }`):** Firestore ignoriert bei `setDoc(docRef, payload, { merge: true })` zwar nicht übergebene Felder, setzt aber übergebene leere Strings (`street: ""`) explizit als neuen Wert. Bei Teilformularen oder Schnellerfassungen wird so eine zuvor gespeicherte Adresse unwiderruflich gelöscht.
 * **Lösung 2:** Optionale Felder vor dem Update filtern: Nur wenn `data.field?.trim()` tatsächlich existiert, wird die Eigenschaft in `updatePayload` aufgenommen (`if (data.street?.trim()) updatePayload.street = data.street.trim();`).
+
+## 1.5 Web-Clients: Throttled Inactivity-Timer & zuverlässiger Auto-Logout bei inaktiven Hintergrund-Tabs
+* **Problem:**
+  - In modernen Web-Browsern (Chrome, Safari, Firefox) werden JavaScript-Timer (`setInterval`, `setTimeout`) in Hintergrund-Tabs massiv gedrosselt (oft auf Intervalle von 1 Minute oder länger), um Akku und CPU zu schonen.
+  - Wenn ein Inaktivitäts-Logout auf einem `setInterval` basiert und Benutzerinteraktionen (`mousemove`, `pointerdown`, `keydown`) den Zeitstempel der letzten Aktivität blind zurücksetzen (`lastActivity = Date.now()`), entsteht eine kritische Reaktivierungs-Lücke:
+  - Lässt ein Nutzer den Tab über Stunden im Hintergrund liegen und klickt dann wieder hinein, feuert das Browser-Event `mousemove` oder `pointerdown` *vor* dem nächsten Intervall-Tick. Der Zeitstempel wird auf die aktuelle Zeit gesetzt und der Timer zurückgestellt – der Logout wird niemals ausgelöst, obwohl die Sitzung längst abgelaufen war.
+* **Lösung:**
+  1. **Prüfung vor Reset (Defense in Depth):** In jedem Interaktions-Handler muss vor dem Zurücksetzen des Timers zwingend geprüft werden, ob die maximale Inaktivitätszeit (`TOTAL_TIMEOUT`) in der Zwischenzeit bereits überschritten wurde:
+     ```typescript
+     const now = Date.now();
+     if (now - lastActivityRef.current >= TOTAL_TIMEOUT) {
+       performLogout();
+       return;
+     }
+     lastActivityRef.current = now;
+     ```
+  2. **Fokus- & Sichtbarkeits-Wächter (`visibilitychange` / `focus`):** Beim Wechseln in den Tab prüft ein Listener auf `document.addEventListener('visibilitychange')` sofort den Zeitstempel und leitet bei Inaktivität unverzüglich auf den Login bzw. Logout um, ohne auf den nächsten Timer-Tick zu warten.
+  3. **Tab-übergreifende Synchronisation via `localStorage`:** Der Zeitstempel der letzten Aktivität wird in `localStorage` persistiert und über `window.addEventListener('storage')` abgeglichen, damit Aktivitäten in einem Nachbar-Tab den Benutzer nicht versehentlich in anderen Tabs abmelden.
 * **Problem 3 (Batch Commit Limits):** `writeBatch(db)` unterstützt maximal 500 Operationen. Große Importe/Migrationen müssen in Chunks von 400–450 Dokumenten aufgeteilt werden.
 
 ## 2. TypeScript 7.0 ("Native Era" / Project Corsa)
