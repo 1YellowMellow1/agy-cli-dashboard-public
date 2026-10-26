@@ -558,3 +558,10 @@
 - **Lösung & Best Practice**:
   1. *Same-Document Hash-Erkennung*: Vor `Navigate()` prüfen, ob Origin und Pathname identisch sind und sich nur der Hash `#` ändert. Zusätzlich zu `NavigationCompleted` auch auf `SourceChanged` abonnieren. Bei gleichem Dokument/Hash-Wechsel Timeout drastisch verkürzen (z. B. 1.500 ms) und bei ausgelöstem `SourceChanged` sofortigen Erfolg melden.
   2. *Offscreen-Screenshot-Bypass via CDP*: Wenn `ActualWidth < 100` vorliegt, per CDP `Emulation.setDeviceMetricsOverride` (z. B. 1280x800) temporär erzwingen, `Page.captureScreenshot` mit `fromSurface: false, captureBeyondViewport: true` aufrufen und im `finally`-Block `Emulation.clearDeviceMetricsOverride` ausführen.
+
+### SQLite FOREIGN KEY-Integritaet bei dynamischen Client-IDs & Legacy-Sessions
+- **Problem:** In relationalen SQLite-Tabellen mit aktiviertem PRAGMA foreign_keys = ON scheitern INSERT- oder UPDATE-Operationen sofort mit fatalem SqliteError: FOREIGN KEY constraint failed, wenn ein Client veraltete oder nicht existierende Fremdschluessel-IDs (z. B. aus alten Browser-Sessions oder unvollstaendigem Onboarding) mitsendet.
+- **Loesung:**
+  1. *Defensive ID-Resolution:* Vor Schreiboperationen eine relationale Validierungs-Funktion voranstellen, die prueft, ob der uebermittelte Fremdschluessel in der Elterntabelle existiert (SELECT id FROM parent_table WHERE id = ?).
+  2. *Hierarchischer Fallback:* Ist der Schluessel ungueltig oder NULL, kaskadierend versuchen, ihn ueber verknuepfte Kind-Objekte (z. B. Gerätestandort des ausgewaehlten Messgeraets) aufzuloesen, bevor auf einen garantierten Default-Datensatz zurueckgegriffen wird.
+  3. *Strikter Seed-Schutz:* Sicherstellen, dass der garantierte Default-Datensatz in der Elterntabelle bei jeder Datenbank-Initialisierung (initDatabase) als Anker idempotent vorgehalten wird.

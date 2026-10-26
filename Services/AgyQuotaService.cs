@@ -767,7 +767,7 @@ public sealed class AgyQuotaService
                 OverallAlertLevel = QuotaAlertLevel.Normal,
                 SampleCount = history.Count,
                 ObservationWindow = TimeSpan.Zero,
-                BurnOpportunity = EvaluateBurnOpportunity(currentResult, null, null)
+                BurnOpportunity = EvaluateBurnOpportunity(currentResult, null, null, history)
             };
             LastBurnRateAnalysis = analysis;
             return analysis;
@@ -845,7 +845,7 @@ public sealed class AgyQuotaService
             details = $"Verbrauchstempo: -{w.BurnRatePercentPerHour:0.0}%/h{runwayStr} · Nachhaltig bis Reset (Polster: {polsterSign}{w.BudgetBufferPercent:0.0}%)";
         }
 
-        var burnOpp = EvaluateBurnOpportunity(currentResult, weeklyAnalysis, fiveHourAnalysis);
+        var burnOpp = EvaluateBurnOpportunity(currentResult, weeklyAnalysis, fiveHourAnalysis, history);
 
         var res = new QuotaBurnRateAnalysis
         {
@@ -865,10 +865,48 @@ public sealed class AgyQuotaService
         return res;
     }
 
+    public static double EstimateWeeklyTo5hRatio(List<QuotaSnapshot>? history)
+    {
+        if (history != null && history.Count >= 2)
+        {
+            double sumDelta5 = 0.0;
+            double sumDeltaW = 0.0;
+            for (int i = 1; i < history.Count; i++)
+            {
+                var prev = history[i - 1];
+                var curr = history[i];
+                // Nur zusammenhängende Verbrauchsintervalle ohne Reset auswerten
+                if (prev.Gemini5hResetUtc.HasValue && curr.Gemini5hResetUtc.HasValue &&
+                    prev.Gemini5hResetUtc == curr.Gemini5hResetUtc &&
+                    prev.GeminiWeeklyResetUtc.HasValue && curr.GeminiWeeklyResetUtc.HasValue &&
+                    prev.GeminiWeeklyResetUtc == curr.GeminiWeeklyResetUtc)
+                {
+                    double d5 = prev.Gemini5hRemainingPercent - curr.Gemini5hRemainingPercent;
+                    double dW = prev.GeminiWeeklyRemainingPercent - curr.GeminiWeeklyRemainingPercent;
+                    if (d5 > 0.05 && dW >= 0.0)
+                    {
+                        sumDelta5 += d5;
+                        sumDeltaW += dW;
+                    }
+                }
+            }
+
+            if (sumDelta5 >= 1.0 && sumDeltaW > 0.05)
+            {
+                double measuredRatio = sumDeltaW / sumDelta5;
+                return Math.Clamp(measuredRatio, 0.10, 0.35);
+            }
+        }
+
+        // Standard-Erwartungswert bei unzureichenden Verbrauchsdaten: ~0.22 (ca. 4,5x 5h-Volumen pro Woche)
+        return 0.22;
+    }
+
     public static QuotaBurnOpportunity? EvaluateBurnOpportunity(
         AgyQuotaSummaryResult result,
         QuotaBurnRateBucketAnalysis? weekly = null,
-        QuotaBurnRateBucketAnalysis? fiveHour = null)
+        QuotaBurnRateBucketAnalysis? fiveHour = null,
+        List<QuotaSnapshot>? history = null)
     {
         if (!result.IsSuccess) return null;
 
@@ -878,7 +916,15 @@ public sealed class AgyQuotaService
         // Safety Gate: Weekly quota must be safe from collision / exhaustion
         double wBuf = weekly?.BudgetBufferPercent ?? 0.0;
         bool weeklyAlert = weekly?.AlertLevel is QuotaAlertLevel.Warning or QuotaAlertLevel.Critical;
-        if (weeklyAlert || pw < 30.0 || wBuf < -5.0)
+        if (weeklyAlert || pw < 40.0 || wBuf < 0.0)
+        {
+            return null;
+        }
+
+        // Geschätzte Kosten des verbleibenden 5h-Kontingents auf das Wochenlimit prüfen
+        double weeklyCostRatio = EstimateWeeklyTo5hRatio(history);
+        double estimatedWeeklyCost = p5 * weeklyCostRatio;
+        if (wBuf - estimatedWeeklyCost < -3.0)
         {
             return null;
         }
@@ -908,6 +954,7 @@ public sealed class AgyQuotaService
             {
                 string tStr = FormatTimeSpanHuman(rem);
                 double surplus = buf5 > 0 ? buf5 : Math.Max(0.0, p5 - (rem.TotalMinutes / 300.0 * 100.0));
+                string wBufSign = wBuf >= 0 ? "+" : "";
                 return new QuotaBurnOpportunity
                 {
                     IsActive = true,
@@ -915,9 +962,9 @@ public sealed class AgyQuotaService
                     RemainingPercent = p5,
                     TimeToReset = rem,
                     SurplusPercent = surplus,
-                    Headline = $"⚡ KONTINGENT-TURBO: 5h-Reset in {tStr} bei {p5:0.0}% Rest!",
-                    Details = $"5-Stunden-Reset steht kurz bevor ({tStr}). Woche ist mit {pw:0.0}% absolut sicher.",
-                    Recommendation = "Perfekter Zeitpunkt für rechenintensive Tasks, Deep Think, High Effort oder Gemini 4 Argon!",
+                    Headline = $"⚡ 5h-Reset in {tStr} bei {p5:0.0}% Rest!",
+                    Details = $"5-Stunden-Reset steht kurz bevor ({tStr}). Woche: {pw:0.0}% (Polster: {wBufSign}{wBuf:0.0}%, max. 5h-Wochenlast: ~{estimatedWeeklyCost:0.0}%).",
+                    Recommendation = "Guter Zeitpunkt für rechenintensive Tasks oder Deep Think (5h-Fenster verfällt beim Reset; Wochen-Polster bleibt gewahrt).",
                     BadgeGlyph = "⚡"
                 };
             }
