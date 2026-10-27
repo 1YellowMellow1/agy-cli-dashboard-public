@@ -2,6 +2,9 @@ param (
     [string]$ProjectDir = ""
 )
 
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
+
 if ([string]::IsNullOrWhiteSpace($ProjectDir)) {
     $ProjectDir = Split-Path -Parent $PSScriptRoot
 }

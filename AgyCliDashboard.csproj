@@ -33,6 +33,7 @@
         <Authors>Antigravity CLI Dashboard Contributors</Authors>
         <Description>High-Performance Native Windows Cockpit for Google Antigravity CLI</Description>
         <PackageLicenseExpression>MIT</PackageLicenseExpression>
+        <NoWarn>$(NoWarn);NU1900</NoWarn>
     </PropertyGroup>
 
     <ItemGroup>
