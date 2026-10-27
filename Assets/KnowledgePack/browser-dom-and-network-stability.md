@@ -565,3 +565,26 @@
   1. *Defensive ID-Resolution:* Vor Schreiboperationen eine relationale Validierungs-Funktion voranstellen, die prueft, ob der uebermittelte Fremdschluessel in der Elterntabelle existiert (SELECT id FROM parent_table WHERE id = ?).
   2. *Hierarchischer Fallback:* Ist der Schluessel ungueltig oder NULL, kaskadierend versuchen, ihn ueber verknuepfte Kind-Objekte (z. B. Gerätestandort des ausgewaehlten Messgeraets) aufzuloesen, bevor auf einen garantierten Default-Datensatz zurueckgegriffen wird.
   3. *Strikter Seed-Schutz:* Sicherstellen, dass der garantierte Default-Datensatz in der Elterntabelle bei jeder Datenbank-Initialisierung (initDatabase) als Anker idempotent vorgehalten wird.
+
+### [2026-10-26] Pillow DDS DXT3/BC2 Alpha-Quantisierungs-Bug & Vektorielle NumPy-Heilung
+- **Problem & Ursache:** In Python-Pillow (`PIL.Image.save(buf, format="DDS", pixel_format="DXT3")`) besitzt der interne C-Encoder (`libImaging/BCnEncode.c` / `encode_bc2_block`) einen schwerwiegenden Quantisierungs-Bug beim Packen der 4-Bit-Explizit-Alpha-Werte (16 4-Bit-Werte in den ersten 8 Bytes jedes 16-Byte-Blocks): Anstatt den 8-Bit-Alphawert (`0..255`) korrekt zu quantisieren (`round(alpha * 15 / 255)` bzw. `(alpha * 15 + 135) >> 8`), maskiert der C-Code fehlerhaft die unteren 4 Bit (`alpha & 0x0F`). Dies führt bei weichen Alpha-Verläufen (wie Randschatten von Menürahmen, Buchseiten, Wasserpflanzen oder Efeuranken) zu einem verheerenden Sägezahn-Effekt: Fast transparente Pixel mit `Alpha = 14` (`0x0E`) oder `15` (`0x0F`) springen plötzlich auf `0xFF` (100 % blickdichtes Schwarz = störende schwarze Striche/Kamm-Muster), während `Alpha = 16` (`0x10`) auf `0` fällt (Löcher im Mesh).
+- **Lösung:** Nachgelagerte, vektorisierte Korrektur der ersten 8 Bytes jedes 16-Byte-Blocks per NumPy:
+  ```python
+  num_blocks_x, num_blocks_y = max(1, width // 4), max(1, height // 4)
+  blocks = alpha_arr.reshape(num_blocks_y, 4, num_blocks_x, 4).transpose(0, 2, 1, 3).reshape(-1, 4, 4)
+  a4 = np.clip((blocks.astype(np.uint16) * 15 + 135) >> 8, 0, 15).astype(np.uint8)
+  b0 = a4[:, :, 0] | (a4[:, :, 1] << 4)
+  b1 = a4[:, :, 2] | (a4[:, :, 3] << 4)
+  alpha_bytes = np.stack([b0, b1], axis=-1).reshape(-1, 8)
+  view = np.frombuffer(raw_dxt3, dtype=np.uint8, offset=0, count=num_blocks_x * num_blocks_y * 16).reshape(-1, 16)
+  view[:, :8] = alpha_bytes
+  ```
+  Dies eliminiert jegliche Kantenartefakte und Löcher vollständig bei maximaler Performance.
+
+
+### [2026-10-27] Funktionslokale statische Zeiger vs. Heap-Allokator-Adresswiederverwendung bei Szenen-Reloads in C++-Engines
+- **Problem & Ursache:** Werden in periodischen Game-Loop-Routinen (`tick()`) Zeiger auf weltabhängige Objekte (`WayPoint*`, `Npc*`, `World*`) funktionslokal als `static` zwischengespeichert, um Lookups abzufedern (`static const WayPoint* s_cachedWp`), drohen bei Szenen- oder Spielstandwechseln fatale Use-After-Free-Abstürze (SIGSEGV): Wird die alte Weltinstanz zerstört und die neue instanziiert, weist der System-Heap-Allokator dem neuen Szenenobjekt häufig exakt dieselbe Speicheradresse wie dem soeben freigegebenen Objekt zu. Eine simple Adressprüfung (`s_cachedWrld != currentWorld`) schlägt dadurch fehl, wodurch der alte, freigegebene Zeiger fälschlicherweise als noch gültig erachtet wird. Sobald auf Member des Objekts (wie `std::string` über `wp->name.data()`) zugegriffen wird, dereferenziert die Engine freigegebenen Speicher.
+- **Lösung:** Statische Objektzeiger in Game-Loops vollständig eliminieren:
+  1. Telemetrie- und Zwischenzustände gehören strikt als Instanz-Member in die zuständige Session-Klasse (`TelemetryState telem`).
+  2. Beim Zerstören oder Neuladen von Szenen (`clearWorld()`) wird die Struktur atomar zurückgesetzt (`telem = {}`) und Shared-Memory-Puffer genullt.
+  3. Suchergebnisse (wie Wegpunktnamen) werden entweder direkt per Wert kopiert oder frame-gedrosselt (z. B. alle $N$ Frames) frisch aus der aktuellen Weltinstanz abgefragt, anstatt rohe Zeiger über Frame-Grenzen hinweg zu halten.

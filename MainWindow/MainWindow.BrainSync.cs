@@ -78,6 +78,22 @@ public sealed partial class MainWindow : Window
             {
                 if (convId.StartsWith("sync-knowledge-", StringComparison.OrdinalIgnoreCase)) return;
 
+                // Ephemere Side-Questions (/btw) erkennen: Laufen in eigener Trajectory, aktualisieren jedoch den Side-Question-Watchdog
+                var (isSideQ, isSideQCompleted) = Services.DatabaseService.CheckSideQuestionTranscript(changedFilePath);
+                if (isSideQ)
+                {
+                    if (isSideQCompleted)
+                    {
+                        LastSideQuestionCompletedUtc = DateTime.UtcNow;
+                        TelemetryLogger.Log($"[BrainSync] Side-question (/btw) '{convId}' completed successfully.");
+                    }
+                    else
+                    {
+                        TelemetryLogger.Log($"[BrainSync] Side-question (/btw) '{convId}' in progress or aborted.");
+                    }
+                    return; // Side-Questions niemals an UI-Tabs binden oder als normale Master-Chats anlegen!
+                }
+
                 // Subagent check done asynchronously on background thread:
                 // Subagenten werden nicht als eigene Tabs/Chats angelegt, aktualisieren aber den Arbeitsstatus ihres Eltern-Tabs!
                 try

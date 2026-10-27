@@ -111,6 +111,12 @@ public sealed partial class MainWindow : Window
     private string _longPressTarget = "deep-think";
     private DateTime _sendBtnPointerDownTime = DateTime.MinValue;
     private DateTime _lastPromptSendTime = DateTime.MinValue;
+    private static long _lastSideQuestionCompletedTicks = 0;
+    internal static DateTime LastSideQuestionCompletedUtc
+    {
+        get => new DateTime(Interlocked.Read(ref _lastSideQuestionCompletedTicks), DateTimeKind.Utc);
+        set => Interlocked.Exchange(ref _lastSideQuestionCompletedTicks, value.Ticks);
+    }
     private DispatcherTimer? _deepThinkBtnLongPressTimer;
     private bool _isDeepThinkBtnLongPressHandled = false;
     /// <summary>
@@ -1071,6 +1077,8 @@ public sealed partial class MainWindow : Window
         string promptSnippet = displaySource.Length <= 50 ? displaySource : displaySource.Substring(0, 50) + "...";
         promptSnippet = promptSnippet.Replace("\r", " ").Replace("\n", " ");
         bool isSlashCommand = displaySource.TrimStart().StartsWith("/");
+        bool isSideQuestion = displaySource.TrimStart().StartsWith("/btw", StringComparison.OrdinalIgnoreCase);
+        DateTime promptDispatchedUtc = DateTime.UtcNow;
 
         try
         {
@@ -1088,6 +1096,13 @@ public sealed partial class MainWindow : Window
                     return;
                 }
 
+                // Bei Side-Questions (/btw): Prüfen, ob die ephemere Nebenfrage erfolgreich beantwortet wurde
+                if (isSideQuestion && LastSideQuestionCompletedUtc >= promptDispatchedUtc.AddMilliseconds(-500))
+                {
+                    TelemetryLogger.Log($"[PromptDeliveryCheck] OK: Side-question '/btw' for session {session.ConversationId ?? "unbound"} confirmed completed after {sw.ElapsedMilliseconds}ms.");
+                    return;
+                }
+
                 string? convId = session.ConversationId;
                 if (!string.IsNullOrEmpty(convId))
                 {
@@ -1102,16 +1117,23 @@ public sealed partial class MainWindow : Window
 
                     // Echter SQLite-Engine-Beweis: Hat der agy-Prozess mit der Bearbeitung begonnen?
                     // NIEMALS das UI-Flag session.IsWorking prüfen, da dieses beim Absenden vom UI-Thread lokal gesetzt wird!
+                    // WICHTIG: Wenn die Session vor dem Senden bereits busy war (wasSessionBusyBeforeSend == true),
+                    // ist nativeWorking.IsWorking bereits true vom VORHERIGEN Prompt! In diesem Fall darf IsWorking
+                    // nur dann als OK gewertet werden, wenn tatsächlich ein neuer Schrittindex gestartet wurde
+                    // (hasNewMaxStep oder hasNewEngineStep)!
+                    // Side-Questions (/btw) laufen zudem in einer separaten Trajectory und dürfen hier nicht über convId als OK markiert werden.
                     var nativeWorking = Services.DatabaseService.GetNativeConversationWorkingState(convId);
-                    if (nativeWorking.Evaluated && nativeWorking.IsWorking)
+                    bool hasNewMaxStep = baseMaxIdx >= 0 ? latestMaxStep > baseMaxIdx : latestMaxStep >= 0;
+                    bool hasNewEngineStep = nativeWorking.Evaluated && (baseMaxIdx >= 0 ? nativeWorking.CompletedStepIdx > baseMaxIdx : nativeWorking.CompletedStepIdx >= 0);
+
+                    if (!isSideQuestion && nativeWorking.Evaluated && nativeWorking.IsWorking && (!wasSessionBusyBeforeSend || hasNewMaxStep || hasNewEngineStep))
                     {
                         string retryNote = recoveryStage > 0 ? $" (after recovery stage {recoveryStage})" : "";
                         TelemetryLogger.Log($"[PromptDeliveryCheck] OK{retryNote}: Engine started working in SQLite ({nativeWorking.Details}) for prompt '{promptSnippet}' after {sw.ElapsedMilliseconds}ms.");
                         return;
                     }
 
-                    bool hasNewMaxStep = baseMaxIdx >= 0 ? latestMaxStep > baseMaxIdx : latestMaxStep >= 0;
-                    if (hasNewMaxStep && !wasSessionBusyBeforeSend)
+                    if (!isSideQuestion && hasNewMaxStep && !wasSessionBusyBeforeSend)
                     {
                         string retryNote = recoveryStage > 0 ? $" (after recovery stage {recoveryStage})" : "";
                         TelemetryLogger.Log($"[PromptDeliveryCheck] OK{retryNote}: New step {latestMaxStep} detected in {convId}.db for prompt '{promptSnippet}' after {sw.ElapsedMilliseconds}ms.");
@@ -1131,7 +1153,7 @@ public sealed partial class MainWindow : Window
                         engineRunning = nw.Evaluated && nw.IsWorking;
                     }
 
-                    if (!engineRunning && !wasSessionBusyBeforeSend)
+                    if (!engineRunning && !wasSessionBusyBeforeSend && !isSideQuestion)
                     {
                         var curPty = targetControl.ConPTYTerm;
                         bool isPromptEmpty = Helpers.TerminalBufferManager.IsTerminalIdlePromptEmpty(curPty);
@@ -1139,9 +1161,6 @@ public sealed partial class MainWindow : Window
 
                         if (isPromptEmpty && !string.IsNullOrWhiteSpace(dispatchedPayloadText))
                         {
-                            // Forensisch bewiesene Hauptursache (14:05:17): Der initiale Bracketed-Paste-Block
-                            // wurde von ConPTY/BubbleTea komplett verschluckt, sodass '>' leer blieb und reine
-                            // '\r'-Impulse ins Leere liefen. Daher vollständigen Bracketed-Paste-Block neu senden!
                             session.LastPromptDispatchedUtc = DateTime.UtcNow;
                             TelemetryLogger.Log($"[PromptDeliveryCheck] Recovery Stage {recoveryStage} ({sw.ElapsedMilliseconds}ms): '>' prompt is empty; re-dispatching full Bracketed Paste ({dispatchedPayloadText.Length} chars) for '{promptSnippet}'.");
                             await DispatchBracketedPasteWithSubmitGuaranteeAsync(session, targetControl, dispatchedPayloadText, isVoicePending: false);
@@ -1149,7 +1168,7 @@ public sealed partial class MainWindow : Window
                         else if (isAtIdle || recoveryStage >= 2)
                         {
                             curPty.WriteToTerm("\r");
-                            TelemetryLogger.Log($"[PromptDeliveryCheck] Recovery Stage {recoveryStage} ({sw.ElapsedMilliseconds}ms): Dispatched recovery \\r impulse (atIdle={isAtIdle}, promptEmpty={isPromptEmpty}) for '{promptSnippet}'.");
+                            TelemetryLogger.Log($"[PromptDeliveryCheck] Recovery Stage {recoveryStage} ({sw.ElapsedMilliseconds}ms): Dispatched recovery \r impulse (atIdle={isAtIdle}, promptEmpty={isPromptEmpty}) for '{promptSnippet}'.");
                         }
                     }
                 }
@@ -1158,7 +1177,7 @@ public sealed partial class MainWindow : Window
             var pty = targetControl.ConPTYTerm;
             bool terminalAtIdle = pty != null && Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(pty);
 
-            if (wasSessionBusyBeforeSend && !terminalAtIdle)
+            if (wasSessionBusyBeforeSend && !isSideQuestion && !terminalAtIdle)
             {
                 string busyConvId = string.IsNullOrEmpty(session.ConversationId) ? "unbound" : session.ConversationId;
                 TelemetryLogger.Log($"[PromptDeliveryCheck] QUEUED: Prompt '{promptSnippet}' ({displaySource.Length} chars) dispatched while session {busyConvId}.db was busy (atIdle=False); held in native CLI queue.");
@@ -1173,26 +1192,36 @@ public sealed partial class MainWindow : Window
             string convIdReport = string.IsNullOrEmpty(session.ConversationId) ? "unbound" : session.ConversationId;
 
             TelemetryLogger.Log(
-                $"[PromptDeliveryCheck] FAILED: Prompt '{promptSnippet}' ({displaySource.Length} chars, isSlashCommand={isSlashCommand}, wasBusy={wasSessionBusyBeforeSend}) not confirmed in {convIdReport}.db within 6.5s " +
-                $"(baseUserStep={baseUserStepIdx}, latestUserStep={latestUserStep}, isWorking={session.IsWorking}, atIdle={terminalAtIdle}, voicePhase={voicePhase}).\n" +
-                $"--- TERMINAL SNAPSHOT BEGIN ---\n{cleanSnapshot}\n--- TERMINAL SNAPSHOT END ---");
+                $"[PromptDeliveryCheck] FAILED: Prompt '{promptSnippet}' ({displaySource.Length} chars, isSlashCommand={isSlashCommand}, isSideQuestion={isSideQuestion}, wasBusy={wasSessionBusyBeforeSend}) not confirmed in {convIdReport}.db within 6.5s "
+                + $"(baseUserStep={baseUserStepIdx}, latestUserStep={latestUserStep}, isWorking={session.IsWorking}, atIdle={terminalAtIdle}, voicePhase={voicePhase}).\n"
+                + $"--- TERMINAL SNAPSHOT BEGIN ---\n{cleanSnapshot}\n--- TERMINAL SNAPSHOT END ---");
 
-            if (isSlashCommand || isDirectCommand)
+            if ((isSlashCommand && !isSideQuestion) || isDirectCommand)
             {
                 return;
             }
 
-            if (!wasSessionBusyBeforeSend && (!string.IsNullOrWhiteSpace(rawPrompt) || (stagedAttachmentsBackup != null && stagedAttachmentsBackup.Count > 0)))
+            if ((!wasSessionBusyBeforeSend || isSideQuestion) && (!string.IsNullOrWhiteSpace(rawPrompt) || (stagedAttachmentsBackup != null && stagedAttachmentsBackup.Count > 0)))
             {
                 DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
                 {
                     if (TxtChatInput != null && string.IsNullOrWhiteSpace(TxtChatInput.Text))
                     {
                         RestoreDraftAndAttachmentsIfEmpty(rawPrompt, stagedAttachmentsBackup);
-                        ShowNotice(
-                            "Eingabe wiederhergestellt",
-                            $"Dein Prompt ({rawPrompt.Length:N0} Zeichen) wurde samt Anhängen im Eingabefeld wiederhergestellt, da die CLI keine Bestaetigung gemeldet hat.",
-                            InfoBarSeverity.Warning);
+                        if (isSideQuestion)
+                        {
+                            ShowNotice(
+                                "Side-Question nicht verarbeitet",
+                                "Antigravity CLI unterstützt '/btw' nicht während einer aktiven Tool-Ausführung. Deine Eingabe wurde wiederhergestellt.",
+                                InfoBarSeverity.Warning);
+                        }
+                        else
+                        {
+                            ShowNotice(
+                                "Eingabe wiederhergestellt",
+                                $"Dein Prompt ({rawPrompt.Length:N0} Zeichen) wurde samt Anhängen im Eingabefeld wiederhergestellt, da die CLI keine Bestaetigung gemeldet hat.",
+                                InfoBarSeverity.Warning);
+                        }
                     }
                 });
             }

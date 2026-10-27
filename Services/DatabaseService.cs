@@ -1471,6 +1471,37 @@ public class DatabaseService : IDatabaseService
     }
 
     /// <summary>
+    /// Prüft, ob ein Transkript eine ephemere Side-Question (/btw) ist und ob diese bereits beantwortet wurde.
+    /// Side-Questions beginnen mit '&lt;USER_REQUEST&gt;\nThis is a side question from the user' und erhalten
+    /// bei erfolgreicher Beantwortung als zweiten Schritt einen MODEL-Eintrag mit status DONE.
+    /// </summary>
+    public static (bool IsSideQuestion, bool IsCompleted) CheckSideQuestionTranscript(string transcriptFilePath)
+    {
+        if (string.IsNullOrEmpty(transcriptFilePath) || !File.Exists(transcriptFilePath))
+            return (false, false);
+
+        try
+        {
+            using var fs = new FileStream(transcriptFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var reader = new StreamReader(fs, System.Text.Encoding.UTF8);
+
+            string? line1 = reader.ReadLine();
+            if (line1 == null || !line1.Contains("This is a side question from the user"))
+            {
+                return (false, false);
+            }
+
+            string? line2 = reader.ReadLine();
+            bool completed = line2 != null && line2.Contains("\"source\":\"MODEL\"") && line2.Contains("\"status\":\"DONE\"");
+            return (true, completed);
+        }
+        catch
+        {
+            return (false, false);
+        }
+    }
+
+    /// <summary>
     /// Prüft eine einzelne Session-Datenbank conversations/&lt;id&gt;.db auf aktive Schritte (status 2/8, idx &gt; lastCompletedStepIdx oder laufende Background-Task-Steps mit status 2).
     /// </summary>
     /// <summary>
