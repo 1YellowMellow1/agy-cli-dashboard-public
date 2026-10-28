@@ -33,7 +33,7 @@ public class TerminalTabSession
     public string ProjectPath { get; set; } = string.Empty;
     public bool IsUsed { get; set; } = false;
     public bool HasPromptBeenDispatched { get; set; } = false;
-    public bool IsAutoReflexionEnabled { get; set; } = false;
+    public bool IsAutoReflexionEnabled { get; set; } = true;
     public bool IsDocumentViewActive { get; set; } = false;
     public bool IsWorking { get; set; } = false;
     public bool HasUnreadCompletion { get; set; } = false;
@@ -104,7 +104,7 @@ public class AgyChatSession : INotifyPropertyChanged
     private bool _isSelected = false;
     private bool _isSelectionModeActive = false;
     private bool _isHovered = false;
-    private bool _isAutoReflexionEnabled = false;
+    private bool _isAutoReflexionEnabled = true;
     private bool _isTicketSession = false;
     private string _title = string.Empty;
     private DateTime _lastModified;
@@ -278,7 +278,7 @@ public class ProjectItemModel : INotifyPropertyChanged
             }
         }
     }
-    private bool _isAutoReflexionEnabled = false;
+    private bool _isAutoReflexionEnabled = true;
     public bool IsAutoReflexionEnabled
     {
         get => _isAutoReflexionEnabled;
@@ -333,7 +333,7 @@ public class SavedChatSessionState
     public string ProjectPath { get; set; } = string.Empty;
     public bool IsActive { get; set; } = false;
     public bool IsTicketSession { get; set; } = false;
-    public bool IsAutoReflexionEnabled { get; set; } = false;
+    public bool IsAutoReflexionEnabled { get; set; } = true;
 }
 
 public class UiStatesData

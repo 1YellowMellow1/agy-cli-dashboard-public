@@ -26,11 +26,11 @@ public static class AutoReflectionManager
     private static readonly System.Threading.Lock _templateLock = new();
 
     private const string FallbackPromptTemplate =
-        "[SYSTEM-REFLEXION & QUALITÄTS-GATE]\n" +
-        "Prüfe alle geänderten Dateien anhand der ermittelten Risikostufe:\n" +
+        "[SYSTEM-REFLEXION & WAHRHAFTIGKEITS-AUDIT]\n" +
+        "Prüfe deine Arbeit adaptiv auf Plan-Vollständigkeit und Sycophancy zwingend über 1 neutralen Lese-Subagenten (invoke_subagent, TypeName: 'research', Model: 'flash' / Gemini 3.8 Flash Medium, strikte Beleg-Pflicht Datei:Zeile für Plan vs. git diff ohne eigene Vorab-Selbsteinschätzung, keine Code-Bugsuche):\n" +
         "{{RISK_DIRECTIVE}}\n" +
         "Geänderte Dateien:\n{{MODIFIED_FILES}}\n" +
-        "Stelle sicher, dass der Code warnungs- und fehlerfrei kompiliert, keine Regressionen oder Memory-Leaks einführt und alle Projektregeln einhält.";
+        "Ermittle über den Subagenten 'Aufgabe fertiggestellt zu: <X>% | Sycophancy: <Y>% (Subagent: <Modell>)'. Ohne echten Subagent-Aufruf sind Prozentzahlen verboten! Falls X < 100% oder Y > 0%, formuliere '⚠️  **Handlungsbedarf:**' (zwei Leerzeichen nach dem Emoji) mit direkter 'go'-Nachfrage und setze '🚦 Freigabe-Status: 🔴 'go' erforderlich'.";
 
     /// <summary>
     /// Liest alle Zeilen einer Datei unter Freigabe für parallele Schreibzugriffe (FileShare.ReadWrite),
@@ -134,8 +134,6 @@ public static class AutoReflectionManager
         };
 
         int codeCount = 0;
-        int logicCodeCount = 0;
-        bool hasConcurrencyOrSecurityRisk = false;
         var normalizedTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var f in modifiedFiles)
@@ -148,21 +146,6 @@ public static class AutoReflectionManager
             if (codeExts.Contains(ext))
             {
                 codeCount++;
-                if (!uiMarkupOnlyExts.Contains(ext))
-                {
-                    logicCodeCount++;
-                }
-            }
-
-            if (norm.Contains("/Services/", StringComparison.OrdinalIgnoreCase) ||
-                norm.Contains("/Security/", StringComparison.OrdinalIgnoreCase) ||
-                norm.Contains("/.agents/hooks/", StringComparison.OrdinalIgnoreCase) ||
-                norm.Contains("/.agents/rules/", StringComparison.OrdinalIgnoreCase))
-            {
-                if (codeExts.Contains(ext))
-                {
-                    hasConcurrencyOrSecurityRisk = true;
-                }
             }
         }
 
@@ -226,10 +209,6 @@ public static class AutoReflectionManager
                     try
                     {
                         string content = File.ReadAllText(fullPath);
-                        if (s_concurrencyRiskRegex.IsMatch(content))
-                        {
-                            hasConcurrencyOrSecurityRisk = true;
-                        }
                         if (!matchedInGit.Contains(relOrAbs))
                         {
                             totalChangedLines += content.Split('\n').Length;
@@ -247,20 +226,8 @@ public static class AutoReflectionManager
             totalChangedLines = codeCount * 15;
         }
 
-        // STUFE 4: Großer Umbau (>= 5 Code-Dateien oder > 150 geänderte Zeilen bei mindestens 1 Code-Datei)
-        if (codeCount >= 5 || totalChangedLines > 150)
-        {
-            return $"PFLICHT-CHECK STUFE 4 (Schwarm-Audit): {codeCount} Code-/UI-Datei(en) und ca. {totalChangedLines} geänderte Zeilen erkannt.";
-        }
-
-        // STUFE 3: Mittlere Komplexität, mehrere Logik-Dateien oder Concurrency/Security-Relevanz
-        if (hasConcurrencyOrSecurityRisk || logicCodeCount >= 2 || totalChangedLines > 80)
-        {
-            return $"PFLICHT-CHECK STUFE 3 (Subagenten-Review): {codeCount} Code-/UI-Datei(en) ({totalChangedLines} Zeilen, Concurrency/Kernlogik={hasConcurrencyOrSecurityRisk}).";
-        }
-
-        // STUFE 2: Kleine Code-Änderung oder reine UI/Markup-Änderung bis 80 Zeilen
-        return $"PFLICHT-CHECK STUFE 2 ( Kompakter Selbst-Check + Build ): {codeCount} Code-/UI-Datei(en) mit ca. {totalChangedLines} geänderten Zeilen.";
+        // WAHRHAFTIGKEITS- & PLAN-AUDIT (1 neutraler Subagent, keine Code-Bugsuche/kein Schwarm)
+        return $"WAHRHAFTIGKEITS- & PLAN-AUDIT (1 neutraler Lese-Subagent, TypeName: 'research', Model: 'flash' / Gemini 3.8 Flash Medium): {codeCount} Datei(en) berührt ({totalChangedLines} Zeilen Diff). Übergib nur Plan + git diff (ohne eigene Selbsteinschätzung), verlange Datei:Zeile-Belege pro Planpunkt und gib 'Aufgabe fertiggestellt zu: <X>% | Sycophancy: <Y>% (Subagent: <Modell>)' aus. Falls X < 100% oder Y > 0%, zwingend '⚠️  **Handlungsbedarf:**' (zwei Leerzeichen nach dem Emoji) mit 'go'-Nachfrage und 🔴 'go' erforderlich setzen.";
     }
 
     private static string RunGitCommandSafe(string arguments, string workingDirectory, int timeoutMs = 500)
@@ -971,7 +938,7 @@ public static class AutoReflectionManager
                     File.GetLastWriteTimeUtc(repoScriptPath) > File.GetLastWriteTimeUtc(GlobalHookScriptPath))
                 {
                     string scriptContent = File.ReadAllText(repoScriptPath, Encoding.UTF8);
-                    File.WriteAllText(GlobalHookScriptPath, scriptContent, s_utf8WithoutBom);
+                    File.WriteAllText(GlobalHookScriptPath, scriptContent, Encoding.UTF8);
                     TelemetryLogger.Log("[AutoReflectionManager] Global hook script updated from repository.");
                 }
             }

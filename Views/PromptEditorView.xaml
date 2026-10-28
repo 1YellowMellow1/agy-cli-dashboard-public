@@ -302,7 +302,7 @@
 
                             <!-- Right Section: Auto-Reflexion + Undo + Action Buttons (Voice, Send, Cancel) -->
                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                <ToggleButton x:Name="TglAutoReflexion" x:FieldModifier="public" Click="TglAutoReflexion_Click" RightTapped="TglAutoReflexion_RightTapped" IsChecked="False" Tag="Auto-Reflexion" AllowFocusOnInteraction="False" Width="32" Height="32" Padding="0" Background="Transparent" BorderBrush="{StaticResource AgyBorderFaint}" BorderThickness="1" CornerRadius="{StaticResource AgyRadiusSm}" ToolTipService.ToolTip="Auto-Reflexion Schutzschild (Aktiviert/deaktiviert die automatische Build-, Syntax- und Qualitätsprüfung nach jedem vom Agenten durchgeführten Prompt)">
+                                <ToggleButton x:Name="TglAutoReflexion" x:FieldModifier="public" Click="TglAutoReflexion_Click" RightTapped="TglAutoReflexion_RightTapped" IsChecked="True" Tag="Auto-Reflexion" AllowFocusOnInteraction="False" Width="32" Height="32" Padding="0" Background="Transparent" BorderBrush="{StaticResource AgyBorderFaint}" BorderThickness="1" CornerRadius="{StaticResource AgyRadiusSm}" ToolTipService.ToolTip="Auto-Reflexion Schutzschild (Aktiviert/deaktiviert die automatische Build-, Syntax- und Qualitätsprüfung nach jedem vom Agenten durchgeführten Prompt)">
                                     <ToggleButton.Resources>
                                         <SolidColorBrush x:Key="ToggleButtonBackgroundChecked" Color="#3B82F6" Opacity="0.2" />
                                         <SolidColorBrush x:Key="ToggleButtonBackgroundCheckedPointerOver" Color="#3B82F6" Opacity="0.3" />

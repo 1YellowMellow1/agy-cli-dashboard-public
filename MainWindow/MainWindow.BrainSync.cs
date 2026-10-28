@@ -95,6 +95,53 @@ public sealed partial class MainWindow : Window
                 }
 
                 // Subagent check done asynchronously on background thread:
+                // Sofortige Subagent-Erkennung ab Zeile 1 der Transkriptdatei
+                var (isSubagent, subagentParentId) = Services.DatabaseService.CheckSubagentTranscript(changedFilePath);
+                if (!isSubagent)
+                {
+                    // Fallback auf SQLite / Protobuf Cache
+                    string? cachedParent = Services.DatabaseService.TryGetParentConversationId(convId);
+                    if (!string.IsNullOrEmpty(cachedParent))
+                    {
+                        isSubagent = true;
+                        subagentParentId = cachedParent;
+                    }
+                }
+
+                if (isSubagent)
+                {
+                    // Self-Healing: Falls versehentlich bereits ein UI-Terminal-Tab an diesen Subagenten gebunden war, sofort lösen!
+                    DispatcherQueue?.TryEnqueue(() =>
+                    {
+                        var wronglyBound = _terminalSessions.FirstOrDefault(t => string.Equals(t.ConversationId, convId, StringComparison.OrdinalIgnoreCase));
+                        if (wronglyBound != null)
+                        {
+                            TelemetryLogger.Log($"[BrainSync] Self-healing: Detaching subagent convId '{convId}' from wrongly bound tab '{wronglyBound.Title}' ({wronglyBound.Id}).");
+                            wronglyBound.ConversationId = null;
+                        }
+                    });
+
+                    if (!string.IsNullOrEmpty(subagentParentId))
+                    {
+                        string rootConvId = Services.DatabaseService.ResolveRootConversationId(subagentParentId);
+                        long subSeq = _conversationEvalSeq.AddOrUpdate(rootConvId, 1, (_, prev) => prev + 1);
+                        var parentNative = Services.DatabaseService.GetNativeConversationWorkingState(rootConvId);
+                        if (parentNative.SchemaError != null)
+                        {
+                            NotifyNativeSchemaWarning(parentNative.SchemaError);
+                        }
+                        if (parentNative.Evaluated)
+                        {
+                            DispatcherQueue?.TryEnqueue(() =>
+                            {
+                                if (_conversationEvalSeq.TryGetValue(rootConvId, out var latestSubSeq) && subSeq < latestSubSeq) return;
+                                SetTerminalWorkingState(rootConvId, parentNative.IsWorking, parentNative.CompletedStepIdx);
+                            });
+                        }
+                    }
+                    TelemetryLogger.Log($"[BrainSync] Subagent transcript change for convId: {convId} (parent: {subagentParentId ?? "unknown"}) forwarded to parent working state.");
+                    return; // Subagenten NIEMALS an Tabs binden und NIEMALS als Master-Chats anlegen!
+                }
                 // Subagenten werden nicht als eigene Tabs/Chats angelegt, aktualisieren aber den Arbeitsstatus ihres Eltern-Tabs!
                 try
                 {
@@ -267,7 +314,8 @@ public sealed partial class MainWindow : Window
 
                         if (!isUnbound && !isOrphanedAfterUndoOrNew) return false;
                         if (string.IsNullOrEmpty(t.ProjectPath)) return false;
-                        if (!(t.IsUsed || t.HasPromptBeenDispatched || t.Id == _activeTerminalId)) return false;
+                        if (isUnbound && !t.HasPromptBeenDispatched) return false;
+                        if (!(t.IsUsed || t.HasPromptBeenDispatched)) return false;
 
                         bool projMatch =
                             string.Equals(Services.DatabaseService.NormalizePath(t.ProjectPath), normChatProjDir, StringComparison.OrdinalIgnoreCase) ||
@@ -289,8 +337,8 @@ public sealed partial class MainWindow : Window
                                           ?? candidateSessions.FirstOrDefault(t => t.HasPromptBeenDispatched && t.Id == _activeTerminalId)
                                           ?? candidateSessions.FirstOrDefault(t => t.HasPromptBeenDispatched)
                                           ?? candidateSessions.FirstOrDefault(t => t.IsUsed && t.Id == _activeTerminalId)
-                                          ?? candidateSessions.FirstOrDefault(t => t.IsUsed)
-                                          ?? candidateSessions.FirstOrDefault(t => t.Id == _activeTerminalId);
+                                          ?? candidateSessions.FirstOrDefault(t => t.IsUsed);
+
 
                     if (unlinkedSession != null)
                     {

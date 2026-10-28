@@ -1,4 +1,4 @@
-﻿using Microsoft.UI;
+using Microsoft.UI;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -434,7 +434,7 @@ public sealed partial class MainWindow : Window
 
         if (reflectionActive)
         {
-            sb.Append(sb.Length > 0 ? "\n\n" : "").Append(Helpers.AutoReflectionManager.BuildAdaptiveReflectionPrompt());
+            sb.Append(sb.Length > 0 ? "\n\n" : "").Append(ReflectionPromptText);
         }
 
         if (projectDocsActive)
@@ -726,19 +726,12 @@ public sealed partial class MainWindow : Window
     }
 }
 
+    private static readonly string ReflectionPromptText =
+        "[Reflektiere deine letzte Arbeit objektiv und selbstkritisch zwingend über einen neutralen Lese-Subagenten (invoke_subagent, TypeName: 'research', Model: 'flash' / Gemini 3.8 Flash Medium, strikte Beleg-Pflicht Datei:Zeile für Plan vs. git diff ohne eigene Vorab-Selbsteinschätzung) auf eventuelle Fehler oder Auslassungen und korrigiere gefundene Probleme sofort (go).]";
+
     private void SendDirectReflection()
     {
-        var activeSession = _terminalSessions.FirstOrDefault(t => t.Id == _activeTerminalId);
-        string? transcriptPath = !string.IsNullOrEmpty(activeSession?.ConversationId)
-            ? ResolveActiveTranscriptPath(activeSession.ConversationId)
-            : null;
-
-        string? modifiedFiles = Helpers.AutoReflectionManager.GetRecentModifiedFiles(
-            transcriptPath,
-            activeSession?.ProjectPath);
-
-        string text = Helpers.AutoReflectionManager.BuildAdaptiveReflectionPrompt(modifiedFiles, activeSession?.ProjectPath);
-        PrepareAndDispatchDirectCommand(text, null, "Reflexion");
+        PrepareAndDispatchDirectCommand(ReflectionPromptText, null, "Reflexion");
     }
 
     private static readonly string DeepThinkPromptText =
@@ -1165,7 +1158,7 @@ public sealed partial class MainWindow : Window
                             TelemetryLogger.Log($"[PromptDeliveryCheck] Recovery Stage {recoveryStage} ({sw.ElapsedMilliseconds}ms): '>' prompt is empty; re-dispatching full Bracketed Paste ({dispatchedPayloadText.Length} chars) for '{promptSnippet}'.");
                             await DispatchBracketedPasteWithSubmitGuaranteeAsync(session, targetControl, dispatchedPayloadText, isVoicePending: false);
                         }
-                        else if (isAtIdle || recoveryStage >= 2)
+                        else if (isAtIdle && !isPromptEmpty)
                         {
                             curPty.WriteToTerm("\r");
                             TelemetryLogger.Log($"[PromptDeliveryCheck] Recovery Stage {recoveryStage} ({sw.ElapsedMilliseconds}ms): Dispatched recovery \r impulse (atIdle={isAtIdle}, promptEmpty={isPromptEmpty}) for '{promptSnippet}'.");
@@ -1177,10 +1170,19 @@ public sealed partial class MainWindow : Window
             var pty = targetControl.ConPTYTerm;
             bool terminalAtIdle = pty != null && Helpers.TerminalBufferManager.IsTerminalAtIdlePrompt(pty);
 
-            if (wasSessionBusyBeforeSend && !isSideQuestion && !terminalAtIdle)
+            // Wenn das Terminal NICHT am Idle-Prompt wartet (also aktiv arbeitet, streamt oder rendert),
+            // hat die CLI den Prompt definitiv übernommen und verarbeitet ihn! Keinesfalls abbrechen oder wiederherstellen.
+            if (!terminalAtIdle && !isSideQuestion)
+            {
+                string runConvId = string.IsNullOrEmpty(session.ConversationId) ? "unbound" : session.ConversationId;
+                TelemetryLogger.Log($"[PromptDeliveryCheck] OK: Terminal is actively processing prompt '{promptSnippet}' ({displaySource.Length} chars) in session {runConvId} (atIdle=False, isWorking={session.IsWorking}).");
+                return;
+            }
+
+            if (wasSessionBusyBeforeSend && !isSideQuestion)
             {
                 string busyConvId = string.IsNullOrEmpty(session.ConversationId) ? "unbound" : session.ConversationId;
-                TelemetryLogger.Log($"[PromptDeliveryCheck] QUEUED: Prompt '{promptSnippet}' ({displaySource.Length} chars) dispatched while session {busyConvId}.db was busy (atIdle=False); held in native CLI queue.");
+                TelemetryLogger.Log($"[PromptDeliveryCheck] QUEUED: Prompt '{promptSnippet}' ({displaySource.Length} chars) dispatched while session {busyConvId}.db was busy; held in native CLI queue.");
                 return;
             }
 
@@ -2666,7 +2668,7 @@ public sealed partial class MainWindow : Window
             if (_isDeepThinkEnabled) sbPrompt.Append(" ").Append(DeepThinkPromptText);
             if (_isSubagentModeEnabled) sbPrompt.Append(" [Nutze maximal viele Subagents für diese Aufgabe...]");
             if (_isWebResearchEnabled) sbPrompt.Append(" [Recherchiere zu diesem Thema im Internet...]");
-            if (_isReflectionModeEnabled) sbPrompt.Append(" [Prüfe deine letzte Arbeit adaptiv nach Risiko und Aufwand...]");
+            if (_isReflectionModeEnabled) sbPrompt.Append(" ").Append(ReflectionPromptText);
             if (_isProjectDocsEnabled) sbPrompt.Append(" [Nutze für diese Aufgabe dein Projektwissen...]");
             if (_isGlobalErrorCheckEnabled) sbPrompt.Append(" [Überprüfe, ob der Fehler auch noch woanders im Projekt auftritt.]");
             if (_isE2ETestModeEnabled) sbPrompt.Append(" ").Append(E2ETestPromptText);

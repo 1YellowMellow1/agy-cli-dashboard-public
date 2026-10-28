@@ -385,3 +385,17 @@ ew ClipboardEvent('paste', { clipboardData: dataTransfer }) mit File in DataTran
   3. **High-Work Burst-Toleranz**:
      - Solange ein positives Polster (`BufferDelta >= +5%`) besteht und der aktuelle Sprint das Polster nicht in < 2,5 Stunden aufzehren würde, wird die High-Work-Phase voll toleriert (`AlertLevel = Normal`, transparente Infoanzeige).
      - Alarme (Warnung / Kritisch) schlagen erst dann an, wenn die Session-Rate das Polster tatsächlich auffrisst, wenn ein Zyklus-Defizit vorliegt (`BufferDelta < 0`) oder wenn das Restbudget absolute Sicherheitsgrenzen (< 15%) unterschreitet.
+
+
+### Anti-Pattern verschachtelter ScrollViewer um RichEditBox & Beseitigung von Selektions-Ruckeln
+
+- **Problem**: Beim Drag-Markieren von Text in einer WinUI 3 `RichEditBox` ruckelt und stottert die Selektion massiv, besonders in längeren Texten oder Dokumenten (z. B. Chatverläufen, Logs oder Artikeln mit mehreren tausend Zeilen). Die Mausbewegung fühlt sich verzögert an und Bildraten brechen ein.
+- **Ursache**:
+  1. *Unbeschränkte Layout-Höhe*: Wird eine `RichEditBox` innerhalb eines äußeren `ScrollViewer` platziert, übergibt der äußere ScrollViewer im Measure-Pass `availableSize.Height = double.PositiveInfinity`. Die `RichEditBox` wächst physisch auf die volle Höhe des gesamten Textinhalts (z. B. 50.000 bis 100.000 Pixel).
+  2. *DirectComposition Kachel-Invalidierung*: Da `RichEditBox` bei unbegrenzter Höhe keine Viewport-Virtualisierung durchführen kann, muss DirectComposition bei jeder noch so kleinen Selektionsänderung gigantische Grafikflächen neu berechnen, dirty-tracken und Kacheln tauschen.
+  3. *Pointer-Capture-Konflikt*: Versucht man das durch unbeschränkte Höhe verloren gegangene Edge-Autoscrolling durch eigene `PointerPressed`/`PointerMoved`-Handler mit `CapturePointer` und zyklischen Timern (`GetRangeFromPoint`) nachzubauen, entzieht man dem internen nativen DirectWrite-TextPresenter die Maushoheit. Die Ereignisweiterleitung kollidiert mit dem XAML-Routing.
+- **Lösung**:
+  1. *Entschachtelung & Viewport-Begrenzung*: Entfernen des äußeren `ScrollViewer`. Die `RichEditBox` wird direkt in ein Container-Panel (z. B. `Grid` mit `VerticalAlignment="Stretch"`) eingebettet, sodass ihre physische Höhe exakt auf den sichtbaren Bildschirmbereich (~700–1000 px) begrenzt ist.
+  2. *Natives internes Scrolling*: `RichEditBox` besitzt einen eigenen, voll integrierten ScrollViewer. Mit `ScrollViewer.SetVerticalScrollBarVisibility(richEditBox, ScrollBarVisibility.Hidden)` bleibt die Scrollleiste bei Bedarf unsichtbar, während Mausrad-, Trackpad-, Touch- und Keyboard-Scrolling zu 100 % erhalten bleiben.
+  3. *Natives DirectWrite Edge-Scrolling*: Kein manuelles `CapturePointer` auf der `RichEditBox` für normale Selektionen aufrufen. Sobald die `RichEditBox` eine feste Viewport-Höhe hat, scrollt ihr nativer Textkern beim Drag-Markieren über die oberen/unteren Ränder vollautomatisch und mit voller Display-Bildwiederholrate (120/144 Hz).
+  4. *Pixelgenaues ScrollIntoView*: `range.ScrollIntoView(PointOptions.Start)` funktioniert bei einer Viewport-gebundenen `RichEditBox` nativ und fehlerfrei, ohne manuelle Pixel-Offset-Berechnungen.

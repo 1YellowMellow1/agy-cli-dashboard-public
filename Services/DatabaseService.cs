@@ -28,6 +28,7 @@ public class DatabaseService : IDatabaseService
         public string? FallbackTitle { get; set; }
         public int StepCount { get; set; }
         public DateTime? CreatedAtUtc { get; set; }
+        public DateTime? FirstUserInputUtc { get; set; }
     }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, TranscriptCacheItem> _transcriptCache = new(StringComparer.OrdinalIgnoreCase);
@@ -81,7 +82,8 @@ public class DatabaseService : IDatabaseService
                         LastWriteTicks = kvp.Value.LastWriteTicks,
                         StepCount = kvp.Value.StepCount,
                         FallbackTitle = kvp.Value.FallbackTitle,
-                        CreatedAtUtc = kvp.Value.CreatedAtUtc
+                        CreatedAtUtc = kvp.Value.CreatedAtUtc,
+                        FirstUserInputUtc = kvp.Value.FirstUserInputUtc
                     };
                 }
                 string json = JsonSerializer.Serialize(dict);
@@ -1075,11 +1077,12 @@ public class DatabaseService : IDatabaseService
         if (!string.IsNullOrEmpty(convId) && _transcriptCache.TryGetValue(convId, out var cached) && cached.LastWriteTicks == writeTicks && !string.IsNullOrWhiteSpace(cached.FallbackTitle))
         {
             DateTime lastInput = new DateTime(cached.LastWriteTicks, DateTimeKind.Utc);
-            return (cached.FallbackTitle, cached.CreatedAtUtc, lastInput);
+            return (cached.FallbackTitle, cached.FirstUserInputUtc, lastInput);
         }
 
         string? foundTitle = null;
         DateTime? foundCreatedAtUtc = null;
+        DateTime? firstUserInputUtc = null;
         DateTime? lastInputUtc = null;
         int lineCount = 0;
 
@@ -1105,6 +1108,10 @@ public class DatabaseService : IDatabaseService
                         {
                             if (DateTimeOffset.TryParse(catProp.GetString(), out var dto))
                             {
+                                if (firstUserInputUtc == null)
+                                {
+                                    firstUserInputUtc = dto.UtcDateTime;
+                                }
                                 if (foundCreatedAtUtc == null)
                                 {
                                     foundCreatedAtUtc = dto.UtcDateTime;
@@ -1119,7 +1126,7 @@ public class DatabaseService : IDatabaseService
                             string clean;
                             if (rawContent.Contains("[AUTONOMER GOOGLE-CHAT-MODUS") || rawContent.Contains("[EXECUTIVE CO-PILOT MODUS") || rawContent.Contains("AKTIVES TICKET [") || rawContent.Contains("programme\\chat.ps1"))
                             {
-                                DateTime dt = foundCreatedAtUtc?.ToLocalTime() ?? DateTime.Now;
+                                DateTime dt = (firstUserInputUtc ?? foundCreatedAtUtc)?.ToLocalTime() ?? DateTime.Now;
                                 foundTitle = $"Google Chat ({dt:dd.MM.yyyy, HH:mm})";
                                 clean = "";
                             }
@@ -1162,6 +1169,7 @@ public class DatabaseService : IDatabaseService
             var entry = _transcriptCache.GetOrAdd(convId, _ => new TranscriptCacheItem());
             if (!string.IsNullOrWhiteSpace(foundTitle)) entry.FallbackTitle = foundTitle;
             if (foundCreatedAtUtc != null) entry.CreatedAtUtc = foundCreatedAtUtc;
+            entry.FirstUserInputUtc = firstUserInputUtc;
             if (lineCount > 0) entry.StepCount = lineCount;
             entry.LastWriteTicks = writeTicks;
             if (saveImmediately)
@@ -1170,7 +1178,7 @@ public class DatabaseService : IDatabaseService
             }
         }
 
-        return (foundTitle, foundCreatedAtUtc, lastInputUtc);
+        return (foundTitle, firstUserInputUtc, lastInputUtc);
     }
 
     public static string? ExtractFallbackTitleFromTranscript(string transcriptFilePath, bool saveImmediately = true)
@@ -1498,6 +1506,75 @@ public class DatabaseService : IDatabaseService
         catch
         {
             return (false, false);
+        }
+    }
+
+    private static readonly Regex SubagentSenderRegex = new(@"(?:sender|conversationId|conversation_id)[`'\""]?\s*[:=]\s*[`'\""]?([a-f0-9\-]{36})", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// Prüft, ob ein Transkript von einem autonomen Hintergrund-Subagenten stammt.
+    /// Subagenten beginnen mit einem SYSTEM_MESSAGE-Schritt, der die Aufforderung samt 'sender=&lt;parentId&gt;' enthält.
+    /// Erkennt Subagenten in Mikrosekunden ab der ersten Zeile auf der Festplatte, noch bevor conversation_summaries.db
+    /// oder Protobuf aktualisiert wurden, und cached die Eltern-Kind-Beziehung.
+    /// </summary>
+    public static (bool IsSubagent, string? ParentId) CheckSubagentTranscript(string transcriptFilePath)
+    {
+        if (string.IsNullOrEmpty(transcriptFilePath) || !File.Exists(transcriptFilePath))
+            return (false, null);
+
+        try
+        {
+            string convId = string.Empty;
+            var parts = transcriptFilePath.Replace('/', '\\').Split('\\');
+            for (int i = parts.Length - 2; i >= 0; i--)
+            {
+                if (parts[i].Equals("brain", StringComparison.OrdinalIgnoreCase) && i + 1 < parts.Length)
+                {
+                    convId = parts[i + 1];
+                    break;
+                }
+            }
+
+            if (!string.IsNullOrEmpty(convId) && _parentConversationIdCache.TryGetValue(convId, out var cachedParent))
+            {
+                if (!string.IsNullOrEmpty(cachedParent))
+                {
+                    return (true, cachedParent);
+                }
+            }
+
+            using var fs = new FileStream(transcriptFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var reader = new StreamReader(fs, System.Text.Encoding.UTF8);
+
+            string? line1 = reader.ReadLine();
+            if (line1 == null)
+                return (false, null);
+
+            if (line1.Contains("\"type\":\"SYSTEM_MESSAGE\"") || line1.Contains("\"source\":\"SYSTEM\""))
+            {
+                if (line1.Contains("<SYSTEM_MESSAGE>") || line1.Contains("sender="))
+                {
+                    string? parentId = null;
+                    var match = SubagentSenderRegex.Match(line1);
+                    if (match.Success)
+                    {
+                        parentId = match.Groups[1].Value;
+                    }
+
+                    if (!string.IsNullOrEmpty(convId) && !string.IsNullOrEmpty(parentId))
+                    {
+                        _parentConversationIdCache[convId] = parentId;
+                    }
+
+                    return (true, parentId);
+                }
+            }
+
+            return (false, null);
+        }
+        catch
+        {
+            return (false, null);
         }
     }
 
