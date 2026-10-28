@@ -588,3 +588,11 @@
   1. Telemetrie- und Zwischenzustände gehören strikt als Instanz-Member in die zuständige Session-Klasse (`TelemetryState telem`).
   2. Beim Zerstören oder Neuladen von Szenen (`clearWorld()`) wird die Struktur atomar zurückgesetzt (`telem = {}`) und Shared-Memory-Puffer genullt.
   3. Suchergebnisse (wie Wegpunktnamen) werden entweder direkt per Wert kopiert oder frame-gedrosselt (z. B. alle $N$ Frames) frisch aus der aktuellen Weltinstanz abgefragt, anstatt rohe Zeiger über Frame-Grenzen hinweg zu halten.
+
+## WhatsApp Web: Chat-Export & Datumsbereich via CDP Automation
+- WhatsApp Web bietet im 3-Punkte-Menü des Chat-Headers die native Funktion `Chat exportieren`.
+- Zeitraum-Filter: Radio `date-range-custom` („Selbstdefinierter Zeitraum“) aktiviert zwei Datumsfelder `input[type="date"]` („Vom“ und „Bis“).
+- React-Automation: Vor dem Setzen der Werte muss das Label des Custom-Radios geklickt werden. Date-Inputs erfordern den nativen Prototyp-Setter (`Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set`), gefolgt von `input`- und `change`-Events, damit der Export-Button freigeschaltet wird.
+- Das exportierte ZIP (`chat.txt`, `chat.md`) enthält den lückenlosen Textverlauf im Format `[MM/DD/YY, HH:mm:ss AM/PM] Name: Text`.
+- **Batch-Extraktion von Sprachnachrichten aus `CacheStorage` (`lru-media-array-buffer-cache`):** Entschlüsselte Sprachnachrichten (`m.type === 'ptt'`, `mediaStage === 'RESOLVED'`) liegen in WhatsApp Web im Browser-`CacheStorage` unter `'https://_media_cache_v2_.whatsapp.com/lru-media-array-buffer-cache_' + encodeURIComponent(m.mediaData.__x_filehash)` und können über die React-Fiber-Collection (`chat.collection.getModelsArray()`) direkt als `ArrayBuffer` / Base64 ausgelesen werden.
+- **`faster_whisper` mit neueren PyAV (`av`) Versionen:** Wirft `faster_whisper.audio.decode_audio` den Fehler `TypeError: open() got an unexpected keyword argument 'metadata_errors'`, behebt ein leichter Wrapper um `faster_whisper.audio.av.open` mit `kwargs.pop('metadata_errors', None)` die Inkompatibilität sofort.

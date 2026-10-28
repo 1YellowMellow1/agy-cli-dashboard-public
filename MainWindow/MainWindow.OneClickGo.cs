@@ -131,7 +131,7 @@ public sealed partial class MainWindow : Window
             {
                 if (quota.BurnOpportunity?.IsActive == true)
                 {
-                    quotaContext = $"\n⚡ Kontingent-Turbo: Reset in {Services.AgyQuotaService.FormatTimeSpanHuman(quota.BurnOpportunity.TimeToReset)} · Volle Rechenleistung freigegeben";
+                    quotaContext = $"\n⚡ 7d-Wochen-Endspurt: Wochen-Reset in {Services.AgyQuotaService.FormatTimeSpanHuman(quota.BurnOpportunity.TimeToReset)} · Volle Rechenleistung freigegeben";
                 }
                 else if (quota.BurnRateAnalysis?.OverallAlertLevel is Services.QuotaAlertLevel.Warning or Services.QuotaAlertLevel.Critical)
                 {

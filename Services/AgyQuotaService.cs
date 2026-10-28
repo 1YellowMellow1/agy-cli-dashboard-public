@@ -913,64 +913,18 @@ public sealed class AgyQuotaService
         double p5 = fiveHour?.CurrentPercent ?? (result.Gemini5h?.RemainingPercent ?? 0.0);
         double pw = weekly?.CurrentPercent ?? (result.GeminiWeekly?.RemainingPercent ?? 100.0);
 
-        // Safety Gate: Weekly quota must be safe from collision / exhaustion
+        // Safety Gate: Weekly and 5h quota must not be in warning/critical state or throttled
         double wBuf = weekly?.BudgetBufferPercent ?? 0.0;
         bool weeklyAlert = weekly?.AlertLevel is QuotaAlertLevel.Warning or QuotaAlertLevel.Critical;
-        if (weeklyAlert || pw < 40.0 || wBuf < 0.0)
+        bool fiveHourAlert = fiveHour?.AlertLevel is QuotaAlertLevel.Warning or QuotaAlertLevel.Critical;
+        if (weeklyAlert || fiveHourAlert || pw < 15.0 || wBuf < 0.0 || p5 < 25.0)
         {
             return null;
         }
 
-        // Geschätzte Kosten des verbleibenden 5h-Kontingents auf das Wochenlimit prüfen
-        double weeklyCostRatio = EstimateWeeklyTo5hRatio(history);
-        double estimatedWeeklyCost = p5 * weeklyCostRatio;
-        if (wBuf - estimatedWeeklyCost < -3.0)
-        {
-            return null;
-        }
-
-        // 1. Check 5h-Window Burn Opportunity
-        TimeSpan? t5 = fiveHour?.TimeToReset;
-        if (!t5.HasValue && result.Gemini5h?.ResetTimeUtc.HasValue == true)
-        {
-            var diff = result.Gemini5h.ResetTimeUtc.Value - DateTimeOffset.UtcNow;
-            if (diff > TimeSpan.Zero) t5 = diff;
-        }
-
-        if (t5.HasValue && t5.Value > TimeSpan.Zero)
-        {
-            var rem = t5.Value;
-            double buf5 = fiveHour?.BudgetBufferPercent ?? (p5 - (rem.TotalMinutes / 300.0 * 100.0));
-
-            // Conditions for 5h-burn:
-            // - Imminent reset (<= 60 mins) with large surplus (buf >= +35% or p5 >= 70%)
-            // - Or <= 45 mins with p5 >= 55%
-            // - Or <= 25 mins with p5 >= 40%
-            bool is5hBurn = (rem <= TimeSpan.FromMinutes(60) && (buf5 >= 35.0 || p5 >= 70.0))
-                         || (rem <= TimeSpan.FromMinutes(45) && p5 >= 55.0)
-                         || (rem <= TimeSpan.FromMinutes(25) && p5 >= 40.0);
-
-            if (is5hBurn)
-            {
-                string tStr = FormatTimeSpanHuman(rem);
-                double surplus = buf5 > 0 ? buf5 : Math.Max(0.0, p5 - (rem.TotalMinutes / 300.0 * 100.0));
-                string wBufSign = wBuf >= 0 ? "+" : "";
-                return new QuotaBurnOpportunity
-                {
-                    IsActive = true,
-                    TriggerBucketDisplayName = "5-Stunden-Limit",
-                    RemainingPercent = p5,
-                    TimeToReset = rem,
-                    SurplusPercent = surplus,
-                    Headline = $"⚡ 5h-Reset in {tStr} bei {p5:0.0}% Rest!",
-                    Details = $"5-Stunden-Reset steht kurz bevor ({tStr}). Woche: {pw:0.0}% (Polster: {wBufSign}{wBuf:0.0}%, max. 5h-Wochenlast: ~{estimatedWeeklyCost:0.0}%).",
-                    Recommendation = "Guter Zeitpunkt für rechenintensive Tasks oder Deep Think (5h-Fenster verfällt beim Reset; Wochen-Polster bleibt gewahrt).",
-                    BadgeGlyph = "⚡"
-                };
-            }
-        }
-
-        // 2. Check Weekly-Window Endspurt
+        // AUSSCHLIESSLICH 7-Tage-Wochen-Endspurt ("Use it or lose it"):
+        // Das 5-Stunden-Fenster ist ein reines Burst-Limit (Drossel) und darf NIEMALS einen Kontingent-Turbo
+        // auslösen, da jeder dort verbrauchte Token 1:1 vom 7-Tage-Wochenkontingent abgezogen wird.
         TimeSpan? tw = weekly?.TimeToReset;
         if (!tw.HasValue && result.GeminiWeekly?.ResetTimeUtc.HasValue == true)
         {
@@ -981,10 +935,21 @@ public sealed class AgyQuotaService
         if (tw.HasValue && tw.Value > TimeSpan.Zero)
         {
             var remW = tw.Value;
-            double bufW = weekly?.BudgetBufferPercent ?? 0.0;
-            if (remW <= TimeSpan.FromHours(8) && (bufW >= 25.0 || pw >= 45.0))
+            double linearExpectedW = Math.Clamp((remW.TotalHours / 168.0) * 100.0, 0.0, 100.0);
+            double bufW = weekly?.BudgetBufferPercent ?? (pw - linearExpectedW);
+
+            // 7d-Endspurt-Stufen vor dem echten Wochen-Reset:
+            // - Letzte 24h mit massivem Wochen-Überschuss (pw >= 50% und Polster >= +35%)
+            // - Letzte 12h mit deutlichem Wochen-Überschuss (pw >= 30% oder Polster >= +20%)
+            // - Letzte 6h mit spürbarem Restkontingent (pw >= 15% oder Polster >= +10%)
+            bool isWeeklyEndspurt = (remW <= TimeSpan.FromHours(24) && pw >= 50.0 && bufW >= 35.0)
+                                 || (remW <= TimeSpan.FromHours(12) && (pw >= 30.0 || bufW >= 20.0))
+                                 || (remW <= TimeSpan.FromHours(6) && (pw >= 15.0 || bufW >= 10.0));
+
+            if (isWeeklyEndspurt)
             {
                 string tStr = FormatTimeSpanHuman(remW);
+                string bufSign = bufW >= 0 ? "+" : "";
                 return new QuotaBurnOpportunity
                 {
                     IsActive = true,
@@ -992,10 +957,10 @@ public sealed class AgyQuotaService
                     RemainingPercent = pw,
                     TimeToReset = remW,
                     SurplusPercent = bufW > 0 ? bufW : pw,
-                    Headline = $"🚀 WOCHEN-ENDSPURT: Wochen-Reset in {tStr} bei {pw:0.0}% Rest!",
-                    Details = $"Wochenlimit wird in {tStr} erneuert. Verbleibendes Kontingent kann voll ausgeschöpft werden.",
-                    Recommendation = "Große Refactorings, Multi-Agent-Läufe und maximale Inferenz-Tiefe freigegeben!",
-                    BadgeGlyph = "🚀"
+                    Headline = $"🚀 7d-Wochen-Reset in {tStr} bei {pw:0.0}% Rest!",
+                    Details = $"7-Tage-Wochenlimit wird in {tStr} erneuert (Polster: {bufSign}{bufW:0.0}%, 5h-Drosselfenster: {p5:0.0}% frei).",
+                    Recommendation = "Ungenutztes 7d-Wochenkontingent verfällt beim Reset – ideal für große Refactorings, Multi-Agent-Läufe und Deep Think!",
+                    BadgeGlyph = "⚡"
                 };
             }
         }

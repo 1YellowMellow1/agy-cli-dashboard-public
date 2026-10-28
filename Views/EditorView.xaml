@@ -141,8 +141,8 @@
         </Border>
 
         <!-- Document Canvas & Sheet Area -->
-        <ScrollViewer x:Name="EditorScrollViewer" x:FieldModifier="public" Grid.Row="2" Background="{StaticResource AgyTerminalBg}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <Grid x:Name="PnlDocCanvas" HorizontalAlignment="Stretch" Padding="16,12">
+        <Grid x:Name="PnlDocCanvas" x:FieldModifier="public" Grid.Row="2" Background="{StaticResource AgyTerminalBg}" Padding="16,12">
+
                 <!-- Dokumenten-Canvas (Volle Breite im einheitlichen Terminal-Dark-Design) -->
                 <Border x:Name="DocPageSheet" 
                         HorizontalAlignment="Stretch" 
@@ -150,8 +150,8 @@
                         BorderBrush="{StaticResource AgyBorderFaint}" 
                         BorderThickness="1" 
                         CornerRadius="{StaticResource AgyRadiusSm}" 
-                        Padding="20,16" 
-                        MinHeight="600">
+
+                        VerticalAlignment="Stretch">
                     <RichEditBox x:Name="RichFileEditor" 
                                  x:FieldModifier="public" 
                                  AcceptsReturn="True" 
@@ -161,11 +161,11 @@
                                  Foreground="{StaticResource AgyTextPrimary}" 
                                  Background="Transparent" 
                                  BorderThickness="0" 
-                                 Padding="0" 
+                                 Padding="20,16" 
                                  SelectionFlyout="{x:Null}"
                                  IsSpellCheckEnabled="False"
-                                 ScrollViewer.VerticalScrollBarVisibility="Auto" 
-                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" 
+                                 ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollMode="Enabled" 
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollMode="Disabled" 
                                  KeyDown="RichFileEditor_KeyDown">
                         <RichEditBox.Resources>
                             <SolidColorBrush x:Key="TextControlBackground" Color="Transparent" />
@@ -262,6 +262,6 @@
                     </RichEditBox>
                 </Border>
             </Grid>
-        </ScrollViewer>
+
     </Grid>
 </UserControl>

@@ -338,3 +338,15 @@
   - **Strikte Schutzprüfungen**: Vor jedem Lesen von Sub-Blöcken (Wire-Type 2) sicherstellen, dass `shift <= 63`, `subLen <= (ulong)(totalBytes - offset)` und `(int)subLen >= 0` gelten.
   - **Hybrides Lade-Modell**: Schnelle binäre Snapshot-Dateien (`.pb`) für 20x schnellere Erststarts nutzen und historische Datenbestände transparent aus SQLite-Datenbanken nachladen.
 
+
+
+## 45. NuGet Audit Transient Network Warnungen (NU1900) & Automatisierte In-App Rebuild-Skripte
+- **Problem**:
+  1. *Transiente NuGet Audit Fehler (NU1900)*: In .NET 8+ / .NET 10 SDK ist `NuGetAudit` standardmäßig aktiv. Bei temporären Netzwerkausfällen oder Offline-Arbeiten schlägt der Abruf der Schwachstellendatenbank von `api.nuget.org` fehl und erzeugt die Warnung `NU1900`.
+  2. *Blockierende Skripte bei Live-Rebuilds*: Wenn automatisierte Rebuild- und Neustart-Skripte (z. B. für Hot-Reload oder Dogfooding) pauschal auf `warning` matchen und mit `Read-Host` auf Tastatureingaben warten, friert die App-Neustart-Schleife wegen harmloser Warnungen ein, obwohl die Kompilierung mit Exit Code 0 erfolgreich war.
+  3. *Umlaut-Korruption*: Standard-PowerShell-Konsolen erben oft OEM/ANSI-Codepages, wodurch deutsche MSBuild-Ausgaben unleserlich zerschossen werden.
+- **Best Practice**:
+  - **NU1900 Unterdrückung**: In `.csproj` gezielt `<NoWarn>$(NoWarn);NU1900</NoWarn>` hinterlegen, falls Offline-Builds und CI-Pipelines nicht durch Audit-Index-Netzwerk-Timeouts gestört werden sollen.
+  - **Strikte Trennung von Fatalen Fehlern vs. Warnungen**: Im Neustart-Skript darf ein interaktiver Halt (`Read-Host`) NUR bei echtem Scheitern (`$LASTEXITCODE -ne 0` oder fehlende Target-Binary) greifen. Bei erfolgreichem Build (`$LASTEXITCODE -eq 0`) sollte die Anwendung immer vollautomatisch starten (ggf. mit kurzer 1-2s Verzögerung bei Warnungen).
+  - **UTF-8 Console Encodings**: Am Skriptanfang zwingend `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; [Console]::InputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8;` deklarieren.
+  - **Verbosity optimieren**: Für In-App-Builds `-v:m` (Minimal) statt `-v:n` (Normal) nutzen, um internen Target-Spam zu verhindern.

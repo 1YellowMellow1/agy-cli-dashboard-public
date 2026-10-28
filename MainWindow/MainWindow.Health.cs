@@ -715,7 +715,7 @@ public sealed partial class MainWindow : Window
             if (!turnInfo.FirstTokenSeconds.HasValue)
             {
                 double waitSec = turnInfo.LatencySeconds;
-                if (waitSec <= 1.5)
+                if (waitSec <= 2.0)
                 {
                     return (
                         $"Rechnet ({waitSec:0.0}s)",
@@ -723,36 +723,36 @@ public sealed partial class MainWindow : Window
                         HealthGreenBrush
                     );
                 }
-                else if (waitSec <= 3.5)
+                else if (waitSec <= 5.0)
                 {
                     return (
                         $"Rechnet ({waitSec:0.0}s)",
-                        $"KI-Bedingungen: Denkphase / Reasoning\nGoogle-Modell benötigt {waitSec:0.0}s Bedenkzeit.\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
+                        $"KI-Bedingungen: Denkphase / Reasoning\nModell verarbeitet Anfrage (Bedenkzeit: {waitSec:0.0}s).\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
                         HealthGreenBrush
                     );
                 }
-                else if (waitSec <= 8.0)
+                else if (waitSec <= 10.0)
+                {
+                    return (
+                        $"Rechnet ({waitSec:0.0}s)",
+                        $"KI-Bedingungen: Intensive Denkphase / Großer Kontext\nModell verarbeitet Anfrage (Bedenkzeit: {waitSec:0.0}s).\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
+                        HealthGreenBrush
+                    );
+                }
+                else if (waitSec <= 25.0)
                 {
                     return (
                         $"Zäh ({waitSec:0.0}s)",
-                        $"KI-Bedingungen: Zäh / Rush Hour\nGoogle-Inferenz verzögert sich ({waitSec:0.0}s) – Anfrage steht in Warteschlange.\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
+                        $"KI-Bedingungen: Hohe Rechenzeit\nInferenz läuft seit {waitSec:0.0}s (intensives Reasoning oder hohe Auslastung).\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
                         HealthAmberBrush
-                    );
-                }
-                else if (waitSec <= 20.0)
-                {
-                    return (
-                        $"Träge ({waitSec:0.0}s)",
-                        $"KI-Bedingungen: Hohe Wartezeit\nGoogle-Server benötigt {waitSec:0.0}s (Serverauslastung oder intensives Reasoning).\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
-                        HealthOrangeBrush
                     );
                 }
                 else
                 {
                     return (
-                        $"Stau ({waitSec:0.0}s)",
-                        $"KI-Bedingungen: Server-Stau bei Google\nInferenz-Wartezeit übersteigt {waitSec:0.0}s!\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Auf Flash-Modell wechseln.",
-                        HealthRedBrush
+                        $"Verzögert ({waitSec:0.0}s)",
+                        $"KI-Bedingungen: Sehr hohe Inferenz-Wartezeit\nAntwort steht seit {waitSec:0.0}s aus.\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Bei Bedarf Prompt abbrechen oder auf Flash-Modell wechseln.",
+                        HealthOrangeBrush
                     );
                 }
             }
@@ -768,27 +768,31 @@ public sealed partial class MainWindow : Window
                 ? $"\nAktuelle Verteilung: KI-Zeit {turnInfo.TotalModelSeconds:0.0}s{thinkHint} · Tool-Zeit {turnInfo.TotalToolSeconds:0.0}s ({turnInfo.ModelStepCount} Schritte)"
                 : "";
 
-            if (ttft <= 1.2)
+            bool hasHeavyContextOrThinkingRunning = turnInfo.CachedInputTokens > 100_000 || turnInfo.TotalThinkingSeconds >= 3.0;
+            double runningNormalLimit = hasHeavyContextOrThinkingRunning ? 10.0 : 3.0;
+            double runningModerateLimit = hasHeavyContextOrThinkingRunning ? 16.0 : 6.0;
+
+            if (ttft <= 1.5)
             {
                 return (
                     $"Flott ({ttft:0.0}s) · {workflowSec:0}s",
-                    $"KI-Bedingungen: Flott (Kein Server-Stau)\nReine KI-Reaktionszeit (TTFT): {ttft:0.0}s (Google antwortet schnell)\nLaufende Workflow-Dauer: {workflowSec:0}s ({phaseHint}){splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
+                    $"KI-Bedingungen: Flott (Schnelle Antwort)\nReine KI-Reaktionszeit (TTFT): {ttft:0.0}s\nLaufende Workflow-Dauer: {workflowSec:0}s ({phaseHint}){splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
                     HealthGreenBrush
                 );
             }
-            else if (ttft <= 2.5)
+            else if (ttft <= runningNormalLimit)
             {
                 return (
                     $"Gut ({ttft:0.0}s) · {workflowSec:0}s",
-                    $"KI-Bedingungen: Normal\nReine KI-Reaktionszeit (TTFT): {ttft:0.0}s\nLaufende Workflow-Dauer: {workflowSec:0}s ({phaseHint}){splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
+                    $"KI-Bedingungen: Normal\nReine KI-Reaktionszeit (TTFT): {ttft:0.0}s (Reguläre Antwortzeit für Modell/Kontext)\nLaufende Workflow-Dauer: {workflowSec:0}s ({phaseHint}){splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
                     HealthGreenBrush
                 );
             }
-            else if (ttft <= 5.0)
+            else if (ttft <= runningModerateLimit)
             {
                 return (
                     $"Mäßig ({ttft:0.0}s) · {workflowSec:0}s",
-                    $"KI-Bedingungen: Mäßig\nReine KI-Reaktionszeit (TTFT): {ttft:0.0}s (Leichte Google-Warteschlange)\nLaufende Workflow-Dauer: {workflowSec:0}s ({phaseHint}){splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
+                    $"KI-Bedingungen: Mäßig\nReine KI-Reaktionszeit (TTFT): {ttft:0.0}s (Erhöhte Antwortzeit)\nLaufende Workflow-Dauer: {workflowSec:0}s ({phaseHint}){splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
                     HealthAmberBrush
                 );
             }
@@ -796,7 +800,7 @@ public sealed partial class MainWindow : Window
             {
                 return (
                     $"Zäh ({ttft:0.0}s) · {workflowSec:0}s",
-                    $"KI-Bedingungen: Zäh / Rush Hour\nReine KI-Reaktionszeit (TTFT): {ttft:0.0}s (Hohe Google-Serverauslastung)\nLaufende Workflow-Dauer: {workflowSec:0}s ({phaseHint}){splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
+                    $"KI-Bedingungen: Erhöhte Latenz\nReine KI-Reaktionszeit (TTFT): {ttft:0.0}s\nLaufende Workflow-Dauer: {workflowSec:0}s ({phaseHint}){splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}",
                     HealthOrangeBrush
                 );
             }
@@ -861,43 +865,58 @@ public sealed partial class MainWindow : Window
                 double val = ttft.Value;
                 RecordInferenceSample(val, turnInfo.UtcTimestamp, "Chat");
 
-                if (val <= 1.2)
+                // Dynamische Schwelle: Bei großen Kontexten (>100k Tokens) oder intensivem Reasoning (>=3s)
+                // ist eine höhere Grund-TTFT konstruktionsbedingt normal und kein Serverengpass.
+                bool hasHeavyContextOrThinking = turnInfo.CachedInputTokens > 100_000 || turnInfo.TotalThinkingSeconds >= 3.0;
+                double normalLimit = hasHeavyContextOrThinking ? 10.0 : 3.0;
+                double moderateLimit = hasHeavyContextOrThinking ? 16.0 : 6.0;
+                double highLimit = hasHeavyContextOrThinking ? 25.0 : 12.0;
+
+                // Falls ein 1-Stunden-Durchschnitt vorliegt, gleichen wir ab, ob die Latenz im Rahmen des aktuellen Durchschnitts liegt:
+                if (avg1h.HasValue && avg1h.Value > normalLimit)
+                {
+                    normalLimit = Math.Max(normalLimit, avg1h.Value * 1.15);
+                    moderateLimit = Math.Max(moderateLimit, avg1h.Value * 1.6);
+                    highLimit = Math.Max(highLimit, avg1h.Value * 2.5);
+                }
+
+                if (val <= 1.5)
                 {
                     return (
                         $"Flott ({elapsedMs}ms)",
-                        $"KI-Bedingungen: Flott (Chat vor {ageStr})\nReine KI-Reaktionszeit (TTFT): {val:0.0}s (Google antwortet blitzschnell)\nTurn-Gesamtdauer: {totalSec:0.0}s{splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Klicke auf dieses Badge für sofortigen Live-Inferenztest.",
+                        $"KI-Bedingungen: Flott (Chat vor {ageStr})\nReine KI-Reaktionszeit (TTFT): {val:0.0}s (Schnelle Antwort)\nTurn-Gesamtdauer: {totalSec:0.0}s{splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Klicke auf dieses Badge für sofortigen Live-Inferenztest.",
                         HealthGreenBrush
                     );
                 }
-                else if (val <= 2.5)
+                else if (val <= normalLimit)
                 {
                     return (
                         $"Gut ({elapsedMs}ms)",
-                        $"KI-Bedingungen: Normal (Chat vor {ageStr})\nReine KI-Reaktionszeit (TTFT): {val:0.0}s (Normale Serverauslastung)\nTurn-Gesamtdauer: {totalSec:0.0}s{splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Klicke auf dieses Badge für sofortigen Live-Inferenztest.",
+                        $"KI-Bedingungen: Normal (Chat vor {ageStr})\nReine KI-Reaktionszeit (TTFT): {val:0.0}s (Reguläre Antwortzeit für Modell/Kontext)\nTurn-Gesamtdauer: {totalSec:0.0}s{splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Klicke auf dieses Badge für sofortigen Live-Inferenztest.",
                         HealthGreenBrush
                     );
                 }
-                else if (val <= 5.0)
+                else if (val <= moderateLimit)
                 {
                     return (
                         $"Mäßig ({elapsedMs}ms)",
-                        $"KI-Bedingungen: Mäßig (Chat vor {ageStr})\nReine KI-Reaktionszeit (TTFT): {val:0.0}s (Erhöhte Auslastung / Queue)\nTurn-Gesamtdauer: {totalSec:0.0}s{splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Klicke auf dieses Badge für sofortigen Live-Inferenztest.",
+                        $"KI-Bedingungen: Mäßig (Chat vor {ageStr})\nReine KI-Reaktionszeit (TTFT): {val:0.0}s (Erhöhte Antwortzeit)\nTurn-Gesamtdauer: {totalSec:0.0}s{splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Klicke auf dieses Badge für sofortigen Live-Inferenztest.",
                         HealthAmberBrush
                     );
                 }
-                else if (val <= 8.0)
+                else if (val <= highLimit)
                 {
                     return (
                         $"Träge ({elapsedMs}ms)",
-                        $"KI-Bedingungen: Träge / Rush Hour (Chat vor {ageStr})\nReine KI-Reaktionszeit (TTFT): {val:0.0}s (Google-Server stark ausgelastet)\nTurn-Gesamtdauer: {totalSec:0.0}s{splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Bei anhaltender Trägheit Thinking-Budget senken oder Flash-Modell wählen.",
+                        $"KI-Bedingungen: Träge (Chat vor {ageStr})\nReine KI-Reaktionszeit (TTFT): {val:0.0}s (Deutlich erhöhte Antwortzeit)\nTurn-Gesamtdauer: {totalSec:0.0}s{splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Bei anhaltender Trägheit Thinking-Budget senken oder Flash-Modell wählen.",
                         HealthOrangeBrush
                     );
                 }
                 else
                 {
                     return (
-                        $"Stau ({elapsedMs}ms)",
-                        $"KI-Bedingungen: Server-Stau bei Google (Chat vor {ageStr})\nReine KI-Reaktionszeit (TTFT): {val:0.0}s (Anfragen stehen in Warteschlange)\nTurn-Gesamtdauer: {totalSec:0.0}s{splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Klicke auf dieses Badge für sofortigen Live-Inferenztest.",
+                        $"Verzögert ({elapsedMs}ms)",
+                        $"KI-Bedingungen: Hohe Latenz (Chat vor {ageStr})\nReine KI-Reaktionszeit (TTFT): {val:0.0}s (Antwortzeit weicht stark nach oben ab)\nTurn-Gesamtdauer: {totalSec:0.0}s{splitHint}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nTipp: Klicke auf dieses Badge für sofortigen Live-Inferenztest.",
                         HealthRedBrush
                     );
                 }
@@ -935,8 +954,8 @@ public sealed partial class MainWindow : Window
                 }
 
                 return (
-                    $"GPU-Stau ({canaryResult.StatusCode})",
-                    $"KI-Bedingungen: Server überlastet\nLive-Inferenztest fehlgeschlagen: {canaryResult.ErrorMessage}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nWarnung: Inferenz-Cluster antwortet nicht oder ist überlastet!",
+                    $"API-Fehler ({canaryResult.StatusCode})",
+                    $"KI-Bedingungen: API-Fehler (HTTP {canaryResult.StatusCode})\nLive-Inferenztest fehlgeschlagen: {canaryResult.ErrorMessage}\nNetzwerk-Ping: {elapsedMs}ms{trendSnippet}\nWarnung: Inferenz-Endpunkt liefert einen Fehlercode.",
                     HealthRedBrush
                 );
             }
@@ -957,7 +976,7 @@ public sealed partial class MainWindow : Window
             {
                 return (
                     $"Bereit ({elapsedMs}ms)",
-                    $"KI-Bedingungen: Bereit (Canary-Inferenztest)\nInferenz-Reaktionszeit: {sec:0.0}s (Kein GPU-Stau · {elapsedMs}ms Ping)\nStatus: KI-Inferenz antwortet schnell – bereit für Eingaben!{trendSnippet}\nTipp: Klicke auf dieses Badge für erneuten Test.",
+                    $"KI-Bedingungen: Bereit (Canary-Inferenztest)\nInferenz-Reaktionszeit: {sec:0.0}s (Schnelle Inferenz · {elapsedMs}ms Ping)\nStatus: KI-Inferenz antwortet schnell – bereit für Eingaben!{trendSnippet}\nTipp: Klicke auf dieses Badge für erneuten Test.",
                     HealthGreenBrush
                 );
             }
@@ -973,7 +992,7 @@ public sealed partial class MainWindow : Window
             {
                 return (
                     $"Mäßig ({elapsedMs}ms)",
-                    $"KI-Bedingungen: Mäßig (Leichte Inferenz-Queue)\nInferenz-Reaktionszeit: {sec:0.0}s ({elapsedMs}ms Ping)\nStatus: Leichte Verzögerung in der Inferenz-Warteschlange.{trendSnippet}\nTipp: Klicke auf dieses Badge für erneuten Test.",
+                    $"KI-Bedingungen: Mäßig (Canary-Inferenztest)\nInferenz-Reaktionszeit: {sec:0.0}s ({elapsedMs}ms Ping)\nStatus: Leicht erhöhte Antwortzeit.{trendSnippet}\nTipp: Klicke auf dieses Badge für erneuten Test.",
                     HealthAmberBrush
                 );
             }
@@ -981,7 +1000,7 @@ public sealed partial class MainWindow : Window
             {
                 return (
                     $"Träge ({elapsedMs}ms)",
-                    $"KI-Bedingungen: Träge (Inferenz-Stau gemessen)\nInferenz-Reaktionszeit: {sec:0.0}s ({elapsedMs}ms Ping)\nWarnung: Hohe Serverauslastung bei Google!{trendSnippet}\nTipp: Bei Trägheit temporär auf Flash-Modell wechseln.",
+                    $"KI-Bedingungen: Träge (Canary-Inferenztest)\nInferenz-Reaktionszeit: {sec:0.0}s ({elapsedMs}ms Ping)\nErhöhte Latenz beim Live-Test gemessen.{trendSnippet}\nTipp: Bei Trägheit temporär auf Flash-Modell wechseln.",
                     HealthOrangeBrush
                 );
             }
@@ -1947,7 +1966,7 @@ public sealed partial class MainWindow : Window
         if (turbo != null && turbo.IsActive)
         {
             sb.AppendLine();
-            sb.AppendLine("⚡ KONTINGENT-TURBO AKTIV: USE IT OR LOSE IT!");
+            sb.AppendLine("⚡ 7D-WOCHEN-ENDSPURT AKTIV: USE IT OR LOSE IT!");
             sb.AppendLine($"• {turbo.Headline}");
             sb.AppendLine($"• {turbo.Details}");
             sb.AppendLine($"💡 {turbo.Recommendation}");
@@ -2053,7 +2072,7 @@ public sealed partial class MainWindow : Window
             var turbo = _cachedUserQuota.BurnOpportunity;
             if (turbo != null && turbo.IsActive)
             {
-                ShowNotice("Kontingent-Turbo: Bereit zum Verbraten!",
+                ShowNotice("7d-Wochen-Endspurt: Kontingent-Turbo aktiv!",
                     $"{turbo.Headline}\n{turbo.Recommendation}\nGemini 5h: {g5} · Woche: {gw}",
                     InfoBarSeverity.Success);
             }

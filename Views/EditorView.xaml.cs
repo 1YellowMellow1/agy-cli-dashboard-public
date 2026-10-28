@@ -22,15 +22,13 @@ public sealed partial class EditorView : UserControl
     public event KeyEventHandler? FileEditorKeyDown;
 
     private bool _isA4View = true;
-    private DispatcherTimer? _autoScrollTimer;
     private DispatcherTimer? _copyFeedbackTimer;
-    private Point _currentViewerPointer;
     private int _lastSelectionAnchor = -1;
-    private bool _isPointerDragging = false;
-    private bool _isGutterDragging = false;
     private long _lastClickTime = 0;
     private Point _lastClickPoint;
     private int _clickCount = 0;
+
+    public ScrollViewer? EditorScrollViewer => null;
 
     public EditorView()
     {
@@ -269,11 +267,6 @@ public sealed partial class EditorView : UserControl
             int safeIndex = Math.Clamp(charIndex, 0, all?.Length ?? 0);
             var range = RichFileEditor.Document.GetRange(safeIndex, safeIndex);
             range.ScrollIntoView(PointOptions.Start);
-            range.GetRect(PointOptions.None, out var rect, out _);
-            if (rect.Y > 0 && EditorScrollViewer != null)
-            {
-                EditorScrollViewer.ChangeView(null, Math.Max(0, rect.Y - 20), null, disableAnimation: false);
-            }
         }
         catch { }
     }
@@ -373,18 +366,18 @@ public sealed partial class EditorView : UserControl
         {
             DocPageSheet.MaxWidth = double.PositiveInfinity;
             DocPageSheet.HorizontalAlignment = HorizontalAlignment.Stretch;
-            DocPageSheet.Padding = isDocumentMode ? new Thickness(20, 16, 20, 16) : new Thickness(16, 12, 16, 12);
+            DocPageSheet.VerticalAlignment = VerticalAlignment.Stretch;
             DocPageSheet.Margin = new Thickness(0);
         }
         if (RichFileEditor != null)
         {
             RichFileEditor.FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(isDocumentMode ? "Segoe UI" : "Consolas");
             RichFileEditor.FontSize = isDocumentMode ? 14 : 15;
+            RichFileEditor.Padding = isDocumentMode ? new Thickness(20, 16, 20, 16) : new Thickness(16, 12, 16, 12);
             ScrollViewer.SetVerticalScrollBarVisibility(RichFileEditor, isDocumentMode ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto);
-        }
-        if (EditorScrollViewer != null)
-        {
-            EditorScrollViewer.VerticalScrollBarVisibility = isDocumentMode ? ScrollBarVisibility.Hidden : ScrollBarVisibility.Auto;
+            ScrollViewer.SetVerticalScrollMode(RichFileEditor, ScrollMode.Enabled);
+            ScrollViewer.SetHorizontalScrollBarVisibility(RichFileEditor, ScrollBarVisibility.Disabled);
+            ScrollViewer.SetHorizontalScrollMode(RichFileEditor, ScrollMode.Disabled);
         }
 
         // Immer standardmäßig im einheitlichen Dark-Design wie das Terminal!
@@ -576,13 +569,6 @@ public sealed partial class EditorView : UserControl
             if (!_isProgrammaticChange) IsDirty = true;
         };
         RichFileEditor.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(RichFileEditor_PointerPressed), handledEventsToo: true);
-        RichFileEditor.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(RichFileEditor_PointerMoved), handledEventsToo: true);
-        RichFileEditor.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(RichFileEditor_PointerReleased), handledEventsToo: true);
-        RichFileEditor.AddHandler(UIElement.PointerCaptureLostEvent, new PointerEventHandler(RichFileEditor_PointerCaptureLost), handledEventsToo: true);
-
-        DocPageSheet.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(DocPageSheet_PointerPressed), handledEventsToo: true);
-        DocPageSheet.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(DocPageSheet_PointerMoved), handledEventsToo: true);
-        DocPageSheet.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(DocPageSheet_PointerReleased), handledEventsToo: true);
     }
 
     private void RichFileEditor_PointerPressed(object sender, PointerRoutedEventArgs e)
@@ -603,7 +589,6 @@ public sealed partial class EditorView : UserControl
                 int start = Math.Min(_lastSelectionAnchor, targetPos);
                 int end = Math.Max(_lastSelectionAnchor, targetPos);
                 RichFileEditor.Document.Selection.SetRange(start, end);
-                _isPointerDragging = false;
                 e.Handled = true;
                 return;
             }
@@ -612,8 +597,8 @@ public sealed partial class EditorView : UserControl
 
         // Klick-Kaskade (1x Cursor, 2x Wort, 3x Zeile, 4x Block/Absatz)
         long now = Environment.TickCount64;
-        var viewerPt = e.GetCurrentPoint(EditorScrollViewer).Position;
-        double dist = Math.Sqrt(Math.Pow(viewerPt.X - _lastClickPoint.X, 2) + Math.Pow(viewerPt.Y - _lastClickPoint.Y, 2));
+        var clickPt = ptr.Position;
+        double dist = Math.Sqrt(Math.Pow(clickPt.X - _lastClickPoint.X, 2) + Math.Pow(clickPt.Y - _lastClickPoint.Y, 2));
 
         if (now - _lastClickTime < 450 && dist < 14)
         {
@@ -624,17 +609,39 @@ public sealed partial class EditorView : UserControl
             _clickCount = 1;
         }
         _lastClickTime = now;
-        _lastClickPoint = viewerPt;
+        _lastClickPoint = clickPt;
+
+        // Gutter-Klick (Linker Randbereich <= Padding.Left)
+        double gutterWidth = RichFileEditor.Padding.Left;
+        if (gutterWidth > 0 && clickPt.X <= gutterWidth)
+        {
+            try
+            {
+                var range = RichFileEditor.Document.GetRangeFromPoint(clickPt, PointOptions.ClientCoordinates | PointOptions.AllowOffClient);
+                if (_clickCount >= 2)
+                {
+                    ExpandToSmartBlock(range);
+                }
+                else
+                {
+                    range.Expand(TextRangeUnit.Line);
+                }
+                RichFileEditor.Document.Selection.SetRange(range.StartPosition, range.EndPosition);
+                _lastSelectionAnchor = range.StartPosition;
+                e.Handled = true;
+                return;
+            }
+            catch { }
+        }
 
         if (_clickCount == 3)
         {
             // Dreifachklick: Ganze Zeile markieren
             try
             {
-                var range = RichFileEditor.Document.GetRangeFromPoint(ptr.Position, PointOptions.ClientCoordinates | PointOptions.AllowOffClient);
+                var range = RichFileEditor.Document.GetRangeFromPoint(clickPt, PointOptions.ClientCoordinates | PointOptions.AllowOffClient);
                 range.Expand(TextRangeUnit.Line);
                 RichFileEditor.Document.Selection.SetRange(range.StartPosition, range.EndPosition);
-                _isPointerDragging = false;
                 e.Handled = true;
                 return;
             }
@@ -645,20 +652,19 @@ public sealed partial class EditorView : UserControl
             // Vierfachklick: Zusammenhängenden Block/Absatz markieren
             try
             {
-                var range = RichFileEditor.Document.GetRangeFromPoint(ptr.Position, PointOptions.ClientCoordinates | PointOptions.AllowOffClient);
+                var range = RichFileEditor.Document.GetRangeFromPoint(clickPt, PointOptions.ClientCoordinates | PointOptions.AllowOffClient);
                 ExpandToSmartBlock(range);
                 RichFileEditor.Document.Selection.SetRange(range.StartPosition, range.EndPosition);
-                _isPointerDragging = false;
                 e.Handled = true;
                 return;
             }
             catch { }
         }
 
-        // Einfacher Klick oder Start für Drag: Anker merken
+        // Einfacher Klick: Anker merken für folgendes Shift+Klick
         try
         {
-            var range = RichFileEditor.Document.GetRangeFromPoint(ptr.Position, PointOptions.ClientCoordinates | PointOptions.AllowOffClient);
+            var range = RichFileEditor.Document.GetRangeFromPoint(clickPt, PointOptions.ClientCoordinates | PointOptions.AllowOffClient);
             _lastSelectionAnchor = range.StartPosition;
         }
         catch
@@ -666,222 +672,8 @@ public sealed partial class EditorView : UserControl
             _lastSelectionAnchor = RichFileEditor.Document.Selection.StartPosition;
         }
 
-        try { RichFileEditor.CapturePointer(e.Pointer); } catch { }
-        _isPointerDragging = true;
-    }
-
-    private void RichFileEditor_PointerMoved(object sender, PointerRoutedEventArgs e)
-    {
-        if (!_isPointerDragging || EditorScrollViewer == null) return;
-
-        var ptr = e.GetCurrentPoint(RichFileEditor);
-        if (!ptr.Properties.IsLeftButtonPressed)
-        {
-            StopAutoScroll();
-            _isPointerDragging = false;
-            try { RichFileEditor.ReleasePointerCapture(e.Pointer); } catch { }
-            return;
-        }
-
-        _currentViewerPointer = e.GetCurrentPoint(EditorScrollViewer).Position;
-
-        double edgeMargin = 55.0;
-        double topEdge = edgeMargin;
-        double bottomEdge = EditorScrollViewer.ActualHeight - edgeMargin;
-
-        if (_currentViewerPointer.Y < topEdge || _currentViewerPointer.Y > bottomEdge)
-        {
-            StartAutoScroll();
-        }
-        else
-        {
-            StopAutoScroll();
-        }
-    }
-
-    private void RichFileEditor_PointerReleased(object sender, PointerRoutedEventArgs e)
-    {
-        _isPointerDragging = false;
-        _isGutterDragging = false;
-        StopAutoScroll();
-        try { RichFileEditor.ReleasePointerCapture(e.Pointer); } catch { }
-    }
-
-    private void RichFileEditor_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
-    {
-        _isPointerDragging = false;
-        _isGutterDragging = false;
-        StopAutoScroll();
-    }
-
-    private void DocPageSheet_PointerPressed(object sender, PointerRoutedEventArgs e)
-    {
-        var sheetPt = e.GetCurrentPoint(DocPageSheet);
-        if (!sheetPt.Properties.IsLeftButtonPressed) return;
-
-        // Wenn Klick im linken Randbereich (Gutter <= Padding.Left)
-        double gutterWidth = DocPageSheet.Padding.Left;
-        if (sheetPt.Position.X <= gutterWidth)
-        {
-            try
-            {
-                var transform = DocPageSheet.TransformToVisual(RichFileEditor);
-                var editorPt = transform.TransformPoint(sheetPt.Position);
-                editorPt.X = 5;
-
-                var range = RichFileEditor.Document.GetRangeFromPoint(editorPt, PointOptions.ClientCoordinates | PointOptions.AllowOffClient);
-
-                long now = Environment.TickCount64;
-                if (now - _lastClickTime < 450)
-                {
-                    ExpandToSmartBlock(range);
-                }
-                else
-                {
-                    range.Expand(TextRangeUnit.Line);
-                }
-                _lastClickTime = now;
-
-                RichFileEditor.Document.Selection.SetRange(range.StartPosition, range.EndPosition);
-                _lastSelectionAnchor = range.StartPosition;
-                _isGutterDragging = true;
-                _isPointerDragging = true;
-                try { DocPageSheet.CapturePointer(e.Pointer); } catch { }
-                e.Handled = true;
-            }
-            catch { }
-        }
-    }
-
-    private void DocPageSheet_PointerMoved(object sender, PointerRoutedEventArgs e)
-    {
-        if (!_isGutterDragging) return;
-        var sheetPt = e.GetCurrentPoint(DocPageSheet);
-        if (!sheetPt.Properties.IsLeftButtonPressed)
-        {
-            _isGutterDragging = false;
-            _isPointerDragging = false;
-            StopAutoScroll();
-            try { DocPageSheet.ReleasePointerCapture(e.Pointer); } catch { }
-            return;
-        }
-
-        try
-        {
-            var transform = DocPageSheet.TransformToVisual(RichFileEditor);
-            var editorPt = transform.TransformPoint(sheetPt.Position);
-            editorPt.X = 5;
-
-            var endRange = RichFileEditor.Document.GetRangeFromPoint(editorPt, PointOptions.ClientCoordinates | PointOptions.AllowOffClient);
-            endRange.Expand(TextRangeUnit.Line);
-
-            int start = Math.Min(_lastSelectionAnchor, endRange.StartPosition);
-            int end = Math.Max(_lastSelectionAnchor, endRange.EndPosition);
-            RichFileEditor.Document.Selection.SetRange(start, end);
-        }
-        catch { }
-
-        _currentViewerPointer = e.GetCurrentPoint(EditorScrollViewer).Position;
-        double edgeMargin = 55.0;
-        if (_currentViewerPointer.Y < edgeMargin || _currentViewerPointer.Y > EditorScrollViewer.ActualHeight - edgeMargin)
-        {
-            StartAutoScroll();
-        }
-        else
-        {
-            StopAutoScroll();
-        }
-    }
-
-    private void DocPageSheet_PointerReleased(object sender, PointerRoutedEventArgs e)
-    {
-        _isGutterDragging = false;
-        _isPointerDragging = false;
-        StopAutoScroll();
-        try { DocPageSheet.ReleasePointerCapture(e.Pointer); } catch { }
-    }
-
-    private void StartAutoScroll()
-    {
-        if (_autoScrollTimer == null)
-        {
-            _autoScrollTimer = new DispatcherTimer
-            {
-                Interval = TimeSpan.FromMilliseconds(20)
-            };
-            _autoScrollTimer.Tick += AutoScrollTimer_Tick;
-        }
-        if (!_autoScrollTimer.IsEnabled)
-        {
-            _autoScrollTimer.Start();
-        }
-    }
-
-    private void StopAutoScroll()
-    {
-        if (_autoScrollTimer != null && _autoScrollTimer.IsEnabled)
-        {
-            _autoScrollTimer.Stop();
-        }
-    }
-
-    private void AutoScrollTimer_Tick(object? sender, object e)
-    {
-        if ((!_isPointerDragging && !_isGutterDragging) || EditorScrollViewer == null || RichFileEditor == null)
-        {
-            StopAutoScroll();
-            return;
-        }
-
-        double edgeMargin = 55.0;
-        double topEdge = edgeMargin;
-        double bottomEdge = EditorScrollViewer.ActualHeight - edgeMargin;
-        double deltaY = 0;
-
-        if (_currentViewerPointer.Y > bottomEdge)
-        {
-            double dist = _currentViewerPointer.Y - bottomEdge;
-            deltaY = Math.Clamp(dist * 0.45 + 6.0, 6.0, 45.0);
-        }
-        else if (_currentViewerPointer.Y < topEdge)
-        {
-            double dist = topEdge - _currentViewerPointer.Y;
-            deltaY = -Math.Clamp(dist * 0.45 + 6.0, 6.0, 45.0);
-        }
-        else
-        {
-            StopAutoScroll();
-            return;
-        }
-
-        double currentOffset = EditorScrollViewer.VerticalOffset;
-        double newOffset = Math.Clamp(currentOffset + deltaY, 0, EditorScrollViewer.ScrollableHeight);
-
-        if (Math.Abs(newOffset - currentOffset) > 0.1)
-        {
-            EditorScrollViewer.ChangeView(null, newOffset, null, disableAnimation: true);
-
-            try
-            {
-                var transform = EditorScrollViewer.TransformToVisual(RichFileEditor);
-                var editorPt = transform.TransformPoint(_currentViewerPointer);
-                editorPt.X = Math.Clamp(editorPt.X, 4, Math.Max(10, RichFileEditor.ActualWidth - 4));
-
-                var targetRange = RichFileEditor.Document.GetRangeFromPoint(editorPt, PointOptions.ClientCoordinates | PointOptions.AllowOffClient);
-                int targetPos = targetRange.StartPosition;
-
-                if (_isGutterDragging)
-                {
-                    targetRange.Expand(TextRangeUnit.Line);
-                    targetPos = deltaY > 0 ? targetRange.EndPosition : targetRange.StartPosition;
-                }
-
-                int start = Math.Min(_lastSelectionAnchor, targetPos);
-                int end = Math.Max(_lastSelectionAnchor, targetPos);
-                RichFileEditor.Document.Selection.SetRange(start, end);
-            }
-            catch { }
-        }
+        // Kein CapturePointer und kein e.Handled:
+        // Der native WinUI 3 TextPresenter übernimmt 100% hardwarebeschleunigtes Drag-Markieren und Edge-Scrolling!
     }
 
     public void ExpandToSmartBlock(ITextRange range)
