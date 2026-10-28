@@ -735,7 +735,7 @@ public sealed partial class MainWindow : Window
     }
 
     private static readonly string DeepThinkPromptText =
-        "[Führe einen Deep Think durch: Behandle Annahmen im Prompt zunächst als offene Hypothese, suche im Denkschritt zuerst aktiv nach Gegenbeweisen, Risiken und eigenen Denkfehlern, und urteile erst danach rein faktenbasiert.]";
+        "[Führe einen Deep Think durch.]";
 
     private static readonly string E2ETestPromptText =
         "[E2E-End-to-End-Test]\n" +
